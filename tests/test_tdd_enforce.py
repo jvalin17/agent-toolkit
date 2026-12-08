@@ -151,6 +151,15 @@ class TestTDDBlocks:
 
         assert run_tdd_enforce(make_input(str(nested / "0002_add_field.py")), tmp_path) == (0, "")
 
+    def test_scratch_space_is_never_an_exempt_folder_at_any_depth(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        nested = tmp_path / "tmp" / ".scratch" / "templates"
+        nested.mkdir(parents=True)
+
+        _, output = run_tdd_enforce(make_input(str(nested / "new_tool.py")), tmp_path)
+
+        assert json.loads(output)["decision"] == "block"
+
     def test_exempt_folder_given_as_a_relative_path_is_exempt(self, tmp_path):
         (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
         (tmp_path / "hooks").mkdir()
