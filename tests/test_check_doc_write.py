@@ -6,6 +6,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import sys
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "hooks"))
 
 HOOK_PATH = Path(__file__).parent.parent / "hooks" / "check_doc_write.sh"
 
@@ -244,6 +247,59 @@ class TestDocGuardFailsClosed:
 
         assert output["decision"] == "block"
         assert target in output["reason"]
+
+
+class TestDocGuardNeverFailsOpen:
+    """Whatever goes wrong inside the guard, the answer is a block, never silence."""
+
+    def _outside(self, tmp_path: Path) -> bytes:
+        return _write(str(tmp_path / "other" / "notes.txt")).encode()
+
+    def _run_bytes(self, payload: bytes, cwd: Path, env: dict = None) -> subprocess.CompletedProcess:
+        base = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_PROJECT_DIR", "AGENT_TOOLKIT_DEV")}
+        base.update(env or {})
+        return subprocess.run(
+            ["/bin/bash", str(HOOK_PATH)], input=payload, capture_output=True, cwd=str(cwd), timeout=10, env=base,
+        )
+
+    def test_input_that_is_not_utf8_is_blocked(self, tmp_path):
+        result = self._run_bytes(b'{"tool_input": {"file_path": "/etc/\xff\xfe"}}', tmp_path, {"LC_ALL": "en_US.UTF-8"})
+
+        assert json.loads(result.stdout)["decision"] == "block"
+
+    def test_a_python_that_fails_is_blocked(self, tmp_path):
+        folder = tmp_path / "bin"
+        folder.mkdir()
+        (folder / "python3").write_text("#!/bin/sh\nexit 1\n")
+        (folder / "python3").chmod(0o755)
+        (folder / "dirname").symlink_to("/usr/bin/dirname")
+        project = tmp_path / "project"
+        project.mkdir()
+
+        result = self._run_bytes(self._outside(tmp_path), project, {"PATH": str(folder)})
+
+        output = json.loads(result.stdout)
+        assert output["decision"] == "block"
+        assert "What to do:" in output["reason"]
+
+    def test_a_working_folder_that_was_deleted_is_blocked(self, tmp_path):
+        import check_doc_write
+
+        def gone():
+            raise FileNotFoundError("cwd was removed")
+
+        printed = []
+        check_doc_write.main(read=lambda: _write("/etc/hosts"), getcwd=gone, emit=printed.append)
+
+        assert json.loads(printed[0])["decision"] == "block"
+
+    def test_a_launch_folder_of_slash_opens_nothing(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+
+        result = _run(_write(str(tmp_path / "other" / "notes.txt")), project, {"CLAUDE_PROJECT_DIR": "/"})
+
+        assert json.loads(result.stdout)["decision"] == "block"
 
 
 class TestDocGuardMessage:

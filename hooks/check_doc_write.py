@@ -29,10 +29,6 @@ NEXT_STEP = (
 )
 
 
-def _block(reason):
-    print(json.dumps({"decision": "block", "reason": reason}))
-
-
 def _git_root(cwd):
     try:
         done = subprocess.run(
@@ -68,7 +64,9 @@ def is_inside(target, root):
 def allowed_roots(cwd, environ):
     home = environ.get("HOME") or os.path.expanduser("~")
     roots = [cwd, _git_root(cwd), environ.get(LAUNCH_DIR_VARIABLE, ""), os.path.join(home, ".claude")]
-    return [os.path.realpath(root) for root in roots if root]
+    resolved = [os.path.realpath(root) for root in roots if root]
+    # The top of the file system is nobody's project: it would allow every path.
+    return [root for root in resolved if os.path.dirname(root) != root]
 
 
 def decide(payload_text, cwd, environ):
@@ -94,10 +92,26 @@ def decide(payload_text, cwd, environ):
     )
 
 
-def main():
-    reason = decide(sys.stdin.read(), os.path.realpath(os.getcwd()), os.environ)
+FAULT = (
+    "Write outside project directory: the write guard itself failed ({fault}), so the target cannot "
+    "be shown to be inside the current project and the write was refused. What to do: try once "
+    "more; if this message comes back, stop and tell the user, because this is a fault in the "
+    "toolkit or the machine and not in your work."
+)
+
+
+def _read_stdin():
+    return sys.stdin.buffer.read().decode("utf-8", errors="replace")
+
+
+def main(read=_read_stdin, getcwd=os.getcwd, emit=print):
+    """Print a block decision or nothing. Any failure in here is a block, never silence."""
+    try:
+        reason = decide(read(), os.path.realpath(getcwd()), os.environ)
+    except BaseException as exc:  # noqa: BLE001 — an exception would let the write through
+        reason = FAULT.format(fault=f"{type(exc).__name__}: {exc}")
     if reason:
-        _block(reason)
+        emit(json.dumps({"decision": "block", "reason": reason}))
     return 0
 
 
