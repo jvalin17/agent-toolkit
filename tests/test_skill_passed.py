@@ -306,3 +306,14 @@ class TestSkillNameIsNotAPath:
         run_skill_passed(make_input("agent-toolkit-mode"), project)
         stamps = sorted(p.name for p in (project / ".gates" / "stamps").iterdir())
         assert stamps == ["agent-toolkit-mode", "debug_tool"]
+
+
+class TestFinalizeCommandIsSpelledOut:
+    def test_a_started_gated_skill_is_told_the_real_finalize_command(self, project):
+        from skill_passed import TOOLKIT_ROOT
+
+        _, output = run_skill_passed(make_input("agent-toolkit:evaluate"), project)
+
+        context = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+        assert f"python3 {TOOLKIT_ROOT}/hooks/finalize_report.py evaluate .scratch/evaluate_<slug>/findings.json" in context
+        assert (TOOLKIT_ROOT / "hooks" / "finalize_report.py").is_file()

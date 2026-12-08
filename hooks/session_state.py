@@ -103,14 +103,9 @@ def save_state(state: SessionState, state_file: Path) -> None:
 
 def make_hook_response(event_name: str, context: str) -> str:
     """Build the JSON response expected by Claude Code hooks."""
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": event_name,
-                "additionalContext": context,
-            }
-        }
-    )
+    from hook_io import context_json
+
+    return context_json(context, event=event_name)
 
 
 def check_thresholds(state: SessionState) -> tuple:

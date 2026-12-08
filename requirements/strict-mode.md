@@ -1,6 +1,6 @@
 # Requirements: Strict Mode
 
-**Status:** Draft
+**Status:** Draft. The mode this became is named `safe` (`"mode": "safe"`); `strict` below is the working name and is not a mode name.
 **Date:** 2026-05-20
 **Origin:** Agent faking incident — agent wrote test fixtures from inference, patched forward on failures, and passed all quality gates formally while being wrong. Strict mode prevents this by adding runtime drift detection and mandatory evidence checks.
 

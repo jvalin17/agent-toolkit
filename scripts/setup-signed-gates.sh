@@ -157,4 +157,4 @@ if [ "$UPLOAD_SECRET" -eq 0 ]; then
   echo "  • Same key on CI + laptop: $0 --upload-github-secret"
 fi
 echo ""
-echo "Revert to legacy: scripts/set-gate-mode.sh legacy"
+echo "Revert to legacy: agent-toolkit-setup --gate-mode legacy"

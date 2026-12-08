@@ -30,6 +30,7 @@ from typing import Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gate_hook import load_gate_config
+from hook_io import context_json as make_hook_response  # noqa: F401
 from mode_resolver import resolve_mode_from_config
 from session_state import load_state, STATE_FILENAME, SESSION_DIR
 
@@ -79,10 +80,6 @@ def in_exempt_root_dir(file_path: Path, project_dir: Path) -> bool:
 LAST_TEST_EDITS_WINDOW = 5
 
 
-def make_hook_response(message: str) -> str:
-    from hook_io import context_json
-
-    return context_json(message)
 
 
 def make_block_response(reason: str, agent: str = "claude-code") -> str:

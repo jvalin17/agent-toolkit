@@ -59,7 +59,20 @@ Read the target code. Understand its purpose, public API, dependencies, and cons
 
    Each role only reviews what matches its expertise. Backend reviews API patterns, DBA reviews queries, Security reviews auth — they self-select based on their scope.
 
-## Step 3: Review Menu
+## Step 3: Pick the Depth
+
+One skill, four depths. Take the depth from the user's words; when they give none, use **full**.
+
+| Depth | When | What to do |
+|-------|------|------------|
+| **quick** | A small change, "quick review", fewer than 3 files | Areas 1 and 2 below, on the changed lines only. No menu. |
+| **full** | The default | The review menu below. |
+| **architecture** | "assess", "audit the architecture", tech debt, does it fit our scale | Run the `assess` skill: it loads `modules/architecture.md` and its pass is recorded as `assess`. |
+| **scored** | "evaluate", "grade", "score", a percentage is wanted, or a push gate asks for it | Run the `evaluate` skill: it loads `modules/scored.md` and its pass is recorded as `evaluate`. |
+
+The gate records a pass by the name of the skill that was run. That is why the two gated depths are run under their own names and not as `/reviewer`.
+
+### Review menu (quick and full)
 
 Present this menu. The user picks which areas to review (or says "all"):
 
@@ -120,7 +133,7 @@ only when `high` is 0 and mechanical test/lint re-runs pass.
 Then run:
 
 ```
-python3 /Users/jvalin/dev/st5/agent-toolkit/hooks/finalize_report.py reviewer .scratch/reviewer_<slug>/findings.json
+python3 <toolkit>/hooks/finalize_report.py reviewer .scratch/reviewer_<slug>/findings.json
 ```
 
 The hook writes `reports/reviewer/review_<slug>_<id>.md` and prints a JSON

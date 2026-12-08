@@ -306,6 +306,36 @@ def check_gate_commands(project_dir: Path) -> List[str]:
     ]
 
 
+def check_mode_name(project_dir: Path) -> List[str]:
+    """A warning when the mode in gates.json is not a mode. Never raises."""
+    try:
+        from mode_resolver import mode_problem
+
+        problem = mode_problem(load_gate_config(project_dir))
+    except Exception:  # noqa: BLE001 — a warning must never block session start
+        return []
+    return [problem + " Agents cannot edit that file — tell the user now."] if problem else []
+
+
+def check_double_install() -> List[str]:
+    """A warning when this copy and an enabled plugin copy are both installed. Never raises."""
+    try:
+        scripts = str(toolkit_root() / "scripts")
+        if scripts not in _sys.path:
+            _sys.path.insert(0, scripts)
+        from install_check import double_install_warning
+
+        warning = double_install_warning(Path.home() / ".claude", toolkit_root())
+    except Exception:  # noqa: BLE001 — a warning must never block session start
+        return []
+    return [warning] if warning else []
+
+
+def session_warnings(project_dir: Path) -> List[str]:
+    """Settings problems the user should hear about at session start."""
+    return check_gate_commands(project_dir) + check_mode_name(project_dir) + check_double_install()
+
+
 def build_context(
     files: List[str],
     report_count: int,
@@ -327,7 +357,10 @@ def build_context(
         mode: Agent toolkit mode ("normal", "strict", or None for default)
         session_config: Full config dict from load_session_config
     """
-    parts = ["AGENT TOOLKIT ACTIVE — You must follow skill workflows for all tasks."]
+    parts = [
+        "AGENT TOOLKIT ACTIVE — You must follow skill workflows for all tasks.",
+        f"Toolkit folder: <toolkit> = {toolkit_root()}  (skill instructions write <toolkit> for this path)",
+    ]
 
     # Config summary
     if session_config:
@@ -504,7 +537,7 @@ def main() -> int:
 
     # 4. Hook integrity check
     integrity_warnings = check_hook_integrity(project_dir, settings_path)
-    all_warnings = gate_warnings + integrity_warnings + check_gate_commands(project_dir)
+    all_warnings = gate_warnings + integrity_warnings + session_warnings(project_dir)
 
     # 5. Scan project files
     files, report_count = scan_project_files(project_dir)

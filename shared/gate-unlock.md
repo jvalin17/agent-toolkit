@@ -9,27 +9,25 @@ Check `gates.json` → `gate_mode` (default: **`legacy`** for daily work; **`sig
 
 **Enforcement is always block.** Hooks block commit/push when required gates are missing; there is no advisory mode. A `gates.json` that exists but cannot be parsed blocks every git action until it is fixed (fail closed).
 
-**`AGENT_TOOLKIT_GATE_SECRET`:** optional. Not needed for legacy or single-job CI (bootstrap creates a key under `~/.agent-toolkit/keys/<project>/` on the runner). Use `scripts/setup-signed-gates.sh --upload-github-secret` only when GitHub and your laptop must share one key.
+**`AGENT_TOOLKIT_GATE_SECRET`:** optional. Not needed for legacy or single-job CI (bootstrap creates a key under `~/.agent-toolkit/keys/<project>/` on the runner). Use `agent-toolkit-setup --gate-mode signed --upload-github-secret` only when GitHub and your laptop must share one key.
 
 ## Switch modes
 
 ```bash
-/path/to/agent-toolkit/scripts/set-gate-mode.sh status    # current mode
-/path/to/agent-toolkit/scripts/set-gate-mode.sh signed    # enable signed (full setup)
-/path/to/agent-toolkit/scripts/set-gate-mode.sh legacy    # back to default
+agent-toolkit-setup --status               # current settings
+agent-toolkit-setup --gate-mode signed     # enable signed (full setup)
+agent-toolkit-setup --gate-mode legacy     # back to default
 ```
 
-Review `gates.json` after switching.
+One command changes gate settings: `agent-toolkit-setup` (`install.sh` puts it on your PATH). It is for you to run; an agent that tries is blocked (G-CONFIG-1), except `--status`. Review `gates.json` after switching. The older `scripts/set-gate-mode.sh` still works and forwards to it.
 
 | What you want | Command | Result in `gates.json` |
 |---------------|---------|-------------------------|
 | Default | `./install.sh` only | `legacy`, `mode: default` |
-| Enable signed | `scripts/setup-signed-gates.sh` or `set-gate-mode.sh signed` | `signed` + bootstrap + smoke test |
-| Back to legacy | `set-gate-mode.sh legacy` | `legacy`, `mode: default` |
-| Signed + GitHub secret | `setup-signed-gates.sh --upload-github-secret` | + `AGENT_TOOLKIT_GATE_SECRET` |
-| Stricter profile | `setup-signed-gates.sh --profile strict` | `signed`, `profile: strict` |
-
-**Agent prompts:** *“Run `set-gate-mode.sh status`”* · *“Enable signed gates with `setup-signed-gates.sh`”* · *“Switch to legacy with `set-gate-mode.sh legacy`”*
+| Enable signed | `agent-toolkit-setup --gate-mode signed` | `signed` + bootstrap + smoke test |
+| Back to legacy | `agent-toolkit-setup --gate-mode legacy` | `legacy`; the mode and every other setting are kept |
+| Signed + GitHub secret | `agent-toolkit-setup --gate-mode signed --upload-github-secret` | + `AGENT_TOOLKIT_GATE_SECRET` |
+| Stricter profile | `agent-toolkit-setup --gate-mode signed --profile strict` | `signed`, `profile: strict` |
 
 ## Which skills a commit or push needs
 
@@ -92,7 +90,7 @@ HS256 with the key under `~/.agent-toolkit/keys/<project>/`, or `AGENT_TOOLKIT_G
 **Enable (~5 min):**
 
 ```bash
-/path/to/agent-toolkit/scripts/setup-signed-gates.sh
+agent-toolkit-setup --gate-mode signed
 # --upload-github-secret | --profile strict
 ```
 
@@ -140,7 +138,7 @@ Any `gates.json` key can be overridden at runtime via `AGENT_TOOLKIT_{KEY_UPPER}
 |----------|--------|
 | `AGENT_TOOLKIT_GATE_PROTECT` | `true` / `false` — G-GATE-1 |
 | `AGENT_TOOLKIT_REPORT_PROTECT` | `true` / `false` — G-REPORT-1 |
-| `AGENT_TOOLKIT_MODE` | `strict` — anti-fake mode without editing `gates.json` |
+| `AGENT_TOOLKIT_MODE` | A mode name, such as `safe`: raises the mode without editing `gates.json`. It can only raise it; a weaker or unknown name is ignored |
 | `AGENT_TOOLKIT_GATE_SECRET` | Shared HS256 key for signed mode (GitHub Actions + laptop) |
 | `AGENT_TOOLKIT_ATTEST_SKIP_HOOK_TESTS` | CI only — skip redundant hook test re-run during attest |
 | `AGENT_TOOLKIT_ATTEST_SKIP_GATE_TESTS` | CI only — skip redundant gate pytest during attest |

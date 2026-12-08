@@ -99,7 +99,7 @@ Do not install new runners or skip flaky failures.
 
 ### 3b: Conventions
 
-Read `references/coding-standards-index.md`. Quick scan: naming, no silent catches, no `as unknown as`, components <200 lines, loading try/finally, `.env.example` if new vars, functions <30 lines, no magic numbers.
+Read `implementation/references/coding-standards-index.md`. Quick scan: naming, no silent catches, no `as unknown as`, components <200 lines, loading try/finally, `.env.example` if new vars, functions <30 lines, no magic numbers.
 
 ### 3c: G-IMPL-6 (AI Anti-Patterns)
 
@@ -331,7 +331,7 @@ Findings schema (all keys required):
 Then run:
 
 ```
-python3 /Users/jvalin/dev/st5/agent-toolkit/hooks/finalize_report.py precommit .scratch/precommit_<slug>/findings.json
+python3 <toolkit>/hooks/finalize_report.py precommit .scratch/precommit_<slug>/findings.json
 ```
 
 The hook re-runs `test_command` and `lint_command` from `gates.json` itself —

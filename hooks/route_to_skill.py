@@ -191,10 +191,10 @@ SKILL_CONTEXTS = {
         "3. Write findings to project-state.md"
     ),
     "review": (
-        "SKILL ROUTING: This is a quality check. Use the appropriate skill:\n"
-        "- Code review → /reviewer (read skills/reviewer/SKILL.md)\n"
-        "- Quality score → /evaluate (read skills/evaluate/SKILL.md)\n"
-        "- Architecture fitness → /assess (read skills/assess/SKILL.md)\n"
+        "SKILL ROUTING: This is a quality check. One skill, /reviewer, at the depth asked for:\n"
+        "- Code review → /reviewer (quick for a small change, full otherwise)\n"
+        "- Quality score → /evaluate (the scored depth; recorded as evaluate)\n"
+        "- Architecture fitness → /assess (the architecture depth; recorded as assess)\n"
         "Read the skill file and follow it strictly."
     ),
     "setup": (
@@ -272,14 +272,9 @@ def detect_intent(prompt: str) -> Optional[str]:
 
 def make_hook_response(message: str) -> str:
     """Build Claude Code UserPromptSubmit hook JSON response."""
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "UserPromptSubmit",
-                "additionalContext": message,
-            }
-        }
-    )
+    from hook_io import context_json
+
+    return context_json(message, event="UserPromptSubmit")
 
 
 # Map skill routing intents to orchestration task types
@@ -350,6 +345,17 @@ def _detect_ui_changes(project_dir: Path) -> str:
         return ""
 
 
+def _full_role_context(config: dict) -> bool:
+    """Whether the project asked for whole role files on every routed prompt.
+
+    The default names the active roles and where their checklists are (about
+    half a kilobyte). "role_context": "full" in gates.json puts the role files
+    and the plan's checklists on every routed prompt, as earlier versions did:
+    for a host that cannot read files on demand.
+    """
+    return get_config_value(config, "role_context", "pointer") == "full"
+
+
 def _get_orchestration_plan(project_dir: Path, config: dict, intent: str) -> str:
     """Build an orchestration plan for the current task. Fails silently."""
     task_type = _INTENT_TO_TASK_TYPE.get(intent)
@@ -392,7 +398,7 @@ def _get_orchestration_plan(project_dir: Path, config: dict, intent: str) -> str
         if not plan.get("steps"):
             return ""
 
-        return plan_to_context(plan)
+        return plan_to_context(plan, roles_dir=roles_path, compact=not _full_role_context(config))
     except Exception:
         return ""
 
@@ -436,8 +442,9 @@ def _get_role_advisory(project_dir: Path, config: dict) -> str:
             return ""
 
         role_names = [r["name"] for r in detected]
+        depth = "compact" if _full_role_context(config) else "pointer"
         return load_role_context(role_names, roles_dir=roles_path,
-                                 max_roles=max_roles)
+                                 max_roles=max_roles, depth=depth)
     except Exception:
         return ""
 
@@ -486,6 +493,15 @@ def run_route_to_skill(
             return 0, make_hook_response(confirm_instruction)
         # Role dir doesn't exist — fall through to normal routing
 
+    # A mode that is not a mode is enforced as the strictest one. Say so on every
+    # prompt until it is fixed: not every host runs the session-start hook.
+    from mode_resolver import mode_problem
+
+    in_autopilot = bool(resume)
+    problem = mode_problem(config)
+    if problem:
+        resume = problem + " Tell the user." + ("\n\n" + resume if resume else "")
+
     intent = detect_intent(prompt)
     if intent is None:
         return (0, make_hook_response(resume)) if resume else (0, "")
@@ -494,7 +510,7 @@ def run_route_to_skill(
     _track_skill_routed(project_dir, intent)
 
     context = SKILL_CONTEXTS[intent]
-    if intent in AUTOPILOT_INTENTS and not resume:
+    if intent in AUTOPILOT_INTENTS and not in_autopilot:
         context = AUTOPILOT_HINT + "\n\n" + context
     if resume:
         context = resume + "\n\n" + context

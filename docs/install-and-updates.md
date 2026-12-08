@@ -29,6 +29,20 @@ Re-run full `./install.sh` only for:
 
 Day-to-day updates are automatic (see below).
 
+## One copy only
+
+The toolkit can reach Claude Code two ways: as a plugin, or through `./install.sh`. Use one. With both, every hook runs twice and every skill and prompt context is loaded twice.
+
+`./install.sh` checks for an enabled plugin copy before it links anything and stops (exit 3) with the command that fixes it:
+
+```bash
+claude plugin disable agent-toolkit@agent-toolkit   # keep the checkout, then run ./install.sh again
+```
+
+`./install.sh --allow-double-install` installs anyway. The quiet sync that runs at session start does not stop, so a session never fails to start over this; the session start context carries the warning instead.
+
+The installer also removes links in `~/.claude/skills`, `~/.claude/agents` and `~/.claude/shared` whose target inside the toolkit no longer exists (a skill or agent that was renamed or removed). A link into a different copy of the toolkit, there or gone, is reported and left alone. Real files and folders are never touched.
+
 ## Automatic updates (Claude Code)
 
 | Trigger | What runs |

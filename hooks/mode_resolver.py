@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
+from toolkit_names import DEFAULT_MODE, MODE_NAMES, STRICTEST_MODE  # noqa: F401 — DEFAULT_MODE is re-exported
+
 
 @dataclass(frozen=True)
 class Mode:
@@ -64,12 +66,30 @@ MODES = {
     "safe":     Mode(name="safe",     tdd=True,  plan=True,  precommit=True,  reviewer=True),
 }
 
-DEFAULT_MODE = "default"
+def resolve_mode(name: object) -> Mode:
+    """Resolve a mode name to its Mode object.
+
+    A value that is not a mode name is enforced as the strictest mode. It used
+    to fall back to "default", so a misspelt "safe" quietly dropped the plan
+    and reviewer checks. mode_problem() gives the message to show the user.
+    """
+    if isinstance(name, str) and name in MODES:
+        return MODES[name]
+    return MODES[STRICTEST_MODE]
 
 
-def resolve_mode(name: str) -> Mode:
-    """Resolve a mode name to its Mode object. Falls back to default."""
-    return MODES.get(name, MODES[DEFAULT_MODE])
+def mode_problem(config: dict) -> str:
+    """Say what is wrong with the config's mode value, or "" when nothing is."""
+    if "mode" not in config:
+        return ""
+    name = config["mode"]
+    if isinstance(name, str) and name in MODES:
+        return ""
+    return (
+        f"The mode in the gate settings file is {name!r}, which is not a mode. "
+        f"The toolkit is enforcing '{STRICTEST_MODE}', the strictest mode, until it is fixed. "
+        f"Valid modes: {', '.join(MODE_NAMES)}. To set one: agent-toolkit-setup --mode <name>"
+    )
 
 
 def _flags(mode: Mode) -> frozenset:
@@ -90,7 +110,15 @@ def resolve_mode_from_config(config: dict) -> Mode:
     """
     file_mode = resolve_mode(config.get("mode", DEFAULT_MODE))
     env_name = os.environ.get("AGENT_TOOLKIT_MODE")
-    if not env_name or env_name not in MODES:
+    if not env_name:
+        return file_mode
+    if env_name not in MODES:
+        import sys
+
+        sys.stderr.write(
+            f"mode_resolver: ignoring AGENT_TOOLKIT_MODE={env_name!r} — not a mode "
+            f"(valid: {', '.join(MODE_NAMES)})\n"
+        )
         return file_mode
     env_mode = MODES[env_name]
     if is_at_least_as_strict(env_mode, file_mode):

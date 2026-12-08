@@ -9,16 +9,19 @@
 #   ./install.sh            # full install (interactive on conflicts)
 #   ./install.sh --sync-only  # quiet idempotent sync (used by update.sh)
 #   ./install.sh --host cursor [--project DIR]  # host hooks + short rules only
+#   ./install.sh --allow-double-install  # install even though the plugin copy is enabled
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SYNC_ONLY=0
+ALLOW_DOUBLE=0
 HOST_ONLY=""
 PROJECT_DIR="."
 while [ $# -gt 0 ]; do
     case "$1" in
         --sync-only) SYNC_ONLY=1; shift ;;
+        --allow-double-install) ALLOW_DOUBLE=1; shift ;;
         --host) HOST_ONLY="$2"; shift 2 ;;
         --project) PROJECT_DIR="$2"; shift 2 ;;
         *) shift ;;
@@ -31,6 +34,20 @@ if [ -n "$HOST_ONLY" ]; then
 fi
 
 # Note: argv was consumed above; full Claude install path below uses SYNC_ONLY only
+
+# --- One copy only ---
+# With the plugin copy enabled as well, every hook runs twice and every skill
+# loads twice. A full install stops. The quiet sync carries on, because it runs
+# at session start and must not fail the session: session_init.py gives the
+# warning there. Only exit code 3 means "double install"; a fault in the check
+# itself does not stop an install.
+if [ "$SYNC_ONLY" != "1" ] && [ "$ALLOW_DOUBLE" != "1" ] && command -v python3 >/dev/null 2>&1; then
+    check_code=0
+    python3 "$SCRIPT_DIR/scripts/install_check.py" plugin || check_code=$?
+    if [ "$check_code" -eq 3 ]; then
+        exit 3
+    fi
+fi
 
 # Quiet sync when invoked from update.sh (set AGENT_TOOLKIT_SYNC_VERBOSE=1 to debug)
 if [ "$SYNC_ONLY" = "1" ] && [ "${AGENT_TOOLKIT_SYNC_VERBOSE:-}" != "1" ]; then
@@ -139,6 +156,14 @@ for shared_file in "$SHARED_SRC"/*.md; do
     filename="$(basename "$shared_file")"
     link_item "$shared_file" "$SHARED_DEST/$filename" "$filename" "file"
 done
+
+# --- Clean up links an earlier version left behind ---
+echo ""
+echo "Checking for stale links..."
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/scripts/install_check.py" links --toolkit "$SCRIPT_DIR" --remove \
+        "$SKILLS_DEST" "$AGENTS_DEST" "$SHARED_DEST" || true
+fi
 
 # --- Clean up old commands that migrated to skills ---
 echo ""

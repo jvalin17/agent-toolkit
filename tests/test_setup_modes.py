@@ -248,3 +248,198 @@ class TestInstalledCommand:
 
         assert done.returncode == 0, done.stderr
         assert "guarded" in done.stdout
+
+
+class TestGateModeThroughTheSetupCommand:
+    """One command changes gate settings: agent-toolkit-setup."""
+
+    def _config(self, project_dir):
+        return json.loads((project_dir / "gates.json").read_text())
+
+    def test_gate_mode_legacy_sets_only_the_gate_mode(self, project_dir):
+        from setup_modes import main
+
+        write_config({"gate_mode": "signed", "profile": "strict", "mode": "safe", "roles": ["dba"],
+                      "enforcement": "block"}, project_dir)
+
+        assert main(["--gate-mode", "legacy", "--project-dir", str(project_dir)]) == 0
+
+        assert self._config(project_dir) == {"gate_mode": "legacy", "profile": "strict", "mode": "safe",
+                                             "roles": ["dba"]}
+
+    def test_gate_mode_legacy_creates_the_file_with_the_default_mode(self, project_dir):
+        from setup_modes import main
+
+        assert main(["--gate-mode", "legacy", "--project-dir", str(project_dir)]) == 0
+
+        config = self._config(project_dir)
+        assert (config["gate_mode"], config["mode"]) == ("legacy", "default")
+
+    def test_gate_mode_signed_hands_over_to_the_signed_setup_script(self, project_dir):
+        import setup_modes
+
+        with patch.object(setup_modes.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            code = setup_modes.main(["--gate-mode", "signed", "--profile", "strict", "--upload-github-secret",
+                                     "--project-dir", str(project_dir)])
+
+        command = run.call_args.args[0]
+        assert code == 0
+        assert command[0] == "bash" and command[1].endswith("scripts/setup-signed-gates.sh")
+        assert command[2:] == ["--profile", "strict", "--upload-github-secret", str(project_dir.resolve())]
+
+    def test_a_failed_signed_setup_is_reported_as_a_failure(self, project_dir):
+        import setup_modes
+
+        with patch.object(setup_modes.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            assert setup_modes.main(["--gate-mode", "signed", "--project-dir", str(project_dir)]) == 1
+
+    @pytest.mark.parametrize("flags", [["--profile", "strict"], ["--upload-github-secret"]])
+    def test_the_signed_only_flags_are_refused_without_gate_mode_signed(self, project_dir, flags, capsys):
+        from setup_modes import main
+
+        assert main([*flags, "--project-dir", str(project_dir)]) == 2
+        assert "--gate-mode signed" in capsys.readouterr().err
+        assert not (project_dir / "gates.json").exists()
+
+    def test_status_shows_the_gate_mode_and_profile(self, project_dir, capsys):
+        write_config({"gate_mode": "signed", "profile": "strict", "mode": "safe"}, project_dir)
+
+        show_status(project_dir)
+
+        output = capsys.readouterr().out
+        assert "signed" in output and "strict" in output
+
+    def test_a_preset_keeps_the_settings_it_does_not_own(self, project_dir):
+        write_config({"gate_mode": "signed", "profile": "strict", "roles": ["dba"], "role_context": "full",
+                      "mode": "minimal"}, project_dir)
+
+        apply_preset("lockdown", project_dir)
+
+        config = self._config(project_dir)
+        assert (config["gate_mode"], config["profile"], config["roles"], config["role_context"]) == (
+            "signed", "strict", ["dba"], "full")
+        assert config["mode"] == PRESETS["lockdown"]["mode"]
+
+    def test_a_preset_on_a_new_project_starts_in_legacy_gate_mode(self, project_dir):
+        apply_preset("balanced", project_dir)
+
+        assert self._config(project_dir)["gate_mode"] == "legacy"
+
+
+class TestOldGateModeScriptForwards:
+    SCRIPT = Path(__file__).parent.parent / "scripts" / "set-gate-mode.sh"
+
+    def test_it_no_longer_edits_the_file_itself(self):
+        text = self.SCRIPT.read_text()
+
+        assert "jq" not in text
+        assert "agent-toolkit-setup" in text
+
+    def test_status_and_legacy_go_through_the_setup_command(self, project_dir):
+        import subprocess
+
+        done = subprocess.run(["bash", str(self.SCRIPT), "legacy", str(project_dir)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        assert json.loads((project_dir / "gates.json").read_text())["gate_mode"] == "legacy"
+
+        status = subprocess.run(["bash", str(self.SCRIPT), "status", str(project_dir)], capture_output=True, text=True)
+        assert status.returncode == 0 and "legacy" in status.stdout
+
+    def test_an_unknown_word_is_an_error(self, project_dir):
+        import subprocess
+
+        done = subprocess.run(["bash", str(self.SCRIPT), "sgined", str(project_dir)], capture_output=True, text=True)
+
+        assert done.returncode != 0
+
+
+class TestSetupCommandReviewFixes:
+    @pytest.mark.parametrize("flags", [["--mode", "safe"], ["--lockdown"], ["--lint-command", "ruff check ."]])
+    def test_gate_mode_with_another_setting_is_refused_and_changes_nothing(self, project_dir, flags, capsys):
+        from setup_modes import main
+
+        write_config({"gate_mode": "signed", "mode": "minimal"}, project_dir)
+
+        assert main(["--gate-mode", "legacy", *flags, "--project-dir", str(project_dir)]) == 2
+        assert "on its own" in capsys.readouterr().err
+        assert json.loads((project_dir / "gates.json").read_text()) == {"gate_mode": "signed", "mode": "minimal"}
+
+    def test_lockdown_drops_settings_that_weaken_enforcement(self, project_dir):
+        write_config({"skill_enforce": "off", "commit_requires": [], "push_requires": [], "gate_protect": False,
+                      "report_protect": False, "mode": "minimal"}, project_dir)
+
+        apply_preset("lockdown", project_dir)
+
+        config = json.loads((project_dir / "gates.json").read_text())
+        assert "skill_enforce" not in config and "commit_requires" not in config and "push_requires" not in config
+        assert (config["gate_protect"], config["report_protect"], config["mode"]) == (True, True, "safe")
+
+    def test_a_preset_on_a_signed_project_says_the_profile_still_decides(self, project_dir, capsys):
+        from setup_modes import main
+
+        write_config({"gate_mode": "signed", "profile": "minimal"}, project_dir)
+
+        assert main(["--lockdown", "--project-dir", str(project_dir)]) == 0
+        assert "profile (minimal) decides" in capsys.readouterr().out
+
+    def test_legacy_on_an_unreadable_file_leaves_it_alone(self, project_dir, capsys):
+        from setup_modes import main
+
+        (project_dir / "gates.json").write_text("{ not json")
+
+        assert main(["--gate-mode", "legacy", "--project-dir", str(project_dir)]) == 2
+        assert (project_dir / "gates.json").read_text() == "{ not json"
+        assert "cannot be read" in capsys.readouterr().err
+
+
+class TestOldGateModeScriptEdges:
+    SCRIPT = Path(__file__).parent.parent / "scripts" / "set-gate-mode.sh"
+
+    def _run(self, *args, cwd):
+        import subprocess
+
+        return subprocess.run(["bash", str(self.SCRIPT), *args], capture_output=True, text=True, cwd=cwd,
+                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+                                   "GIT_CEILING_DIRECTORIES": str(cwd.parent)})
+
+    @pytest.mark.parametrize("args", [["--help"], ["signed", "--help"], ["-h"]])
+    def test_help_prints_usage_and_changes_nothing(self, project_dir, args):
+        done = self._run(*args, cwd=project_dir)
+
+        assert done.returncode == 0 and "Usage:" in done.stdout
+        assert not (project_dir / "gates.json").exists()
+
+    def test_outside_a_git_repository_with_no_path_it_stops(self, project_dir):
+        done = self._run("legacy", cwd=project_dir)
+
+        assert done.returncode == 1
+        assert not (project_dir / "gates.json").exists()
+
+    def test_an_unknown_option_is_not_taken_for_the_project_path(self, project_dir):
+        done = self._run("legacy", "--frobnicate", cwd=project_dir)
+
+        assert done.returncode == 2
+
+    def test_signed_passes_its_flags_through(self):
+        text = self.SCRIPT.read_text()
+
+        assert 'signed) exec bash "$SETUP" --gate-mode signed "${FLAGS[@]}" --project-dir "$PROJECT_ROOT"' in text
+
+
+class TestStatusOutput:
+    def test_status_warns_about_a_mode_that_is_not_a_mode(self, project_dir, capsys):
+        write_config({"mode": "saef"}, project_dir)
+
+        show_status(project_dir)
+
+        output = capsys.readouterr().out
+        assert "WARNING" in output and "'saef'" in output and "enforcing 'safe'" in output
+
+    def test_status_does_not_put_a_unit_on_a_setting_that_is_not_set(self, project_dir, capsys):
+        write_config({"mode": "safe"}, project_dir)
+
+        show_status(project_dir)
+
+        assert "not setm" not in capsys.readouterr().out

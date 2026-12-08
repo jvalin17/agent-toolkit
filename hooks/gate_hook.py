@@ -40,6 +40,9 @@ if str(_TOOLKIT_ROOT) not in sys.path:
     sys.path.insert(0, str(_TOOLKIT_ROOT))
 
 from gate.flags import verify_flag  # noqa: E402
+from hook_io import context_json as make_hook_response  # noqa: E402,F401 — context injection, non-blocking
+# Skills that modify code: a stamp of theirs newer than precommit makes that pass stale
+from toolkit_names import CODE_CHANGE_STAMPS as _CODE_CHANGE_STAMPS  # noqa: E402
 
 # Actions are checked in this order so a "commit && push" line reports the
 # commit gate first (it is the one that must pass first).
@@ -184,11 +187,6 @@ def check_gate_flags(
     return missing
 
 
-def make_hook_response(message: str) -> str:
-    """Build Claude Code hook JSON response (context injection, non-blocking)."""
-    from hook_io import context_json
-
-    return context_json(message)
 
 
 def make_block_response(reason: str, agent: str = "claude-code") -> str:
@@ -311,10 +309,6 @@ def _required_skills_for_action(config: dict, action: str, project_dir: Optional
     return []
 
 
-# Skills that modify code — if their stamp is newer than precommit, block
-_CODE_CHANGE_STAMPS = {
-    "implementation", "build", "debug_tool", "fix", "refactor", "setup",
-}
 
 STAMP_CHECK_MODES = {"default", "standard", "safe"}
 

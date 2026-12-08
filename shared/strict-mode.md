@@ -1,6 +1,6 @@
 # Strict Mode — Rules Reference
 
-> Read by skills when `"mode": "strict"` is set in gates.json or `AGENT_TOOLKIT_MODE=strict`.
+> Read by skills when `"mode": "safe"` is set in gates.json or `AGENT_TOOLKIT_MODE=safe` (the strictest mode; earlier text called it "strict", which is not a mode name).
 > Normal mode sessions never load this file.
 
 ## What Strict Mode Enforces

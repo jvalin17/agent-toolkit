@@ -23,21 +23,15 @@ if __name__ == "__main__":  # developer mode: first, before any other import (de
             sys.stderr.write(f"developer mode check failed, so hooks stay on: {exc!r}\n")
 
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-GATED_SKILLS = ("precommit", "evaluate", "reviewer", "assess")
-SKILL_NAME = re.compile(r"[a-z0-9_-]+\Z")
+TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
 
-# Skills that authorize code changes — mirrors skill_enforce.py CODE_CHANGE_SKILLS
-CODE_CHANGE_SKILLS = {
-    "implementation", "build", "debug_tool", "fix", "refactor",
-    "setup", "explore",
-}
+from toolkit_names import CODE_CHANGE_SKILLS, GATED_SKILLS, bare_skill_name  # noqa: E402
 
 
 def make_hook_response(message: str, agent: str = "claude-code") -> str:
@@ -108,13 +102,12 @@ def run_skill_passed(
     tool_input = (canonical.get("raw") or {}).get("tool_input") or {}
     skill = tool_input.get("skill", "") if isinstance(tool_input, dict) else ""
     # Installed as a plugin the skill arrives as "agent-toolkit:reviewer"; gates
-    # and stamps are keyed by the bare name.
-    skill = skill.rsplit(":", 1)[-1] if isinstance(skill, str) else ""
-
-    # The name becomes a file name under .gates/stamps/: anything that is not a
-    # plain lowercase skill name (a path, "..", a NUL, a case variant that would
-    # land on another skill's stamp) is ignored, never written.
-    if not SKILL_NAME.match(skill):
+    # and stamps are keyed by the bare name. The name becomes a file name under
+    # .gates/stamps/: anything that is not a plain lowercase skill name (a path,
+    # "..", a NUL, a case variant that would land on another skill's stamp) is
+    # ignored, never written.
+    skill = bare_skill_name(skill)
+    if not skill:
         return 0, ""
 
     # Write tamper-proof stamp for every skill invocation
@@ -161,7 +154,8 @@ def run_skill_passed(
             f"/{skill} was started. Its pass flag is not there yet, so the gate stays locked. "
             "What to do: finish the skill's steps, ending with its finalize_report.py step; the gate "
             "unlocks when that ends with a pass. If it ends BLOCKED, fix the reasons it lists and "
-            f"run /{skill} again."
+            f"run /{skill} again. <toolkit> in the skill's instructions is {TOOLKIT_ROOT}, so the last step is: "
+            f"python3 {TOOLKIT_ROOT}/hooks/finalize_report.py {skill} .scratch/{skill}_<slug>/findings.json"
         )
 
     return 0, make_hook_response(message, agent=agent)

@@ -78,7 +78,7 @@ Four skills can unlock git operations. They share one pattern:
 | Unlock | `.gates/*-passed` from `finalize_report.py` | JWT in `.gate/gate-token.jwt` |
 | Reports | Same finalize flow | Same + SHA-256 bound attestation |
 | Best for | Daily dev | Team `main`, CI branch protection, regulated work |
-| Setup | `./install.sh` | `scripts/setup-signed-gates.sh` |
+| Setup | `./install.sh` | `agent-toolkit-setup --gate-mode signed` |
 
 Both modes use the same skill → findings → finalize path. Signed mode adds `verify_gate.py attest` and `issue_token.py` so tokens bind to `commit_sha` and report hashes.
 
@@ -99,13 +99,13 @@ Long tasks: `scripts/auto_continue.py` runs an outer loop — launch session →
 
 ## Strict mode (anti-fake)
 
-Optional `"mode": "strict"` in `gates.json` adds:
+Optional `"mode": "safe"` in `gates.json` adds:
 
 - **Fixture provenance (G-IMPL-7)** — test data must cite a real source
 - **Drift detection** — counters for skipped queries, forward patches, etc.
 - **Integrity checks** — periodic hook health warnings
 
-Activate: `agent-toolkit-setup --lockdown` or `AGENT_TOOLKIT_MODE=strict`. Details: [strict-mode.md](../shared/strict-mode.md).
+Activate: `agent-toolkit-setup --lockdown` or `AGENT_TOOLKIT_MODE=safe`. Details: [strict-mode.md](../shared/strict-mode.md).
 
 ## Configuration surface
 
