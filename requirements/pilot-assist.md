@@ -499,7 +499,7 @@ Answered by the user on 2026-12-08:
 3. ~~Whether the random role spot check is dropped.~~ Kept: "keep it for now." It is a requirement of deliverable 3 again.
 4. ~~Migrate or ignore an existing `.scratch/autopilot/state.json`.~~ Migrated: "migrate it. why would we ignore it." At the rename the old file is read into the new state; a step marked done with no evidence behind it is demoted to pending by the crash-recovery rule of section A, like any other.
 5. ~~How the sealed runner works per worktree.~~ The exam is one encoded, locked file (section B); how each worktree's test run reads it is still for the architecture pass on deliverable 4.
-6. Section K, route 2: closed by decision, not yet built: "let the mode skill ask before lowering the mode." Route 3 (the skill marker in protected state) was not answered and stays open.
+6. Section K, route 2: closed by decision, not yet built: "let the mode skill ask before lowering the mode." Route 3 (the skill marker in protected state): left as it is, see below.
 7. Section L: closed. The proposed items were confirmed 2026-11-26.
 
 Answered later on 2026-12-08:
@@ -513,10 +513,12 @@ How those two are read here, to confirm at the requirements pass of deliverable 
 - The report is written by that script, not by an agent, and `pilot-assist-reports/` is hook-managed like `reports/`, so a result cannot be written by hand. File name: `pilot-assist-reports/<date>_<feature>.md`.
 - The stated limit of section K holds here too: this stops an agent that is not trying to cheat; an agent that deliberately disguises a command can reach a file on its own machine. Signed mode in CI remains the backstop.
 
-Still open after 2026-12-08:
+Closed without a change, 2026-12-08 ("3. ignore 4, leave it.. why do we need this"):
 
-- Route 3 of section K: close it, or leave it detected only.
-- Which comparison the cheap model does. Read here as: matching exam tests against unit tests to find the delta. Pass or fail of the exam itself stays a test run, with no model, as the core requirement says.
+- Which comparison the cheap model does: not pursued further. The reading stands: a cheap model may match exam tests against unit tests to find the delta; whether the exam passes is a test run, with no model.
+- Route 3 of section K: left as it is. An agent can write `.scratch/skill_state.json` and so skip the "run a skill first" block on code edits. What that gets it is small: the test-first rule, precommit and the commit gate still apply to the same edit.
+
+No open questions remain for sections A to L. Each deliverable still gets its own requirements pass before it is built.
 
 ## Dependencies
 
@@ -551,7 +553,7 @@ Still open after 2026-12-08:
 |------|--------|
 | Problem and core requirement | complete |
 | A. State, chain, re-rail | complete; old state file is migrated (2026-12-08) |
-| B, C. Sealed exam and test rule | complete; encoded locked exam, delta against unit tests, highest model writes it (2026-12-08); two points to confirm (Open Questions) |
+| B, C. Sealed exam and test rule | complete; encoded locked exam, delta against unit tests, highest model writes it (2026-12-08); how the lock is enforced is read under Open Questions, to confirm at its requirements pass |
 | D. One-line summaries and feature log | complete |
 | E. Scripted review | complete |
 | F, G, H, I. UI gate, infrastructure, role agents, optimisation | complete; random role spot check kept (2026-12-08) |
