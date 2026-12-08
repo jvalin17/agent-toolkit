@@ -43,12 +43,17 @@ def test_manifests_still_describe_the_same_plugin(plugin, marketplace_entry):
     assert plugin["repository"] == "https://github.com/jvalin17/agent-toolkit"
 
 
-def test_mcp_server_finds_its_module_from_any_project():
+def test_mcp_server_finds_its_module_from_any_project(plugin):
     """The server starts with the user's project as cwd, so toolkit_mcp is only
     importable when the plugin root is put on PYTHONPATH."""
-    import json
-    from pathlib import Path
+    server = plugin["mcpServers"]["agent-toolkit"]
 
-    config = json.loads((Path(__file__).resolve().parents[1] / ".mcp.json").read_text())
-    server = config["mcpServers"]["agent-toolkit"]
-    assert server.get("env", {}).get("PYTHONPATH") == "${CLAUDE_PLUGIN_ROOT}"
+    assert (server["command"], server["args"]) == ("python3", ["-m", "toolkit_mcp"])
+    assert server["env"]["PYTHONPATH"] == "${CLAUDE_PLUGIN_ROOT}"
+
+
+def test_the_repository_itself_declares_no_project_mcp_server():
+    """A `.mcp.json` at the root is loaded when the repo is opened as a project,
+    where CLAUDE_PLUGIN_ROOT does not exist: the host warns and the server gets
+    a PYTHONPATH that is not a folder. The plugin manifest is the one place."""
+    assert not (ROOT / ".mcp.json").exists()
