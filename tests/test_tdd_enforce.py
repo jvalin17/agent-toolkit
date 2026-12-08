@@ -131,6 +131,43 @@ class TestTDDBlocks:
         assert output == ""
 
 
+    def test_exempt_folder_name_nested_deeper_is_not_exempt(self, tmp_path):
+        """Only the project's own top-level hooks/, scripts/, templates/... are exempt."""
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        nested = tmp_path / ".scratch" / "templates"
+        nested.mkdir(parents=True)
+        exit_code, output = run_tdd_enforce(
+            make_input(str(nested / "new_tool.py")), tmp_path
+        )
+        assert json.loads(output)["decision"] == "block"
+
+    def test_exempt_folder_name_outside_the_project_is_not_exempt(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / "gates.json").write_text(json.dumps({"mode": "default"}))
+        exit_code, output = run_tdd_enforce(
+            make_input(str(tmp_path / "elsewhere" / "templates" / "new_tool.py")), project
+        )
+        assert json.loads(output)["decision"] == "block"
+
+    def test_exempt_folder_reached_with_dotdot_is_not_exempt(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        (tmp_path / "src").mkdir()
+        exit_code, output = run_tdd_enforce(
+            make_input(str(tmp_path / "templates" / ".." / "src" / "new_tool.py")), tmp_path
+        )
+        assert json.loads(output)["decision"] == "block"
+
+    def test_exempt_folder_applies_in_safe_mode_only_at_the_root(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "safe"}))
+        (tmp_path / "templates").mkdir()
+        nested = tmp_path / "docs" / "templates"
+        nested.mkdir(parents=True)
+        assert run_tdd_enforce(make_input(str(tmp_path / "templates" / "t.py")), tmp_path) == (0, "")
+        _, output = run_tdd_enforce(make_input(str(nested / "t.py")), tmp_path)
+        assert json.loads(output)["decision"] == "block"
+
+
 class TestEdgeCases:
     def test_empty_input(self, tmp_path):
         exit_code, output = run_tdd_enforce("", tmp_path)

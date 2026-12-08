@@ -88,6 +88,22 @@ def sign_flag_file(path: Path, content: str) -> Path:
     return write_flag(path.parent.parent, skill, content)
 
 
+def sign_text(project_dir: Path, label: str, content: str) -> str:
+    """Signature for hook-owned text that is not a gate flag. Creates the key on first use."""
+    key = _load_key(create=True)
+    if key is None:
+        raise RuntimeError(f"flag key at {flag_key_path()} is too short; delete it to regenerate")
+    return _mac(key, project_dir, label, content)
+
+
+def text_signature_ok(project_dir: Path, label: str, content: str, signature: str) -> bool:
+    """True when ``signature`` was made by ``sign_text`` for this project, label and content."""
+    key = _load_key(create=False)
+    if key is None:
+        return False
+    return hmac.compare_digest(str(signature), _mac(key, project_dir, label, content))
+
+
 def verify_flag(project_dir: Path, skill: str) -> Tuple[bool, str, str]:
     """(ok, content, reason). Content is returned even when not ok, for messages."""
     path = _flag_path(project_dir, skill)

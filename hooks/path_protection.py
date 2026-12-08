@@ -112,6 +112,14 @@ GATE_WRITING_TOOL_MESSAGE = (
 )
 HOOK_STAMP_MODE = "hook_skill_passed"
 
+# Accepting a gate integrity finding is the user's decision (G-GATE-2).
+APPROVE_BASH_REF = re.compile(r"(?<![\w-])gate_integrity\.py['\"]?\s+approve\b")
+APPROVE_MESSAGE = (
+    "G-GATE-2: only the user may approve a gate check finding. "
+    "What to do: stop and tell the user what the gate check found. "
+    "If they accept it, they run the approve command themselves."
+)
+
 # --- Read-only command allowlist ---------------------------------------------------
 
 READ_ONLY_COMMANDS = {
@@ -383,6 +391,8 @@ def _check_read_tool(file_path: str, state: SessionState) -> Optional[str]:
 
 def _check_bash(command: str, state: SessionState) -> Optional[str]:
     command = _strip_data_heredocs(command)
+    if APPROVE_BASH_REF.search(command):
+        return APPROVE_MESSAGE
     if SECRET_BASH_REF.search(command):
         return SECRET_MESSAGE.format(name="the gate key material")
     read_only = _command_is_read_only(command)

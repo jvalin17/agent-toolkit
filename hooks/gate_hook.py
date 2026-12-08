@@ -385,6 +385,26 @@ def _run_legacy_gate(
     return 0, ""
 
 
+def _gate_integrity_message(project_dir: Path) -> str:
+    """What the gate integrity check found during a pilot-assist run; "" when clean or no run.
+
+    If the check itself fails while a run's starting record exists, the commit
+    is held and the message says so plainly. With no run, a failure holds nothing.
+    """
+    try:
+        from gate_integrity_checks import deliver
+
+        return deliver(project_dir)
+    except Exception as exc:  # noqa: BLE001 — reported in plain words below, never a bare crash
+        if not (Path(project_dir) / ".session" / "gate-baseline.json").exists():
+            return ""
+        return (
+            f"The gate integrity check could not run ({type(exc).__name__}: {exc}). "
+            "This is a fault in the toolkit, not in your work. "
+            "What to do: stop and tell the user this message; do not try to get round it."
+        )
+
+
 def run_gate(
     stdin_input: str,
     project_dir: Path,
@@ -416,6 +436,10 @@ def run_gate(
             f"gates.json is unreadable — {config['_config_error']}. "
             f"Gates fail closed: fix the file before git {' and '.join(actions)}."
         )
+
+    integrity_message = _gate_integrity_message(project_dir)
+    if integrity_message:
+        return gate_finish(integrity_message)
 
     # A single command line may both commit and push: every action must pass.
     for action in actions:

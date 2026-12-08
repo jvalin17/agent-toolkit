@@ -92,6 +92,28 @@ def _clear_signed_gate_files(project_dir: Path) -> None:
             token_file.unlink()
 
 
+def _note_gated_commit(project_dir: Path) -> None:
+    """During a pilot-assist run: record that this commit came through the gate.
+
+    This hook only runs after a commit command the commit gate allowed. The
+    run ends here once the agent's own state says it is finished and the gate
+    integrity check finds nothing; until then the check keeps running.
+    Bookkeeping only: a failure is written to stderr and blocks nothing.
+    """
+    try:
+        import gate_integrity
+        from autopilot_state import is_active
+        from gate_integrity_checks import detect
+
+        if not gate_integrity.run_is_active(project_dir):
+            return
+        gate_integrity.record_gate_pass(project_dir)
+        if not is_active(project_dir) and not detect(project_dir):
+            gate_integrity.close_baseline(project_dir)
+    except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
+        sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")
+
+
 def run_gate_cleanup(
     stdin_input: str,
     project_dir: Path,
@@ -116,6 +138,7 @@ def run_gate_cleanup(
         _remove_gate_flags(gates_dir, COMMIT_GATE_FLAGS)
         _clear_stamps(gates_dir)
         _clear_signed_gate_files(project_dir)
+        _note_gated_commit(project_dir)
 
     if has_push:
         _remove_gate_flags(gates_dir, PUSH_GATE_FLAGS)

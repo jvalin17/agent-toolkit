@@ -368,6 +368,22 @@ def _track_strict_mode(
         state.has_queried_this_slab = False
 
 
+def _record_seen_file(tool_name: str, file_path: str) -> None:
+    """During a pilot-assist run, note each file an Edit/Write hook let through.
+
+    Bookkeeping for the gate integrity check: a failure is written to stderr
+    and never blocks the tool call.
+    """
+    if tool_name not in EDIT_TOOLS or not file_path:
+        return
+    try:
+        import gate_integrity
+
+        gate_integrity.record_seen_file(Path.cwd(), file_path)
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
+        sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
+
+
 def handle_post_tool_use(
     state: SessionState,
     tool_result: str,
@@ -379,6 +395,7 @@ def handle_post_tool_use(
     state.cumulative_output_bytes += len(tool_result)
     edit_warning = _track_edit_failure(state, tool_name, tool_result, file_path)
     _track_edited_files(state, tool_name, file_path)
+    _record_seen_file(tool_name, file_path)
     _track_bash_errors(state, tool_name, tool_result)
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
@@ -401,6 +418,20 @@ def handle_post_compact(state: SessionState) -> tuple:
     return state, response
 
 
+def _record_run_baseline(project_dir: Path) -> None:
+    """Record the gate starting point the first time a pilot-assist run is seen.
+
+    Recording is bookkeeping, not a gate: a failure here is written to stderr
+    and never blocks the tool call.
+    """
+    try:
+        import gate_integrity
+
+        gate_integrity.ensure_baseline(project_dir)
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
+        sys.stderr.write(f"session_monitor: could not record the gate starting point: {exc}\n")
+
+
 def handle_pre_tool_use(
     state: SessionState,
     tool_name: str,
@@ -414,6 +445,7 @@ def handle_pre_tool_use(
     rules such as the stamp_skill block apply only where they belong.
     """
     state.tool_calls += 1
+    _record_run_baseline(Path.cwd())
 
     # Edit failure recovery: block everything except Read on the failed file
     if state.pending_failed_edit:

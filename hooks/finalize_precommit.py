@@ -406,6 +406,14 @@ def _policy_reasons(
     return reasons, test_plan_results
 
 
+def _gate_integrity_reasons(project_dir: Path) -> list[str]:
+    """Gate manipulation found during a pilot-assist run. Empty when clean or outside a run."""
+    from gate_integrity_checks import deliver
+
+    message = deliver(project_dir, count_repeat=True)
+    return [message] if message else []
+
+
 def _write_precommit_report(
     project_dir: Path, slug: str, report_id: str, markdown: str, session_audit: dict,
 ) -> Path:
@@ -454,6 +462,10 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
         reasons.extend(policy_reasons)
 
     ready = _apply_execution_plan_check(project_dir, ready, reasons)
+    integrity_reasons = _gate_integrity_reasons(project_dir)
+    if integrity_reasons:
+        ready = False
+        reasons.extend(integrity_reasons)
 
     session_audit = checks._check_session_audit()
     report_id = uuid.uuid4().hex[:8]

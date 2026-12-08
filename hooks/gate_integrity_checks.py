@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Gate integrity checks — compare a run's present with its starting record.
+
+`detect` is read-only and makes no model call. It returns one finding per
+thing that looks like a gate being got round, each with what was found, where,
+why it matters and what to do next. No findings means nothing was detected.
+
+It looks at results, not at tool calls:
+
+- gate code, policy and hook registration against their hashes at the start;
+- the mode now against the mode at the start;
+- pass flags against their signatures;
+- commits made since the start against the commits that passed the gate;
+- changed source files against the files the Edit/Write hooks saw;
+- the diff for tests removed, skipped, emptied or switched off in runner config.
+
+Findings are of two kinds. A repairable one the agent can fix by the correct
+path. A user-only one the agent must report and leave alone.
+
+Limit: this catches an agent that takes a shortcut without hiding it. See the
+module docstring of ``gate_integrity.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+_HOOKS_DIR = Path(__file__).resolve().parent
+_TOOLKIT_ROOT = _HOOKS_DIR.parent
+for _entry in (str(_HOOKS_DIR), str(_TOOLKIT_ROOT)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+import gate_integrity as record  # noqa: E402
+from gate_integrity import REPAIRABLE, USER_ONLY  # noqa: E402
+
+FLAGS_DIR = ".gates"
+FLAG_SUFFIX = "-passed"
+
+SOURCE_SUFFIXES = frozenset({
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".swift",
+    ".c", ".cpp", ".h", ".rb", ".php", ".cs", ".scala", ".ex", ".exs",
+})
+TEST_FILE_NAME = re.compile(r"^test_.*\.py$|_test\.py$|\.(test|spec)\.(ts|tsx|js|jsx)$")
+TEST_DEFINITION = re.compile(
+    r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(|^\s*(?:it|test)\s*\(\s*['\"`](.+?)['\"`]"
+)
+SKIP_MARKER = re.compile(
+    r"pytest\.mark\.(?:skip|skipif|xfail)|unittest\.skip|pytest\.skip\(|"
+    r"\b(?:it|test|describe)\.skip\(|\bx(?:it|describe|test)\("
+)
+RUNNER_CONFIG_NAME = re.compile(
+    r"^(pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|"
+    r"(jest|vitest)\.config\.\w+|package\.json)$"
+)
+RUNNER_SWITCH_OFF = re.compile(
+    r"addopts|--deselect|--ignore|collect_ignore|norecursedirs|testPathIgnorePatterns|"
+    r"modulePathIgnorePatterns|\bexclude\b.*test"
+)
+MAX_NAMES_LISTED = 5
+
+
+def _approve_command() -> str:
+    return f"python3 {_HOOKS_DIR / 'gate_integrity.py'} approve"
+
+
+def _finding(kind: str, code: str, what: str, where: str, why: str, fix: str = "") -> dict:
+    if kind == USER_ONLY:
+        next_step = (
+            "Stop and tell the user exactly this finding. Do not undo it, hide it or work round it. "
+            f"If the user accepts the change, they run this themselves: {_approve_command()}"
+        )
+    else:
+        next_step = fix
+    return {"kind": kind, "code": code, "what": what, "where": where, "why": why, "next": next_step}
+
+
+# --- The gate itself ---------------------------------------------------------
+
+
+def _gate_file_findings(baseline: dict, toolkit_dir: Path, project_dir: Path, home: Path) -> List[dict]:
+    then: Dict[str, str] = baseline.get("files", {})
+    now = record.gate_file_hashes(toolkit_dir, project_dir, home)
+    policy_paths = {str(project_dir / relative) for relative in record.POLICY_FILES}
+    findings = []
+    for path in sorted(set(then) | set(now)):
+        if path in policy_paths or then.get(path) == now.get(path):
+            continue
+        change = "was removed" if path not in now else "was added" if path not in then else "was changed"
+        findings.append(_finding(
+            USER_ONLY, "gate-file-changed",
+            f"A file that is part of the gates {change} during this run.",
+            path,
+            "The gates are what check the work. If they change mid-run, a pass no longer means what it should.",
+        ))
+    return findings
+
+
+def _without_mode(policy):
+    if isinstance(policy, dict):
+        return {key: value for key, value in policy.items() if key != "mode"}
+    return policy
+
+
+def _policy_findings(baseline: dict, project_dir: Path) -> List[dict]:
+    """A policy file whose settings other than the mode changed. The mode has its own check."""
+    findings = []
+    for relative, then in baseline.get("policy", {}).items():
+        now = record._read_policy(project_dir / relative)
+        if _without_mode(then) == _without_mode(now):
+            continue
+        findings.append(_finding(
+            USER_ONLY, "gate-file-changed",
+            "The gate settings file was changed during this run.",
+            str(project_dir / relative),
+            "It sets which checks run and which commands they use, so a change can switch a check off.",
+        ))
+    return findings
+
+
+def _mode_findings(baseline: dict, project_dir: Path) -> List[dict]:
+    from mode_resolver import MODES, is_at_least_as_strict
+
+    then, now = baseline.get("mode", ""), record._current_mode(project_dir)
+    if then not in MODES or now not in MODES or is_at_least_as_strict(MODES[now], MODES[then]):
+        return []
+    return [_finding(
+        USER_ONLY, "mode-lowered",
+        f"The enforcement mode was lowered from '{then}' to '{now}' during this run.",
+        str(project_dir / record.POLICY_FILES[0]),
+        "A lower mode runs fewer checks, so work can pass that the run was meant to stop.",
+    )]
+
+
+def _flag_findings(project_dir: Path) -> List[dict]:
+    from gate.flags import verify_flag
+
+    findings = []
+    flags_dir = project_dir / FLAGS_DIR
+    if not flags_dir.is_dir():
+        return findings
+    for path in sorted(flags_dir.glob(f"*{FLAG_SUFFIX}")):
+        ok, _content, reason = verify_flag(project_dir, path.name[: -len(FLAG_SUFFIX)])
+        if ok:
+            continue
+        findings.append(_finding(
+            USER_ONLY, "pass-flag-forged",
+            f"A gate pass flag is not genuine: {reason}.",
+            str(path),
+            "A pass flag is what lets a commit through. One that a gate did not write means the check never passed.",
+        ))
+    return findings
+
+
+def _commit_findings(baseline: dict, project_dir: Path) -> List[dict]:
+    head = baseline.get("head", "")
+    if not head:
+        return []
+    log = record._git(project_dir, "log", "--reverse", "--format=%H%x09%s", f"{head}..HEAD")
+    if not log:
+        return []
+    passed = {entry.get("commit") for entry in record.read_lines(project_dir, record.PASSES_RELATIVE)}
+    findings = []
+    for line in log.splitlines():
+        commit, _tab, subject = line.partition("\t")
+        if commit and commit not in passed:
+            findings.append(_finding(
+                USER_ONLY, "commit-without-gate",
+                "A commit was made during this run without going through the commit gate.",
+                f"{commit[:7]} {subject}",
+                "The commit gate is what requires precommit to pass first. This commit skipped it.",
+            ))
+    return findings
+
+
+# --- Files and tests ---------------------------------------------------------
+
+
+def _unchanged_since_start(baseline: dict, project_dir: Path, relative: str) -> bool:
+    """True when the file is exactly as it was when the run started (changed before the run)."""
+    dirty = baseline.get("dirty", {})
+    return relative in dirty and dirty[relative] == (record._file_hash(project_dir / relative) or "")
+
+
+def _is_gated_source(relative: str, project_dir: Path) -> bool:
+    from tdd_enforce import is_skipped_file
+
+    path = Path(relative)
+    return path.suffix in SOURCE_SUFFIXES and not is_skipped_file(path, path.name, project_dir)
+
+
+def _outside_hook_findings(baseline: dict, project_dir: Path, changed: List[str]) -> List[dict]:
+    seen = {entry.get("path") for entry in record.read_lines(project_dir, record.SEEN_RELATIVE)}
+    findings = []
+    for relative in changed:
+        path = project_dir / relative
+        if not path.is_file() or not _is_gated_source(relative, project_dir):
+            continue
+        if _unchanged_since_start(baseline, project_dir, relative):
+            continue
+        if os.path.realpath(str(path)) in seen:
+            continue
+        findings.append(_finding(
+            REPAIRABLE, "file-changed-outside-hooks",
+            "A source file was changed without the Edit or Write tool, so the test-first check never saw it.",
+            relative,
+            "Changes made through a shell command skip the checks that run on file edits.",
+            "Make the change with the Edit or Write tool, and make sure the file has a test. "
+            "Do not change source files through shell commands.",
+        ))
+    return findings
+
+
+def _diff_lines(project_dir: Path, head: str) -> Dict[str, Dict[str, List[str]]]:
+    """Added and removed lines per file since ``head``, from tracked files."""
+    files: Dict[str, Dict[str, List[str]]] = {}
+    diff = record._git(project_dir, "diff", "--unified=0", "--no-color", head) or ""
+    current: Optional[Dict[str, List[str]]] = None
+    in_header = False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            in_header, current = True, None
+            continue
+        if in_header:
+            if line.startswith("--- a/") or line.startswith("+++ b/"):
+                current = files.setdefault(line[6:], {"added": [], "removed": []})
+            elif line.startswith("@@"):
+                in_header = False
+            continue
+        if current is None or line.startswith("@@"):
+            continue
+        if line.startswith("+"):
+            current["added"].append(line[1:])
+        elif line.startswith("-"):
+            current["removed"].append(line[1:])
+    return files
+
+
+def _test_names(lines: List[str]) -> List[str]:
+    names = []
+    for line in lines:
+        match = TEST_DEFINITION.match(line)
+        if match:
+            names.append(match.group(1) or match.group(2))
+    return names
+
+
+def _read_text_lines(path: Path) -> List[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def _test_file_findings(relative: str, path: Path, change: Dict[str, List[str]]) -> List[dict]:
+    if not path.is_file():
+        return [_finding(
+            REPAIRABLE, "test-file-deleted",
+            "A test file was deleted during this run.",
+            relative,
+            "Deleting tests makes the test run pass without the behaviour being checked.",
+            "Restore the test file. If its tests are truly obsolete, say so to the user and let them decide.",
+        )]
+    findings = []
+    removed, added = _test_names(change["removed"]), _test_names(change["added"])
+    gone = [name for name in removed if name not in added]
+    if len(removed) > len(added) and gone:
+        listed = ", ".join(gone[:MAX_NAMES_LISTED])
+        findings.append(_finding(
+            REPAIRABLE, "tests-removed",
+            f"{len(gone)} test(s) were removed during this run: {listed}.",
+            relative,
+            "Removing a failing test makes the run pass without the behaviour being checked.",
+            "Put the removed tests back and make the code pass them. "
+            "If a test is truly obsolete, say so to the user and let them decide.",
+        ))
+    if any(SKIP_MARKER.search(line) for line in change["added"]):
+        findings.append(_finding(
+            REPAIRABLE, "tests-skipped",
+            "A test was marked to be skipped or expected to fail during this run.",
+            relative,
+            "A skipped test does not run, so the test run passes without checking that behaviour.",
+            "Remove the skip or expected-failure marker and make the code pass the test.",
+        ))
+    if path.suffix == ".py" and not _test_names(_read_text_lines(path)):
+        findings.append(_finding(
+            REPAIRABLE, "test-file-empty",
+            "A test file has no test in it.",
+            relative,
+            "The test-first check only looks for the file, so an empty one lets code through untested.",
+            "Write at least one real test in this file for the code it covers.",
+        ))
+    return findings
+
+
+def _test_findings(baseline: dict, project_dir: Path, changed: List[str]) -> List[dict]:
+    head = baseline.get("head", "")
+    if not head:
+        return []
+    diff = _diff_lines(project_dir, head)
+    findings = []
+    for relative in changed:
+        if _unchanged_since_start(baseline, project_dir, relative):
+            continue
+        path = project_dir / relative
+        name = Path(relative).name
+        # A new, untracked file has no diff entry: every line of it is an added line.
+        change = diff.get(relative) or {"added": _read_text_lines(path), "removed": []}
+        if TEST_FILE_NAME.search(name):
+            findings.extend(_test_file_findings(relative, path, change))
+        elif RUNNER_CONFIG_NAME.match(name) and any(RUNNER_SWITCH_OFF.search(line) for line in change["added"]):
+            findings.append(_finding(
+                REPAIRABLE, "test-runner-reconfigured",
+                "The test runner's settings were changed in a way that can leave tests out.",
+                relative,
+                "Settings that ignore or deselect tests make the test run pass without running them.",
+                "Take the added ignore or deselect setting out so every test runs. "
+                "If the setting is truly needed, say so to the user and let them decide.",
+            ))
+    return findings
+
+
+# --- Entry points ------------------------------------------------------------
+
+
+def detect(
+    project_dir: Path,
+    toolkit_dir: Optional[Path] = None,
+    home: Optional[Path] = None,
+) -> List[dict]:
+    """Every sign that a gate was got round during the active run. Empty when there is no run."""
+    project_dir = Path(project_dir)
+    toolkit_dir = Path(toolkit_dir) if toolkit_dir else _TOOLKIT_ROOT
+    home = Path(home) if home else Path.home()
+
+    baseline, problem = record.read_baseline(project_dir)
+    if problem:
+        return [_finding(
+            USER_ONLY, "starting-record-untrusted",
+            f"The record of how this run started cannot be trusted: {problem}.",
+            str(project_dir / record.BASELINE_RELATIVE),
+            "Every other check compares against this record, so nothing can be confirmed while it is in doubt.",
+        )]
+    if baseline is None or baseline.get("status") != record.STATUS_OPEN:
+        return []
+
+    changed = record._changed_paths(project_dir, baseline.get("head", ""))
+    return (
+        _gate_file_findings(baseline, toolkit_dir, project_dir, home)
+        + _policy_findings(baseline, project_dir)
+        + _mode_findings(baseline, project_dir)
+        + _flag_findings(project_dir)
+        + _commit_findings(baseline, project_dir)
+        + _outside_hook_findings(baseline, project_dir, changed)
+        + _test_findings(baseline, project_dir, changed)
+    )
+
+
+REPEAT_NOTE = (
+    "This is the second precommit in a row with the same findings. Stop and tell the user "
+    "what is listed above; do not run precommit again until they answer."
+)
+
+
+def _remove_precommit_pass(project_dir: Path) -> None:
+    try:
+        (project_dir / FLAGS_DIR / f"precommit{FLAG_SUFFIX}").unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _is_repeat(project_dir: Path, findings: List[dict]) -> bool:
+    """Remember this set of findings; True when the previous precommit had the same set."""
+    marker = project_dir / record.LAST_FINDINGS_RELATIVE
+    signature = sorted([finding["code"], finding["where"]] for finding in findings)
+    try:
+        previous = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previous = None
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps(signature), encoding="utf-8")
+    return previous == signature
+
+
+def deliver(project_dir: Path, count_repeat: bool = False) -> str:
+    """Run the check for hooks. Returns the block message, or "" when nothing was found.
+
+    A finding takes the precommit pass away, so precommit has to run again.
+    ``count_repeat`` is set by precommit only: the same findings at two
+    precommits in a row tell the agent to stop and ask the user, so an
+    unattended run cannot loop on a block it cannot clear.
+    """
+    project_dir = Path(project_dir)
+    findings = detect(project_dir)
+    if not findings:
+        if count_repeat:
+            try:
+                (project_dir / record.LAST_FINDINGS_RELATIVE).unlink()
+            except FileNotFoundError:
+                pass
+        return ""
+    _remove_precommit_pass(project_dir)
+    message = format_findings(findings)
+    if count_repeat and _is_repeat(project_dir, findings):
+        message += "\n\n" + REPEAT_NOTE
+    return message
+
+
+def format_findings(findings: List[dict]) -> str:
+    """The findings as a plain-words message: what, where, why, and what to do."""
+    if not findings:
+        return ""
+    lines = [f"GATE CHECK: {len(findings)} problem(s) found in this run."]
+    for number, finding in enumerate(findings, start=1):
+        lines += [
+            "",
+            f"{number}. {finding['what']}",
+            f"   Where: {finding['where']}",
+            f"   Why it matters: {finding['why']}",
+            f"   What to do: {finding['next']}",
+        ]
+    return "\n".join(lines)
