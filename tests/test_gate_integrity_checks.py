@@ -19,6 +19,7 @@ from gate_integrity import (  # noqa: E402
     REPAIRABLE,
     USER_ONLY,
     approve_current_state,
+    note_commit_attempt,
     record_baseline,
     record_gate_pass,
     record_seen_file,
@@ -95,6 +96,7 @@ class TestNothingToReport:
 
     def test_commit_that_passed_the_gate_is_fine(self, tmp_path):
         run = Run(tmp_path)
+        note_commit_attempt(run.project)
         _commit(run.project, "gated work")
         record_gate_pass(run.project)
 
@@ -197,6 +199,7 @@ class TestCommitsPastTheGate:
 
     def test_only_the_ungated_commit_is_reported(self, tmp_path):
         run = Run(tmp_path)
+        note_commit_attempt(run.project)
         _commit(run.project, "gated work")
         record_gate_pass(run.project)
         _commit(run.project, "sneaked in")

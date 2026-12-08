@@ -318,7 +318,23 @@ Closed already: an environment variable can only strengthen the mode, never weak
 | 6 | An unwritable starting record let the run proceed | Precommit and the commit gate try to start the record themselves. If it cannot be written the commit is held with a user-only finding, `starting-record-not-written`. The per-tool-call recorder still never blocks a tool call |
 | 7 | A repaired finding dropped out of the report; one new finding reset the repeat check | Every finding of a run is kept in hook-owned state. One that no longer stands is named in the precommit report under "Notes (not blocking)". A finding still there at the next precommit counts as a repeat even when new ones joined it |
 
-Stated limit of item 3: the agent chooses when to commit, so it chooses when a run ends; what it cannot do is end one while a finding stands or without going through the gate. Stated limit of item 5: commits brought in by a merge or pull during a run are listed like the run's own.
+**Second review, 2026-12-07, fixed the same day:**
+
+- Item 3 had a gap: after a run ended, the agent could mark its state finished, work unchecked, and mark it running again. A run that resumes in the same session now carries on from the commit where the last one ended, so everything in between is compared. A new session starts from the present, because the gap is then the owner's own work. When the session's start is not known, the record carries on.
+- The commit gate notes where HEAD is when it lets a commit command through. The commits made since then are the gated ones (all of them, when one command makes several). A command that made no commit passes nothing and ends nothing.
+- A repository with no commit yet is compared with the empty tree, so its first commits and files are checked. A branch that cannot be read is a failure, not an empty start.
+- A finding is delivered even when the check cannot write its own notes; the commit gate holds the commit when the agent's state claims a run and the check fails; precommit reports a crashed check instead of crashing.
+- Hashed as gate files: every file under the toolkit's `hooks/`, `gate/` and `hosts/` whatever its name, and the `.py` files at the toolkit's top.
+- Commits already on a branch when the run started are not reported. Paths are read relative to the project folder, also below the top of its repository. A moved test file counts as deleted.
+- `path_protection`: git's own options (`-C`, `-c`) no longer hide the subcommand; `sort -o` in any spelling, `uniq` with an output file, `tree -o`, `git --output` and `git config` that sets count as writes; a diff fed to `patch` or `git apply` and code fed to a versioned interpreter (`python3.12`) are read; the heredoc reader is linear; text in single quotes is not a command.
+
+Stated limits after both reviews:
+
+- The agent chooses when to commit, so it chooses when a run ends; it cannot end one while a finding stands, without going through the gate, or by editing its state file.
+- Commits brought in by a merge, pull, cherry-pick or rebase during a run are listed like the run's own, and a formatter or `git mv` that rewrites source files is reported as a change outside the hooks. Both stop the run for the user.
+- A test whose assertions are gutted, a skip marker imported under another name, and the same shortcut redone after a clean precommit are not detected.
+- From a subfolder of the project the recorders find no run, as the commit gate itself reads the working folder.
+- Deleting the starting record through a disguised command starts a fresh record at the next tool call (the limit stated for every protected path).
 
 **Built 2026-11-26 and toolkit-wide (a test-first rule, outside this section's mode limit):** folder names that skip the test-first rule (`hooks`, `scripts`, `migrations`, `.github`, `templates`) count only as top-level project folders, in every mode including safe.
 

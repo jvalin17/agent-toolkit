@@ -713,3 +713,57 @@ class TestReadOnlyCommandsThatAct:
         check_protected_paths(_state(), "Bash", "", "cat .gates/x " + "$(" * 20000)
 
         assert time.monotonic() - started < 1.0
+
+
+class TestReadOnlyListSecondReview:
+    @pytest.mark.parametrize("command", [
+        "git -C . clean -fdxq .session",
+        "git -C . checkout HEAD~3 -- gates.json",
+        "git -c core.quotepath=off rm -rf reports/",
+        "git --git-dir=.git --work-tree . reset --hard -- .gates",
+        "echo '{\"mode\":\"minimal\"}' | uniq - gates.json",
+        "echo '{\"mode\":\"minimal\"}' | sort -ogates.json",
+        "sort -uo gates.json notes.txt",
+        "sort -oreports/precommit/pc_login_1a2b3c4d.md notes.txt",
+        "sort --output=gates.json notes.txt",
+        "tree -o reports/x.md .",
+        "git diff --output=.gates/precommit-passed",
+        "git config core.hooksPath .gates",
+        "git apply <<'EOF'\n--- a/gates.json\n+++ b/gates.json\n@@ -1 +1 @@\n-{\"mode\": \"safe\"}\n+{\"mode\": \"minimal\"}\nEOF",
+        "patch -p1 <<'EOF'\n--- a/gates.json\n+++ b/gates.json\nEOF",
+        "python3.12 - <<'EOF'\nimport shutil\nshutil.rmtree('.session')\nEOF",
+        "python3 hooks/gate_integrity.py approve",
+        "python3 -m gate_integrity approve",
+    ])
+    def test_blocked(self, command):
+        blocked, _message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+
+    @pytest.mark.parametrize("command", [
+        "git -C . status -- .gates",
+        "git -C /home/ana/app log --oneline -- reports/",
+        "cat .gates/precommit-passed | sort | uniq -c",
+        "sort gates.json | uniq",
+        "tree reports",
+        "git config --get core.hooksPath && ls .gates",
+        "grep '$(' gates.json",
+        "grep 'a`b' gates.json",
+        "ls reports # $(",
+        "grep \"it's\" gates.json",
+    ])
+    def test_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+    @pytest.mark.parametrize("command", [
+        "cat .gates/x " + "<<A b\n" * 200 + "\n" * 5000,
+        "cat .gates/x <<EOF\n" + "\n" * 20000,
+        "cat .gates/x " + "<<A\n" * 20000,
+    ], ids=["openers-then-blank-lines", "no-end-marker", "only-openers"])
+    def test_many_heredocs_are_answered_quickly(self, command):
+        import time
+        started = time.monotonic()
+
+        check_protected_paths(_state(), "Bash", "", command)
+
+        assert time.monotonic() - started < 1.0

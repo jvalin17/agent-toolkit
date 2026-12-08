@@ -396,13 +396,35 @@ def _gate_integrity_message(project_dir: Path) -> str:
 
         return deliver(project_dir)
     except Exception as exc:  # noqa: BLE001 — reported in plain words below, never a bare crash
-        if not (Path(project_dir) / ".session" / "gate-baseline.json").exists():
+        if not (Path(project_dir) / ".session" / "gate-baseline.json").exists() and not _run_claimed(project_dir):
             return ""
         return (
             f"The gate integrity check could not run ({type(exc).__name__}: {exc}). "
             "This is a fault in the toolkit, not in your work. "
             "What to do: stop and tell the user this message; do not try to get round it."
         )
+
+
+def _run_claimed(project_dir: Path) -> bool:
+    """True when the agent's own state says a pilot-assist run is going."""
+    try:
+        from autopilot_state import is_active
+
+        return bool(is_active(project_dir))
+    except Exception:  # noqa: BLE001 — an unreadable state file claims nothing
+        return False
+
+
+def _note_commit_attempt(project_dir: Path, actions: list) -> None:
+    """Tell the gate integrity check that a commit command is about to run. Blocks nothing."""
+    if "commit" not in actions:
+        return
+    try:
+        import gate_integrity
+
+        gate_integrity.note_commit_attempt(project_dir)
+    except Exception as exc:  # noqa: BLE001 — without the note the commit shows up as ungated later
+        sys.stderr.write(f"gate_hook: could not note the commit attempt: {exc}\n")
 
 
 def run_gate(
@@ -451,6 +473,7 @@ def run_gate(
         exit_code, output = _run_legacy_gate(project_dir, config, action, gate_finish)
         if output:
             return exit_code, output
+    _note_commit_attempt(project_dir, actions)
     return 0, ""
 
 

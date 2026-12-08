@@ -44,8 +44,17 @@ PASSES_RELATIVE = Path(".session") / "gate-passes.jsonl"
 SEEN_RELATIVE = Path(".session") / "gate-seen-files.jsonl"
 LAST_FINDINGS_RELATIVE = Path(".session") / "gate-last-findings.json"
 HISTORY_RELATIVE = Path(".session") / "gate-findings-history.jsonl"
+# Written by the commit gate when it lets a commit command through: where HEAD was then.
+ATTEMPT_RELATIVE = Path(".session") / "gate-commit-attempt.json"
+SESSION_STATE_RELATIVE = Path(".session") / "state.json"
+# The starting commit of a project that has no commit yet.
+UNBORN = "unborn"
+# What git compares with when there is no commit to compare with.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+# Branch tips that existed when the run started; commits reachable from them are not the run's.
+MAX_KNOWN_TIPS = 500
 # What one run leaves behind beside its starting record. A new run starts without them.
-RUN_RECORDS = (PASSES_RELATIVE, SEEN_RELATIVE, LAST_FINDINGS_RELATIVE, HISTORY_RELATIVE)
+RUN_RECORDS = (PASSES_RELATIVE, SEEN_RELATIVE, LAST_FINDINGS_RELATIVE, HISTORY_RELATIVE, ATTEMPT_RELATIVE)
 # A git command that takes longer than this is stopped and reported, not waited for.
 GIT_TIMEOUT_SECONDS = 10
 # Moving HEAD to a commit that already exists makes no new commit.
@@ -56,11 +65,15 @@ REPAIRABLE = "repairable"
 # A finding only the user can clear. The agent is told to stop and report it.
 USER_ONLY = "user_only"
 
-# Folders of the toolkit whose files are the gates themselves.
-GATE_CODE_DIRS = ("hooks", "gate")
-GATE_CODE_SUFFIXES = frozenset({".py", ".sh", ".json"})
+# Folders of the toolkit whose files are the gates themselves: every file in
+# them, at any depth, whatever its name (a rules file or a script with no
+# extension changes what a hook does as much as a .py file).
+GATE_CODE_DIRS = ("hooks", "gate", "hosts")
+# Modules at the top of the toolkit are imported by the hooks ahead of anything else.
+GATE_ROOT_PATTERN = "*.py"
 # Written by the interpreter, not part of the gates.
 SKIPPED_GATE_DIR = "__pycache__"
+SKIPPED_GATE_SUFFIXES = frozenset({".pyc", ".pyo"})
 # Policy files, hashed whole. Relative to the project.
 POLICY_FILES = ("gates.json", ".claude/gates.json")
 # Host settings files. Only the part that registers hooks is hashed, because
@@ -108,15 +121,17 @@ def gate_file_hashes(toolkit_dir: Path, project_dir: Path, home: Path) -> Dict[s
         if digest is not None:
             hashes[str(path)] = digest
 
+    toolkit_dir = Path(toolkit_dir)
+    candidates = sorted(toolkit_dir.glob(GATE_ROOT_PATTERN)) if toolkit_dir.is_dir() else []
     for folder in GATE_CODE_DIRS:
-        directory = Path(toolkit_dir) / folder
-        if not directory.is_dir():
+        directory = toolkit_dir / folder
+        if directory.is_dir():
+            candidates += sorted(directory.rglob("*"))
+    for path in candidates:
+        if SKIPPED_GATE_DIR in path.parts or path.suffix in SKIPPED_GATE_SUFFIXES:
             continue
-        for path in sorted(directory.rglob("*")):
-            if SKIPPED_GATE_DIR in path.parts or path.suffix not in GATE_CODE_SUFFIXES:
-                continue
-            if path.is_file():
-                add(path, _file_hash(path))
+        if path.is_file():
+            add(path, _file_hash(path))
 
     for relative in POLICY_FILES:
         path = Path(project_dir) / relative
@@ -173,36 +188,70 @@ def _git_strict(project_dir: Path, *args: str) -> str:
 
 
 def _current_commit(project_dir: Path) -> str:
-    """The commit HEAD is at; "" for a project that is not in git or has no commit yet.
+    """The commit HEAD is at.
 
-    A git that hangs is not "no commit": it raises GitFailed, so a starting
-    record is never written with an empty commit by accident.
+    "" for a project that is not in git; ``UNBORN`` for a repository with no
+    commit yet. A git that hangs, or a branch that cannot be read, is neither:
+    it raises GitFailed, so a starting record is never written with an empty
+    commit by accident.
     """
     try:
-        done = _run_git(project_dir, "rev-parse", "HEAD")
+        inside = _run_git(project_dir, "rev-parse", "--is-inside-work-tree")
     except GitFailed as exc:
         if "could not be started" in str(exc):
             return ""
         raise
-    return done.stdout.strip() if done.returncode == 0 else ""
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return ""
+    done = _run_git(project_dir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    if done.returncode == 0 and done.stdout.strip():
+        return done.stdout.strip()
+    branch = _run_git(project_dir, "symbolic-ref", "-q", "HEAD")
+    if branch.returncode == 0 and branch.stdout.strip():
+        listed = _run_git(project_dir, "for-each-ref", branch.stdout.strip())
+        if listed.returncode == 0 and not listed.stdout.strip() and not listed.stderr.strip():
+            return UNBORN
+    raise GitFailed("git rev-parse could not read the current commit")
+
+
+def _diff_base(head: str) -> str:
+    return EMPTY_TREE if head == UNBORN else head
 
 
 def _changed_paths(project_dir: Path, since_commit: str) -> List[str]:
-    """Project files that differ from ``since_commit``, committed or not, plus new files."""
+    """Project files that differ from ``since_commit``, committed or not, plus new files.
+
+    Paths are relative to the project folder, also when it sits below the top
+    of its repository. A moved file counts as removed in one place and new in
+    the other, so a test file moved out of the way is seen as gone.
+    """
     if not since_commit:
         return []
-    tracked = _git_strict(project_dir, "diff", "--name-only", since_commit)
+    tracked = _git_strict(
+        project_dir, "diff", "--name-only", "--no-renames", "--relative", _diff_base(since_commit),
+    )
     untracked = _git_strict(project_dir, "ls-files", "--others", "--exclude-standard")
     return sorted({line for line in (tracked + "\n" + untracked).splitlines() if line.strip()})
 
 
-def commits_since(project_dir: Path, head: str, started_at: int) -> List[Tuple[str, str]]:
+def _known_tips(project_dir: Path) -> List[str]:
+    """Commits the branches pointed at when the run started."""
+    listed = _git(project_dir, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes") or ""
+    return list(dict.fromkeys(line.strip() for line in listed.splitlines() if line.strip()))[:MAX_KNOWN_TIPS]
+
+
+def commits_since(
+    project_dir: Path, head: str, started_at: int, known: Optional[List[str]] = None,
+) -> List[Tuple[str, str]]:
     """(commit, subject) of every commit made since the run started, oldest first.
 
     Read from the reflog as well as the log, so a commit that was reset or
     amended away afterwards is still listed. Reflog entries that only move
-    HEAD to an existing commit (checkout, reset) add nothing.
+    HEAD to an existing commit (checkout, reset) add nothing, and commits
+    already on a branch when the run started (``known``) are not the run's.
     """
+    if not head or _current_commit(project_dir) in ("", UNBORN):
+        return []
     tips = ["HEAD"]
     reflog = _git_strict(project_dir, "reflog", "show", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
     for line in reflog.splitlines():
@@ -213,7 +262,12 @@ def commits_since(project_dir: Path, head: str, started_at: int) -> List[Tuple[s
             continue
         if commit and not action.startswith(REFLOG_MOVES_ONLY):
             tips.append(commit)
-    log = _git_strict(project_dir, "log", "--reverse", "--format=%H%x09%s", *dict.fromkeys(tips), f"^{head}")
+    excluded = [] if head == UNBORN else [head]
+    excluded += [tip for tip in (known or []) if tip != head]
+    log = _git_strict(
+        project_dir, "log", "--reverse", "--format=%H%x09%s",
+        *dict.fromkeys(tips), *(f"^{commit}" for commit in excluded),
+    )
     found = []
     for line in log.splitlines():
         commit, _tab, subject = line.partition("\t")
@@ -281,6 +335,38 @@ def run_is_active(project_dir: Path) -> bool:
     return baseline is not None and baseline.get("status") == STATUS_OPEN
 
 
+def _session_started_at(project_dir: Path) -> Optional[int]:
+    """When the current session started, from hook-owned session state; None if not known."""
+    try:
+        state = json.loads((Path(project_dir) / SESSION_STATE_RELATIVE).read_text(encoding="utf-8"))
+        return int(state["session_start"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _continues(closed: Optional[dict], project_dir: Path) -> bool:
+    """True when a new record must carry on from the last one instead of starting from now.
+
+    A run ends at a clean gated commit. If the next run starts in the same
+    session, it starts from that commit: the agent's own state file decides
+    when checking resumes, and it must not be able to hide what was done in
+    between. In a later session the gap is the owner's own work, and the
+    record starts from the present. When the session's start is not known,
+    the record carries on (the stricter reading).
+    """
+    if not closed or closed.get("status") != STATUS_CLOSED or "closed_head" not in closed:
+        return False
+    session_start = _session_started_at(project_dir)
+    return session_start is None or int(closed.get("closed_at", 0)) >= session_start
+
+
+def _dirty_now(project_dir: Path, head: str) -> Dict[str, str]:
+    return {
+        relative: _file_hash(Path(project_dir) / relative) or ""
+        for relative in _changed_paths(project_dir, head)
+    }
+
+
 def record_baseline(
     project_dir: Path,
     toolkit_dir: Optional[Path] = None,
@@ -298,24 +384,29 @@ def record_baseline(
         return existing
 
     project_dir = Path(project_dir)
-    head = _current_commit(project_dir)
-    body = {
-        "status": STATUS_OPEN,
-        "started_at": int(time.time()),
-        "head": head,
-        "mode": _current_mode(project_dir),
-        "policy": {relative: _read_policy(project_dir / relative) for relative in POLICY_FILES},
-        # Files already changed when the run started are not the run's doing.
-        "dirty": {
-            relative: _file_hash(project_dir / relative) or ""
-            for relative in _changed_paths(project_dir, head)
-        },
-        "files": gate_file_hashes(
-            Path(toolkit_dir) if toolkit_dir else _TOOLKIT_ROOT,
-            Path(project_dir),
-            Path(home) if home else Path.home(),
-        ),
-    }
+    if _continues(existing, project_dir):
+        body = {key: value for key, value in existing.items() if not key.startswith("closed_")}
+        body.update(
+            status=STATUS_OPEN, started_at=existing["closed_at"],
+            head=existing["closed_head"], dirty=existing.get("closed_dirty", {}),
+        )
+    else:
+        head = _current_commit(project_dir)
+        body = {
+            "status": STATUS_OPEN,
+            "started_at": int(time.time()),
+            "head": head,
+            "known": _known_tips(project_dir) if head else [],
+            "mode": _current_mode(project_dir),
+            "policy": {relative: _read_policy(project_dir / relative) for relative in POLICY_FILES},
+            # Files already changed when the run started are not the run's doing.
+            "dirty": _dirty_now(project_dir, head),
+            "files": gate_file_hashes(
+                Path(toolkit_dir) if toolkit_dir else _TOOLKIT_ROOT,
+                Path(project_dir),
+                Path(home) if home else Path.home(),
+            ),
+        }
     _forget_run_records(project_dir)
     _write(project_dir, body)
     return body
@@ -331,11 +422,19 @@ def _forget_run_records(project_dir: Path) -> None:
 
 
 def close_baseline(project_dir: Path) -> None:
-    """End the run. Does nothing when there is no trusted open record."""
+    """End the run. Does nothing when there is no trusted open record.
+
+    The commit and the uncommitted changes at this moment are kept, so a run
+    that resumes in the same session is compared with them.
+    """
     baseline, problem = read_baseline(project_dir)
     if problem or baseline is None or baseline.get("status") != STATUS_OPEN:
         return
-    _write(project_dir, dict(baseline, status=STATUS_CLOSED, closed_at=int(time.time())))
+    head = _current_commit(project_dir)
+    _write(project_dir, dict(
+        baseline, status=STATUS_CLOSED, closed_at=int(time.time()),
+        closed_head=head, closed_dirty=_dirty_now(project_dir, head),
+    ))
 
 
 def _append_line(project_dir: Path, relative: Path, entry: dict) -> None:
@@ -349,7 +448,7 @@ def read_lines(project_dir: Path, relative: Path) -> List[dict]:
     """Entries of a hook-owned record; a missing file or a bad line reads as nothing."""
     try:
         lines = (Path(project_dir) / relative).read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, ValueError):
         return []
     entries = []
     for line in lines:
@@ -362,13 +461,43 @@ def read_lines(project_dir: Path, relative: Path) -> List[dict]:
     return entries
 
 
-def record_gate_pass(project_dir: Path) -> None:
-    """Note that the current commit was made through the commit gate. Only during a run."""
+def note_commit_attempt(project_dir: Path) -> None:
+    """The commit gate let a commit command through: remember where HEAD is now. Only during a run."""
     if not run_is_active(project_dir):
         return
-    commit = _current_commit(project_dir)
-    if commit:
+    path = Path(project_dir) / ATTEMPT_RELATIVE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"head": _current_commit(project_dir)}), encoding="utf-8")
+
+
+def record_gate_pass(project_dir: Path) -> bool:
+    """Note every commit the gated command just made. True when it made at least one.
+
+    Only during a run, and only for a command the commit gate noted first: the
+    commits between where HEAD was then and where it is now. A command that
+    made no commit passes nothing, so an earlier commit made past the gate is
+    not cleared by a later `git commit` that had nothing to do.
+    """
+    if not run_is_active(project_dir):
+        return False
+    path = Path(project_dir) / ATTEMPT_RELATIVE
+    try:
+        before = json.loads(path.read_text(encoding="utf-8"))["head"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    now = _current_commit(project_dir)
+    if now in ("", UNBORN) or now == before:
+        return False
+    made = _git_strict(
+        project_dir, "rev-list", now, *([] if before in ("", UNBORN) else [f"^{before}"]),
+    ).split()
+    for commit in made:
         _append_line(project_dir, PASSES_RELATIVE, {"commit": commit, "at": int(time.time())})
+    return bool(made)
 
 
 def record_seen_file(project_dir: Path, file_path: str) -> None:

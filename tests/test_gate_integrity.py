@@ -152,7 +152,7 @@ class TestRunIsActive:
         assert (baseline, run_is_active(project)) == (None, True)
         assert "unreadable" in problem
 
-    def test_closing_ends_the_run_and_a_new_run_starts_fresh(self, tmp_path):
+    def test_closing_ends_the_run_and_a_later_session_starts_fresh(self, tmp_path):
         project, toolkit = _project(tmp_path), _toolkit(tmp_path)
         home = _home(tmp_path, {})
         first = record_baseline(project, toolkit_dir=toolkit, home=home)
@@ -160,10 +160,23 @@ class TestRunIsActive:
         close_baseline(project)
         ended = run_is_active(project)
         (toolkit / "hooks" / "tdd_enforce.py").write_text("ALLOW = True\n")
+        (project / ".session" / "state.json").write_text(json.dumps({"session_start": int(time.time()) + 5}))
         second = record_baseline(project, toolkit_dir=toolkit, home=home)
 
         assert ended is False
         assert second["files"] != first["files"]
+        assert run_is_active(project) is True
+
+    def test_a_run_resumed_in_the_same_session_keeps_the_first_starting_point(self, tmp_path):
+        project, toolkit = _project(tmp_path), _toolkit(tmp_path)
+        home = _home(tmp_path, {})
+        first = record_baseline(project, toolkit_dir=toolkit, home=home)
+
+        close_baseline(project)
+        (toolkit / "hooks" / "tdd_enforce.py").write_text("ALLOW = True\n")
+        second = record_baseline(project, toolkit_dir=toolkit, home=home)
+
+        assert second["files"] == first["files"]
         assert run_is_active(project) is True
 
 

@@ -24,7 +24,7 @@ from gate.attest import CheckResult  # noqa: E402
 from gate.flags import write_flag  # noqa: E402
 from gate_cleanup import run_gate_cleanup  # noqa: E402
 from gate_hook import run_gate  # noqa: E402
-from gate_integrity import record_baseline, record_seen_file, run_is_active  # noqa: E402
+from gate_integrity import note_commit_attempt, record_baseline, record_seen_file, run_is_active  # noqa: E402
 from gate_integrity_checks import deliver, detect  # noqa: E402
 from path_protection import check_protected_paths  # noqa: E402
 from session_state import SessionState  # noqa: E402
@@ -161,6 +161,7 @@ class TestAfterTheCommit:
         project = _project(tmp_path)
         _set_run_state(project, "running")
         record_baseline(project)
+        note_commit_attempt(project)
         _commit(project, "gated work")
 
         run_gate_cleanup(COMMIT_EVENT, project)
@@ -171,6 +172,7 @@ class TestAfterTheCommit:
         project = _project(tmp_path)
         _set_run_state(project, "done")
         record_baseline(project)
+        note_commit_attempt(project)
         _commit(project, "last step")
 
         run_gate_cleanup(COMMIT_EVENT, project)
@@ -181,6 +183,7 @@ class TestAfterTheCommit:
         project = _project(tmp_path)
         _set_run_state(project, "running")
         record_baseline(project)
+        note_commit_attempt(project)
         _commit(project, "middle step")
 
         run_gate_cleanup(COMMIT_EVENT, project)
@@ -191,7 +194,9 @@ class TestAfterTheCommit:
         project = _project(tmp_path)
         _set_run_state(project, "running")
         record_baseline(project)
+        note_commit_attempt(project)
         _commit(project, "middle step")
+
         run_gate_cleanup(COMMIT_EVENT, project)
         monkeypatch.chdir(project)
 
@@ -204,6 +209,7 @@ class TestAfterTheCommit:
         _set_run_state(project, "done")
         record_baseline(project)
         _forge_flag(project)
+        note_commit_attempt(project)
         _commit(project, "last step")
 
         run_gate_cleanup(COMMIT_EVENT, project)

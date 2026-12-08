@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import re
 import sys
+from bisect import bisect_right
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from git_command import _segments, _tokens  # noqa: E402
+from git_command import GIT_VALUE_OPTIONS, _segments, _tokens  # noqa: E402
 from session_state import SessionState  # noqa: E402
 
 # --- Protected locations --------------------------------------------------------
@@ -57,7 +58,7 @@ PROTECTED_PATHS = (
         "marker": "reports/",
         "suffix": "/reports",
         "path_key": "reports",
-        "bash_ref": re.compile(r"\breports" + NAME_ENDS_HERE),
+        "bash_ref": re.compile(r"(?:\b|(?<=\s-o))reports" + NAME_ENDS_HERE),
         "rule": "G-REPORT-1",
         "read_tool": "allow",
         "message": "reports/ is hook-managed — use finalize_report.py to write reports.",
@@ -84,7 +85,7 @@ CONFIG_FILE_PATTERNS = (
 # Toolkit sources that merely look like policy files (templates, reference copies).
 CONFIG_FILE_EXEMPT = re.compile(r"(^|/)(templates|hooks)/(gates|hooks)\.json$")
 CONFIG_BASH_REF = re.compile(
-    r"(^|[\s/'\"])(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/config\.toml|\.agent-toolkit(?![\w.-]))"
+    r"(^|[\s/'\"=]|(?<=\s-o))(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/config\.toml|\.agent-toolkit(?![\w.-]))"
 )
 CONFIG_MESSAGE = (
     "G-CONFIG-1: {name} is enforcement policy and is hook-managed — the agent may read it, "
@@ -118,7 +119,7 @@ GATE_WRITING_TOOL_MESSAGE = (
 HOOK_STAMP_MODE = "hook_skill_passed"
 
 # Accepting a gate integrity finding is the user's decision (G-GATE-2).
-APPROVE_BASH_REF = re.compile(r"(?<![\w-])gate_integrity\.py['\"]?\s+approve\b")
+APPROVE_BASH_REF = re.compile(r"(?<![\w-])gate_integrity(\.py)?['\"]?\s+approve\b")
 APPROVE_MESSAGE = (
     "G-GATE-2: only the user may approve a gate check finding. "
     "What to do: stop and tell the user what the gate check found. "
@@ -152,32 +153,84 @@ AWK_RUNS_OR_PIPES = re.compile(r"\bsystem\s*\(|\|")
 MAX_SUBSTITUTION_DEPTH = 8
 # Stands in for a heredoc body that is data. No `<` or `>`: it must not read as a redirect.
 HEREDOC_DATA = "heredoc-data"
-HEREDOC_DATA_THEN_CLOSE = re.compile(re.escape(HEREDOC_DATA) + r"[ \t]*\n[ \t]*(?=[)`\"'])")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2(?=\n|$)", re.DOTALL)
+HEREDOC_OPENER = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+CLOSES_AFTER_HEREDOC = (")", "`", '"', "'")
+# Programs that take the files to change from a heredoc body (a diff), besides interpreters.
+READS_PATHS_FROM_BODY = frozenset({"patch"})
+GIT_READS_PATHS_FROM_BODY = frozenset({"apply", "am"})
+VERSION_SUFFIX = re.compile(r"[\d.]+$")
+# `git config` only reads when told to.
+GIT_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
+
+
+def _heredoc_body_acts(opener: str) -> bool:
+    """True when the command a heredoc is attached to runs its body, or takes file names from it."""
+    # Only the command the heredoc is attached to matters, not earlier
+    # `&&`/`;` segments on the same line.
+    segments = list(_segments(opener))
+    last = segments[-1] if segments else ""
+    tokens = _tokens(last) or last.split()
+    names = [token.rsplit("/", 1)[-1] for token in tokens]
+    if any(VERSION_SUFFIX.sub("", name) in INTERPRETERS or name in READS_PATHS_FROM_BODY for name in names):
+        return True
+    return "git" in names and bool(GIT_READS_PATHS_FROM_BODY.intersection(tokens))
 
 
 def _strip_data_heredocs(command: str) -> str:
     """Drop heredoc bodies that are data (commit messages, file contents).
 
     A body fed to an interpreter (`bash <<EOF`, `python3 - <<EOF`) stays, because
-    those lines run as commands.
+    those lines run as commands; so does a diff fed to `patch` or `git apply`,
+    because it names the files that change. The body and its end marker go, and
+    a bracket or quote that closed on the line after the marker is pulled up, so
+    the command still reads as one command. Read line by line: the time taken
+    grows with the length of the command, not faster.
     """
-    def replace(match: re.Match) -> str:
-        line_start = command.rfind("\n", 0, match.start()) + 1
-        opener_line = command[line_start:match.start()]
-        # Only the command the heredoc is attached to matters, not earlier
-        # `&&`/`;` segments on the same line.
-        opener = list(_segments(opener_line))[-1] if opener_line.strip() else ""
-        tokens = _tokens(opener) or opener.split()
-        names = {t.rsplit("/", 1)[-1] for t in tokens}
-        if names & INTERPRETERS:
-            return match.group(0)
-        opener_rest = match.group(0)[: match.start(3) - match.start()].rstrip("\n")
-        return opener_rest + " " + HEREDOC_DATA
+    if "<<" not in command:
+        return command
+    lines = command.split("\n")
+    line_numbers: dict = {}
+    for number, line in enumerate(lines):
+        line_numbers.setdefault(line.strip(), []).append(number)
+    kept = []
+    number = 0
+    while number < len(lines):
+        line = lines[number]
+        opener = HEREDOC_OPENER.search(line) if "<<" in line else None
+        end = None
+        if opener:
+            candidates = line_numbers.get(opener.group(2), ())
+            following = bisect_right(candidates, number)
+            end = candidates[following] if following < len(candidates) else None
+        if end is None:
+            kept.append(line)
+            number += 1
+            continue
+        if _heredoc_body_acts(line[:opener.start()]):
+            kept.extend(lines[number:end + 1])
+        else:
+            joined = line + " " + HEREDOC_DATA
+            after = lines[end + 1].lstrip() if end + 1 < len(lines) else ""
+            if after.startswith(CLOSES_AFTER_HEREDOC):
+                joined += after
+                end += 1
+            kept.append(joined)
+        number = end + 1
+    return "\n".join(kept)
 
-    # The body and its end marker go; a bracket or quote that closed on the line
-    # after the marker is pulled up, so the command still reads as one command.
-    return HEREDOC_DATA_THEN_CLOSE.sub(HEREDOC_DATA, HEREDOC.sub(replace, command))
+
+def _git_subcommand(tokens: list) -> tuple:
+    """(subcommand, what follows it), past git's own options such as `-C <dir>` and `-c <setting>`."""
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token in GIT_VALUE_OPTIONS:
+            index += 2
+        elif token.startswith("-"):
+            index += 1
+        else:
+            return token, tokens[index + 1:]
+    return "", []
 
 
 def _segment_is_read_only(segment: str) -> bool:
@@ -193,37 +246,72 @@ def _segment_is_read_only(segment: str) -> bool:
     if cmd not in READ_ONLY_COMMANDS:
         return False
     if cmd == "git":
-        sub = next((t for t in tokens[1:] if not t.startswith("-")), "")
-        return sub not in GIT_WRITE_SUBCOMMANDS
+        sub, rest = _git_subcommand(tokens)
+        if sub in GIT_WRITE_SUBCOMMANDS or any(t.startswith("--output") for t in tokens):
+            return False
+        return sub != "config" or bool(GIT_CONFIG_READS.intersection(rest))
     if cmd in ("awk", "sed") and any(t in ("-i", "--in-place") for t in tokens):
         return False
     if cmd == "find" and FIND_ACTIONS & set(tokens):
         return False
-    if cmd == "sort" and any(t == "-o" or t.startswith("--output") for t in tokens):
+    if cmd == "sort" and any(_is_output_flag(t) for t in tokens[1:]):
+        return False
+    if cmd == "tree" and any(t.startswith("-o") for t in tokens[1:]):
+        return False
+    # `uniq input output` writes its second file.
+    if cmd == "uniq" and len([t for t in tokens[1:] if t == "-" or not t.startswith("-")]) > 1:
         return False
     if cmd == "awk" and any(AWK_RUNS_OR_PIPES.search(t) for t in tokens[1:]):
         return False
     return True
 
 
+def _is_output_flag(token: str) -> bool:
+    """`-o`, `-ofile`, a cluster holding it (`-uo`), or `--output`."""
+    if token.startswith("--"):
+        return token.startswith("--output")
+    return token.startswith("-") and "o" in token[1:]
+
+
 def _substituted_commands(command: str) -> Optional[list]:
     """The commands inside `$(...)`, backticks and `<(...)` / `>(...)`, outermost only.
 
-    None when a bracket or backtick is never closed: what would run cannot be
-    read, so the caller treats the command as a write.
+    Text in single quotes and after a `#` that starts a word is not a command
+    (`grep '$(' file`). None when a bracket or backtick is never closed: what
+    would run cannot be read, so the caller treats the command as a write.
     """
     found = []
     position, length = 0, len(command)
+    in_double = False
     while position < length:
         char = command[position]
-        if char == "`":
+        if char == "\\":
+            position += 2
+            continue
+        if char == "'" and not in_double:
+            end = command.find("'", position + 1)
+            if end < 0:
+                return None
+            position = end + 1
+            continue
+        if char == '"':
+            in_double = not in_double
+        elif char == "#" and not in_double and (position == 0 or command[position - 1] in " \t\n;&|("):
+            end = command.find("\n", position)
+            position = length if end < 0 else end
+            continue
+        elif char == "`":
             end = command.find("`", position + 1)
             if end < 0:
                 return None
             found.append(command[position + 1:end])
             position = end + 1
             continue
-        if char in "$<>" and command.startswith("(", position + 1) and not command.startswith("((", position + 1):
+        elif (
+            (char == "$" or (char in "<>" and not in_double))
+            and command.startswith("(", position + 1)
+            and not command.startswith("((", position + 1)
+        ):
             depth, end = 1, position + 2
             while end < length and depth:
                 depth += (command[end] == "(") - (command[end] == ")")

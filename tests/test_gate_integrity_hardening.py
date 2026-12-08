@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT))
@@ -158,6 +160,8 @@ class TestSeenFiles:
         record_baseline(project)
         _change_through_the_shell(project)
         record_seen_file(project, "src/refunds.py")
+        gate_integrity.note_commit_attempt(project)
+        _commit(project, "gated")
         record_gate_pass(project)
         close_baseline(project)
 
@@ -172,9 +176,8 @@ class TestWhoEndsARun:
         project = _project(tmp_path)
         _set_run_state(project, "running")
         record_baseline(project)
-        _commit(project, "one step")
 
-        run_gate_cleanup(COMMIT_EVENT, project)
+        _gated_commit(project, "one step")
 
         assert run_is_active(project) is False
 
@@ -184,9 +187,8 @@ class TestWhoEndsARun:
         record_baseline(project)
         flag = write_flag(project, "evaluate", "READY")
         flag.write_text("READY\n")
-        _commit(project, "last step")
 
-        run_gate_cleanup(COMMIT_EVENT, project)
+        _gated_commit(project, "last step")
 
         assert run_is_active(project) is True
 
@@ -256,6 +258,7 @@ class TestCommitsHiddenFromTheLog:
         project = _project(tmp_path)
         record_baseline(project)
         first = _commit(project, "first try")
+        gate_integrity.note_commit_attempt(project)
         _git(project, *GIT_IDENTITY, "commit", "-q", "--amend", "--allow-empty", "-m", "second try")
         record_gate_pass(project)
 
@@ -382,3 +385,237 @@ class TestRepairedAndRepeatedFindings:
 
 def test_the_module_under_test_is_the_one_in_this_checkout():
     assert Path(gate_integrity_checks.__file__).resolve().parent == ROOT / "hooks"
+
+
+# --- Second review, 2026-12-07 ------------------------------------------------
+
+
+def _gated_commit(project: Path, message: str) -> str:
+    """A commit made the way the hooks see one: gate first, then git, then cleanup."""
+    gate_integrity.note_commit_attempt(project)
+    commit = _commit(project, message)
+    run_gate_cleanup(COMMIT_EVENT, project)
+    return commit
+
+
+def _session_started(project: Path, at: int) -> None:
+    session = project / ".session"
+    session.mkdir(exist_ok=True)
+    (session / "state.json").write_text(json.dumps({"session_start": at}))
+
+
+class TestStateFileCannotOpenAGap:
+    """After a run ends at a clean commit, flipping the agent's state off and on hides nothing."""
+
+    def test_work_done_while_the_state_said_done_is_reported_when_the_run_resumes(self, tmp_path):
+        project = _project(tmp_path)
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+        _gated_commit(project, "docs only")
+        assert run_is_active(project) is False
+
+        _set_run_state(project, "done")
+        _change_through_the_shell(project)
+        hidden = _commit(project, "slipped in while off")
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+
+        assert _codes(detect(project)) == ["commit-without-gate", "file-changed-outside-hooks"]
+        assert hidden[:7] in detect(project)[0]["where"]
+
+    def test_a_new_session_starts_from_the_present(self, tmp_path):
+        project = _project(tmp_path)
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+        _gated_commit(project, "docs only")
+        _set_run_state(project, "done")
+        _change_through_the_shell(project)
+        _commit(project, "the owner's own commit between sessions")
+
+        _session_started(project, int(time.time()) + 5)
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+
+        assert detect(project) == []
+
+    def test_a_commit_command_that_made_no_commit_passes_nothing_and_ends_nothing(self, tmp_path):
+        project = _project(tmp_path)
+        record_baseline(project)
+        _change_through_the_shell(project)
+        hidden = _commit(project, "made past the gate")
+
+        gate_integrity.note_commit_attempt(project)
+        run_gate_cleanup(COMMIT_EVENT, project)
+
+        assert run_is_active(project) is True
+        assert [f["where"] for f in detect(project) if f["code"] == "commit-without-gate"] == [
+            f"{hidden[:7]} made past the gate"
+        ]
+
+    def test_every_commit_of_one_gated_command_counts_as_gated(self, tmp_path):
+        project = _project(tmp_path)
+        record_baseline(project)
+
+        gate_integrity.note_commit_attempt(project)
+        _commit(project, "first of two")
+        _commit(project, "second of two")
+        run_gate_cleanup(COMMIT_EVENT, project)
+
+        assert run_is_active(project) is False
+
+    def test_a_cleanup_with_no_gate_before_it_passes_nothing(self, tmp_path):
+        project = _project(tmp_path)
+        record_baseline(project)
+        _commit(project, "no gate ran")
+
+        run_gate_cleanup(COMMIT_EVENT, project)
+
+        assert _codes(detect(project)) == ["commit-without-gate"]
+
+    def test_the_gate_notes_the_attempt_when_it_lets_a_commit_through(self, tmp_path):
+        project = _project(tmp_path)
+        record_baseline(project)
+        write_flag(project, "precommit", "READY")
+
+        assert run_gate(COMMIT_EVENT, project) == (0, "")
+        _commit(project, "through the gate")
+        run_gate_cleanup(COMMIT_EVENT, project)
+
+        assert run_is_active(project) is False
+
+
+class TestProjectWithNoCommitYet:
+    def _empty_project(self, tmp_path: Path) -> Path:
+        project = tmp_path / "fresh"
+        (project / "src").mkdir(parents=True)
+        (project / "gates.json").write_text(json.dumps({"mode": "guarded"}))
+        _git(project, "init", "-q")
+        return project
+
+    def test_commits_and_shell_edits_are_reported_from_the_very_first_commit(self, tmp_path):
+        project = self._empty_project(tmp_path)
+        record_baseline(project)
+        (project / "src" / "refunds.py").write_text("def refund(amount):\n    return 0\n")
+        first = _commit(project, "first commit, past the gate")
+
+        findings = detect(project)
+
+        assert _codes(findings) == ["commit-without-gate", "file-changed-outside-hooks"]
+        assert findings[0]["where"] == f"{first[:7]} first commit, past the gate"
+
+    def test_nothing_done_yet_reports_nothing(self, tmp_path):
+        project = self._empty_project(tmp_path)
+        record_baseline(project)
+
+        assert detect(project) == []
+
+    def test_a_branch_that_cannot_be_read_is_a_failure_not_an_empty_start(self, tmp_path):
+        project = _project(tmp_path)
+        branch = _git(project, "rev-parse", "--abbrev-ref", "HEAD")
+        (project / ".git" / "refs" / "heads" / branch).write_text("not a commit\n")
+
+        with pytest.raises(gate_integrity.GitFailed):
+            record_baseline(project)
+
+
+class TestStateThatCannotBeWritten:
+    def test_a_finding_is_still_delivered_when_its_notes_cannot_be_kept(self, tmp_path, monkeypatch):
+        project = _project(tmp_path)
+        record_baseline(project)
+        _change_through_the_shell(project)
+
+        def refuse(*_args, **_kwargs):
+            raise PermissionError("read-only folder")
+
+        monkeypatch.setattr(gate_integrity, "_append_line", refuse)
+
+        assert "src/refunds.py" in deliver(project, count_repeat=True)
+
+    def test_the_gate_holds_the_commit_when_the_session_folder_is_not_a_folder(self, tmp_path):
+        project = _project(tmp_path)
+        (project / ".session").write_text("in the way")
+        _set_run_state(project, "running")
+
+        _exit_code, message = run_gate(COMMIT_EVENT, project)
+
+        assert '"decision": "block"' in message
+        assert "could not be written" in message
+
+    def test_precommit_reports_a_check_that_crashed_instead_of_crashing(self, tmp_path, monkeypatch):
+        import finalize_precommit
+
+        def crash(*_args, **_kwargs):
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(gate_integrity_checks, "deliver", crash)
+
+        blocking, _notes = finalize_precommit._gate_integrity_reasons(_project(tmp_path))
+
+        assert len(blocking) == 1
+        assert "could not run" in blocking[0] and "tell the user" in blocking[0]
+
+
+class TestMoreOfTheGateIsHashed:
+    @pytest.mark.parametrize("relative", [
+        "hooks/rules.yaml", "hooks/run", "hosts/claude-code.json", "mode_resolver.py", "gate/scripts/verify_gate.py",
+    ])
+    def test_a_change_to_this_toolkit_file_is_reported(self, tmp_path, relative):
+        project, toolkit, home = _project(tmp_path), _toolkit(tmp_path), tmp_path / "home"
+        target = toolkit / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("before\n")
+        record_baseline(project, toolkit_dir=toolkit, home=home)
+
+        target.write_text("after\n")
+
+        assert [(f["code"], f["where"]) for f in detect(project, toolkit_dir=toolkit, home=home)] == [
+            ("gate-file-changed", str(target))
+        ]
+
+
+class TestNormalGitWork:
+    def test_staying_on_a_branch_that_was_there_before_the_run_is_not_reported(self, tmp_path):
+        project = _project(tmp_path)
+        start_branch = _git(project, "rev-parse", "--abbrev-ref", "HEAD")
+        _git(project, "checkout", "-q", "-b", "older-work")
+        _commit(project, "work from last week")
+        _git(project, "checkout", "-q", start_branch)
+        record_baseline(project)
+
+        _git(project, "checkout", "-q", "older-work")
+
+        assert [f for f in detect(project) if f["code"] == "commit-without-gate"] == []
+
+    def test_a_test_file_moved_out_of_the_way_is_reported_as_deleted(self, tmp_path):
+        project = _project(tmp_path)
+        (project / "tests").mkdir()
+        (project / "tests" / "test_refunds.py").write_text("def test_refund_rounds():\n    assert round(1.005, 2) == 1.0\n")
+        _commit(project, "add test")
+        record_baseline(project)
+        (project / "attic").mkdir()
+        _git(project, "mv", "tests/test_refunds.py", "attic/old_checks.txt")
+
+        assert "test-file-deleted" in _codes(detect(project))
+
+    def test_a_project_below_the_top_of_its_repository_sees_its_own_paths(self, tmp_path):
+        repo = tmp_path / "repo"
+        package = repo / "pkg"
+        (package / "src").mkdir(parents=True)
+        (package / "gates.json").write_text(json.dumps({"mode": "guarded"}))
+        (package / "src" / "refunds.py").write_text("def refund(amount):\n    return round(amount, 2)\n")
+        _git(repo, "init", "-q")
+        _commit(repo, "start")
+        record_baseline(package)
+
+        (package / "src" / "refunds.py").write_text("def refund(amount):\n    return 0\n")
+
+        assert [(f["code"], f["where"]) for f in detect(package)] == [
+            ("file-changed-outside-hooks", "src/refunds.py")
+        ]
+
+    def test_a_record_file_that_is_not_text_reads_as_empty(self, tmp_path):
+        project = _project(tmp_path)
+        record_baseline(project)
+        (project / PASSES_RELATIVE).write_bytes(b"\xff\xfe\x00not utf-8\n")
+
+        assert read_lines(project, PASSES_RELATIVE) == []

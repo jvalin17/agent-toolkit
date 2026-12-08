@@ -408,9 +408,15 @@ def _policy_reasons(
 
 def _gate_integrity_reasons(project_dir: Path) -> tuple[list[str], list[str]]:
     """Gate manipulation during a pilot-assist run: (what blocks, what was repaired and only shows)."""
-    from gate_integrity_checks import deliver, repaired_note
+    import gate_integrity_checks as integrity
 
-    message, note = deliver(project_dir, count_repeat=True), repaired_note(project_dir)
+    try:
+        message, note = integrity.deliver(project_dir, count_repeat=True), integrity.repaired_note(project_dir)
+    except Exception as exc:  # noqa: BLE001 — a crash here must read as "not checked", never as "clean"
+        message, note = (
+            f"The gate integrity check could not run ({type(exc).__name__}: {exc}). This is a fault in "
+            "the toolkit, not in your work. What to do: stop and tell the user this message."
+        ), ""
     return ([message] if message else []), ([note] if note else [])
 
 

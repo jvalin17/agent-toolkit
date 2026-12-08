@@ -48,22 +48,33 @@ CONFIG_PATTERNS = re.compile(
     r"\.config\.|^Makefile$|^Dockerfile$|^docker-compose|^setup\.|\.sh$"
 )
 
-# Folders whose files need no test of their own. They count only as the
-# project's own top-level folders: a folder that merely has one of these names
-# somewhere else (nested deeper, or outside the project) is not exempt, so a
-# file cannot be moved under such a name to skip the rule.
-TDD_EXEMPT_ROOT_DIRS = frozenset({"hooks", "scripts", "migrations", ".github", "templates"})
+# Folders whose files need no test of their own.
+# Tooling folders count only as the project's own top-level folders: a folder
+# that merely has one of these names somewhere else (nested deeper, or outside
+# the project) is not exempt, so a file cannot be moved under such a name to
+# skip the rule.
+TDD_EXEMPT_ROOT_DIRS = frozenset({"hooks", "scripts", ".github"})
+# Frameworks keep these inside each app (blog/migrations, src/templates), so
+# they are exempt at any depth, but still only inside the project.
+TDD_EXEMPT_ANYWHERE_DIRS = frozenset({"migrations", "templates"})
+# Scratch space is not an app: a file parked under .scratch/templates is not a template.
+NOT_APP_DIRS = frozenset({".scratch"})
 
 
 def in_exempt_root_dir(file_path: Path, project_dir: Path) -> bool:
-    """True when the file really sits under an exempt top-level project folder."""
+    """True when the file really sits in an exempt folder of this project."""
     root = os.path.realpath(str(project_dir))
     real = os.path.realpath(os.path.join(root, str(file_path)))
     try:
         relative = Path(real).relative_to(root)
     except ValueError:
         return False
-    return len(relative.parts) > 1 and relative.parts[0] in TDD_EXEMPT_ROOT_DIRS
+    folders = relative.parts[:-1]
+    if not folders:
+        return False
+    if folders[0] in TDD_EXEMPT_ROOT_DIRS:
+        return True
+    return folders[0] not in NOT_APP_DIRS and bool(TDD_EXEMPT_ANYWHERE_DIRS.intersection(folders))
 
 LAST_TEST_EDITS_WINDOW = 5
 

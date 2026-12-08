@@ -165,7 +165,8 @@ def _commit_findings(baseline: dict, project_dir: Path) -> List[dict]:
         return []
     passed = {entry.get("commit") for entry in record.read_lines(project_dir, record.PASSES_RELATIVE)}
     findings = []
-    for commit, subject in record.commits_since(project_dir, head, baseline.get("started_at", 0)):
+    made = record.commits_since(project_dir, head, baseline.get("started_at", 0), baseline.get("known"))
+    for commit, subject in made:
         if commit not in passed:
             findings.append(_finding(
                 USER_ONLY, "commit-without-gate",
@@ -218,7 +219,9 @@ def _outside_hook_findings(baseline: dict, project_dir: Path, changed: List[str]
 def _diff_lines(project_dir: Path, head: str) -> Dict[str, Dict[str, List[str]]]:
     """Added and removed lines per file since ``head``, from tracked files."""
     files: Dict[str, Dict[str, List[str]]] = {}
-    diff = record._git_strict(project_dir, "diff", "--unified=0", "--no-color", head)
+    diff = record._git_strict(
+        project_dir, "diff", "--unified=0", "--no-color", "--no-renames", "--relative", record._diff_base(head),
+    )
     current: Optional[Dict[str, List[str]]] = None
     in_header = False
     for line in diff.splitlines():
@@ -466,13 +469,17 @@ def deliver(project_dir: Path, count_repeat: bool = False) -> str:
             except FileNotFoundError:
                 pass
         return ""
-    _remove_precommit_pass(project_dir)
-    _remember(project_dir, findings)
     message = format_findings(findings)
-    if count_repeat:
-        repeated = _repeated(project_dir, findings)
-        if repeated:
-            message += "\n\n" + REPEAT_NOTE.format(places=", ".join(repeated))
+    # Bookkeeping comes after the message exists: a folder that cannot be
+    # written must not turn a finding into a crash, or into silence.
+    try:
+        _remove_precommit_pass(project_dir)
+        _remember(project_dir, findings)
+        repeated = _repeated(project_dir, findings) if count_repeat else []
+    except OSError as exc:
+        return message + f"\n\nThe check could not keep its own notes ({type(exc).__name__}: {exc}); tell the user that too."
+    if repeated:
+        message += "\n\n" + REPEAT_NOTE.format(places=", ".join(repeated))
     return message
 
 
