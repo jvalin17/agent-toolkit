@@ -767,3 +767,57 @@ class TestReadOnlyListSecondReview:
         check_protected_paths(_state(), "Bash", "", command)
 
         assert time.monotonic() - started < 1.0
+
+
+class TestSetupCliIsForTheUser:
+    """agent-toolkit-setup rewrites policy; an agent running it edits policy by proxy."""
+
+    @pytest.mark.parametrize("command", [
+        "agent-toolkit-setup",
+        "agent-toolkit-setup --mode minimal",
+        "agent-toolkit-setup --lint-command true",
+        "python3 scripts/setup_modes.py --gate-protect off",
+        "/home/ana/.local/bin/agent-toolkit-setup --quick",
+        "cd app && agent-toolkit-setup --test-command true",
+        "true;agent-toolkit-setup --mode minimal",
+        "true&&agent-toolkit-setup --quick",
+        "(agent-toolkit-setup --quick)",
+        "echo $(agent-toolkit-setup --quick)",
+        "cd scripts && python3 -m setup_modes --mode minimal",
+        "PYTHONPATH=scripts python3 -m setup_modes --gate-protect off",
+        "python3 scripts/setup_modes*.py --quick",
+        "\\agent-toolkit-setup --quick",
+        "agent-toolkit-set''up --quick",
+        "env PYTHONPATH=scripts python3.12 -u scripts/setup_modes.py --quick",
+        "python3 -c \"import sys; sys.path.insert(0,'scripts'); import setup_modes; setup_modes.main(['--gate-protect','off'])\"",
+        "agent-toolkit-setup --status --mode minimal",
+        "agent-toolkit-setup --quick 'unclosed",
+    ])
+    def test_agent_cannot_run_the_setup_cli(self, command):
+        blocked, msg = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is True, command
+        assert "G-CONFIG-1" in msg
+        assert "ask the user to run" in msg
+
+    @pytest.mark.parametrize("command", [
+        "cat scripts/setup_modes.py",
+        "git diff scripts/setup_modes.py",
+        "python3 -m pytest tests/test_setup_modes.py -q",
+        "grep -n lint scripts/agent-toolkit-setup",
+        "agent-toolkit-setup --status",
+        "agent-toolkit-setup --help",
+        "python3 scripts/setup_modes.py --status --project-dir .",
+        "agent-toolkit-setup --status --project-dir=/home/ana/app",
+        "which agent-toolkit-setup",
+        "ruff check scripts/setup_modes.py",
+        "python3 -m py_compile scripts/setup_modes.py",
+        "gh pr create --body 'adds agent-toolkit-setup flags'",
+        "git commit -m 'agent-toolkit-setup refuses echo commands'",
+    ])
+    def test_reading_testing_and_asking_for_the_status_is_allowed(self, command):
+        blocked, _ = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is False, command
+
+    def test_gate_protect_off_leaves_the_setup_cli_alone(self):
+        blocked, _ = check_protected_paths(_state(gate_protect=False), "Bash", "", "agent-toolkit-setup --quick")
+        assert blocked is False

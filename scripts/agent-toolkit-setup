@@ -12,5 +12,7 @@
 #   agent-toolkit-setup --report-protect off      # allow agent report writes (not recommended)
 #   agent-toolkit-setup --status               # show current config
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# install.sh links this file into ~/.local/bin, so follow the link to where it really is.
+SELF="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")"
+SCRIPT_DIR="$(dirname "$SELF")"
 exec python3 "$SCRIPT_DIR/setup_modes.py" "$@"

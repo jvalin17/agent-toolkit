@@ -92,6 +92,24 @@ CONFIG_MESSAGE = (
     "not change it. Ask the user to edit it, or use /agent-toolkit-mode for the mode."
 )
 
+# agent-toolkit-setup rewrites gates.json: an agent running it edits policy by proxy.
+# Running it is what counts, not naming it: linting, reading or committing its
+# source is ordinary work, and asking for the status changes nothing.
+SETUP_CLI_PROGRAMS = ("agent-toolkit-setup", "setup_modes.py")
+SETUP_CLI_MODULE = "setup_modes"
+SETUP_CLI_BASH_REF = re.compile(r"(?<![\w.-])(agent-toolkit-setup|setup_modes(\.py)?)(?![\w.-])")
+SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--help", "-h"})
+SETUP_CLI_FLAG_WITH_VALUE = "--project-dir"
+# Programs that run another program given as an argument.
+COMMAND_WRAPPERS = frozenset({"env", "sudo", "exec", "command", "nohup", "time", "nice", "xargs", "builtin"})
+VERSION_SUFFIX = re.compile(r"[\d.]+$")
+OPENS_INNER_COMMAND = re.compile(r"\$\(|`|[<>]\(")
+SETUP_CLI_MESSAGE = (
+    "G-CONFIG-1: agent-toolkit-setup changes enforcement policy and is for the user to run. "
+    "What to do: run `agent-toolkit-setup --status` or read gates.json to see the current settings; "
+    "for any change, ask the user to run the command themselves."
+)
+
 # Secret material: never readable by the agent through any tool.
 SECRET_FILE_PATTERNS = (
     re.compile(r"(^|/)signing\.key$"),
@@ -398,6 +416,70 @@ DISGUISE_MESSAGE = (
 )
 
 
+def _is_setup_cli(token: str) -> bool:
+    name = token.rsplit("/", 1)[-1]
+    if any(char in name for char in "*?["):
+        return any(fnmatchcase(program, name) for program in SETUP_CLI_PROGRAMS)
+    return name in SETUP_CLI_PROGRAMS
+
+
+def _setup_cli_arguments(tokens: list) -> Optional[list]:
+    """What the setup command is handed, when these tokens run it; None when they do not."""
+    while tokens and (ENV_ASSIGNMENT.match(tokens[0]) or tokens[0].rsplit("/", 1)[-1] in COMMAND_WRAPPERS):
+        tokens = tokens[1:]
+        while tokens and tokens[0].startswith("-"):
+            tokens = tokens[1:]
+    if not tokens:
+        return None
+    if _is_setup_cli(tokens[0]):
+        return tokens[1:]
+    if VERSION_SUFFIX.sub("", tokens[0].rsplit("/", 1)[-1]) not in INTERPRETERS:
+        return None
+    for index, token in enumerate(tokens[1:], start=1):
+        following = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if token == "-m":
+            return tokens[index + 2:] if following.rsplit(".", 1)[-1] == SETUP_CLI_MODULE else None
+        if token in ("-c", "-e"):
+            # Code that names the module can call it; what it passes cannot be read here.
+            return ["<code>"] if SETUP_CLI_MODULE in following else None
+        if not token.startswith("-"):
+            return tokens[index + 1:] if _is_setup_cli(token) else None
+    return None
+
+
+def _only_asks_for_status(arguments: list) -> bool:
+    asked = False
+    skip = False
+    for argument in arguments:
+        if skip:
+            skip = False
+        elif argument == SETUP_CLI_FLAG_WITH_VALUE:
+            skip = True
+        elif argument.startswith(SETUP_CLI_FLAG_WITH_VALUE + "="):
+            continue
+        elif argument in SETUP_CLI_READ_ONLY_FLAGS:
+            asked = True
+        else:
+            return False
+    return asked
+
+
+def _runs_setup_cli(command: str) -> bool:
+    """True when the command runs the setup command for anything but its status or help."""
+    if not SETUP_CLI_BASH_REF.search(QUOTES.sub("", command).replace("\\", "")):
+        return False
+    for segment in _segments(command):
+        for part in OPENS_INNER_COMMAND.split(segment):
+            tokens = _tokens(part.strip().strip("(){}").strip())
+            if tokens is None:
+                # Cannot be read as a command, and it names the setup command: refuse.
+                return True
+            arguments = _setup_cli_arguments(tokens)
+            if arguments is not None and not _only_asks_for_status(arguments):
+                return True
+    return False
+
+
 def _reads_only_in_name(command: str) -> bool:
     """True when a command on the read-only list is told to delete, write or run something."""
     if RUNS_ANOTHER_COMMAND.search(command):
@@ -555,6 +637,8 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
             return spec["message"] + " (only read-only commands may name this path)"
     if state.gate_protect and CONFIG_BASH_REF.search(command) and not read_only:
         return CONFIG_MESSAGE.format(name="that policy file")
+    if state.gate_protect and _runs_setup_cli(command):
+        return SETUP_CLI_MESSAGE
     acts = not read_only or _reads_only_in_name(command)
     if state.gate_protect and acts and _names_toolkit_home_in_disguise(command):
         return DISGUISE_MESSAGE

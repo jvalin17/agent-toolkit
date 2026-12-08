@@ -267,7 +267,7 @@ install_hooks() {
         ]
       },
       {
-        "matcher": "Write",
+        "matcher": "Write|Edit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -441,14 +441,30 @@ HOOKEOF
         echo "  [skip] taxonomy enforcement hook (already installed)"
     fi
 
-    # Add doc-guard hook (PreToolUse on Write — blocks writes outside project dir)
-    if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
+    # Add doc-guard hook (PreToolUse on Write, Edit and NotebookEdit — blocks writes outside project dir)
+    if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | (.command // "") | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
         jq --arg cmd "$doc_guard_cmd" '
-            .hooks.PreToolUse += [{"matcher": "Write", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Checking write path..."}]}]
+            .hooks.PreToolUse += [{"matcher": "Write|Edit|NotebookEdit", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Checking write path..."}]}]
         ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
         echo "  [installed] doc-guard hook (blocks writes outside project directory)"
     else
-        echo "  [skip] doc-guard hook (already installed)"
+        # An earlier install registered it for Write only: give it an entry of its own that
+        # covers all three tools. Other hooks that shared its entry keep their matcher.
+        if jq -e '.hooks.PreToolUse[]? | select(.matcher != "Write|Edit|NotebookEdit") | select(.hooks[]? | (.command // "") | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1 \
+            && jq '
+                def is_guard: (.command // "") | contains("check_doc_write");
+                (first(.hooks.PreToolUse[]?.hooks[]? | select(is_guard))) as $guard
+                | .hooks.PreToolUse |= (
+                    map(if .matcher == "Write|Edit|NotebookEdit" then .
+                        else .hooks = [(.hooks // [])[] | select(is_guard | not)] end)
+                    | map(select((.hooks | length) > 0))
+                    | if any(.[]; any(.hooks[]?; is_guard)) then .
+                      else . + [{"matcher": "Write|Edit|NotebookEdit", "hooks": [$guard]}] end)
+            ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"; then
+            echo "  [updated] doc-guard hook (covers Write, Edit and NotebookEdit)"
+        else
+            echo "  [skip] doc-guard hook (already installed)"
+        fi
     fi
 
     # Add route-to-skill hook (UserPromptSubmit)

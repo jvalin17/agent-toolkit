@@ -667,3 +667,25 @@ class TestBuildContextWithRoles:
         config_pos = context.find("Config:")
         role_pos = context.find("ACTIVE ROLES:")
         assert config_pos < role_pos
+
+
+class TestGateCommandWarnings:
+    """Session start says so when gates.json holds a command the gate refuses."""
+
+    def test_refused_lint_command_is_warned(self, tmp_path):
+        from session_init import check_gate_commands
+
+        (tmp_path / "gates.json").write_text(
+            json.dumps({"mode": "safe", "lint_command": "echo 'lint: pre-existing'"})
+        )
+        warnings = check_gate_commands(tmp_path)
+        assert len(warnings) == 1
+        assert "lint_command" in warnings[0]
+        assert "agent-toolkit-setup --lint-command" in warnings[0]
+
+    def test_trusted_commands_and_missing_config_are_quiet(self, tmp_path):
+        from session_init import check_gate_commands
+
+        assert check_gate_commands(tmp_path) == []
+        (tmp_path / "gates.json").write_text(json.dumps({"lint_command": "ruff check ."}))
+        assert check_gate_commands(tmp_path) == []
