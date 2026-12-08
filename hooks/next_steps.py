@@ -52,7 +52,7 @@ STEPS = (
     (r"stamp names a different skill", "run the skill this step needs through the Skill tool; a stamp cannot be copied from another skill."),
     (r"stamp was written via the cli", "run the skill through the Skill tool; on this host the stamp_skill tool is not accepted."),
     (r"^shallow review", "run /reviewer again and let it start the per-role review agents its Step 2 lists, then finalize again."),
-    (r"^score \d+ below threshold", "fix the lowest-scoring areas the evaluate report lists, then run /evaluate again. The threshold is the user's setting: do not change it, and report the score as it is."),
+    (r"^score .* below threshold", "fix the lowest-scoring areas the evaluate report lists, then run /evaluate again. The threshold is the user's setting: do not change it, and report the score as it is."),
     (r"^high-severity findings", "fix each high-severity finding, then run /reviewer again. If one cannot be fixed, tell the user which and why."),
     (r"^critical fix_now findings", "fix each fix_now finding, then run /assess again. If one cannot be fixed, tell the user which and why."),
 )

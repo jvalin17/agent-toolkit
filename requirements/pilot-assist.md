@@ -347,6 +347,14 @@ Stated limits after the reviews:
 - From a subfolder of the project the recorders find no run, as the commit gate itself reads the working folder.
 - Deleting the starting record through a disguised command starts a fresh record at the next tool call (the limit stated for every protected path).
 
+**Built 2026-12-07, toolkit-wide ("every block from toolkit must give agent how it could fix that block"):**
+
+- Every block message written in a hook holds the words "What to do:" followed by the next step. Blocking reasons from the finalize steps keep their short labels; their next steps are in `hooks/next_steps.py` and are added where the result is printed for the agent. A reason nobody listed gets a general next step.
+- `tests/test_block_messages.py` reads the messages out of the hook files and the reasons out of the finalize files, and fails on one without a next step of its own. No matcher was loosened for this.
+- The five messages met before now read differently: a read refused because something is chained to it says to run the read on its own line; the commit gate names the folder it looked in and says to run the skills there (and what to do from a git worktree); a missing execution plan no longer says it "was deleted" and says to commit if precommit already passed; a skill that was only started is reported as started, not as failed; the write guard says to write inside the project or ask the user.
+- A block no longer asks the agent for something it may not do: a missing or unreadable `gates.json` is the user's to restore.
+- A blocked tool call writes its reason to stderr as well as stdout, since hosts differ in which one they show.
+
 **Built 2026-11-26 and toolkit-wide (a test-first rule, outside this section's mode limit):** folder names that skip the test-first rule (`hooks`, `scripts`, `migrations`, `.github`, `templates`) count only as top-level project folders, in every mode including safe.
 
 **Also removed 2026-11-26 at the user's request:** the toolkit-wide refusal log (`hooks/refusal_log.py`, its call in `tdd_enforce.py`, and `tests/test_refusal_log.py`).

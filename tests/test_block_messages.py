@@ -45,7 +45,10 @@ MESSAGE_BUILDERS = {
     "session_monitor.py": {"handle_pre_tool_use"},
     "taxonomy_enforce.py": {"check_model_match"},
     "hook_io.py": {"run_guarded"},
+    "tdd_enforce.py": {"run_tdd_enforce"},
 }
+# Inside those functions, a reason is often built in a variable first.
+REASON_VARIABLES = {"reason", "message"}
 # Constants that hold a block reason. file -> names.
 MESSAGE_CONSTANTS = {
     "path_protection.py": {
@@ -101,6 +104,8 @@ def _hook_block_messages() -> list:
                 for inner in ast.walk(node):
                     if isinstance(inner, ast.Return) and inner.value is not None:
                         found += [(f"{path.name}:{inner.lineno}", text) for text in _texts(inner.value)]
+                    elif isinstance(inner, ast.Assign) and any(getattr(t, "id", "") in REASON_VARIABLES for t in inner.targets):
+                        found += [(f"{path.name}:{inner.lineno}", text) for text in _texts(inner.value)]
             elif isinstance(node, ast.Assign) and any(getattr(t, "id", "") in constants for t in node.targets):
                 found += [(where, text) for text in _texts(node.value)]
     return [(where, text) for where, text in found if text.strip()]
@@ -117,7 +122,11 @@ def _finalize_reasons() -> list:
                     found += [(f"{name}:{node.lineno}", text) for text in _texts(node.args[0])]
             elif isinstance(node, ast.Return) and isinstance(node.value, ast.List) and name == "finalize_checks.py":
                 found += [(f"{name}:{node.lineno}", text) for element in node.value.elts for text in _texts(element)]
-    return [(where, text) for where, text in found if text.strip() and NOT_BLOCKING not in text]
+    # A text that starts with a placeholder only wraps another reason, which is collected itself.
+    return [
+        (where, text) for where, text in found
+        if text.strip() and NOT_BLOCKING not in text and not text.startswith("{}")
+    ]
 
 
 def _has_step(text: str) -> bool:
@@ -248,7 +257,7 @@ class TestTheFiveMessagesThatSentTheAgentNowhere:
 
 class TestBlocksDoNotAskForWhatTheAgentMayNotDo:
     def test_a_missing_policy_file_is_the_users_to_restore(self, tmp_path):
-        (tmp_path / ".gates").mkdir()
+        (tmp_path / ".agent-toolkit").mkdir()
         event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m work"}})
 
         _code, output = run_gate(event, tmp_path)
@@ -276,3 +285,22 @@ class TestBlocksDoNotAskForWhatTheAgentMayNotDo:
         )
 
         assert _has_step(json.loads(done.stdout)["reason"])
+
+
+class TestABlockReachesTheAgentOnEitherChannel:
+    def test_a_blocked_tool_call_gives_its_reason_on_stderr_as_well_as_stdout(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"gate_mode": "legacy", "mode": "guarded"}))
+        event = json.dumps({
+            "hook_event_name": "PreToolUse", "tool_name": "Write",
+            "tool_input": {"file_path": str(tmp_path / ".gates" / "precommit-passed"), "content": "READY"},
+        })
+
+        done = subprocess.run(
+            [sys.executable, str(HOOKS / "session_monitor.py")], input=event, capture_output=True, text=True,
+            cwd=str(tmp_path), timeout=20,
+            env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(tmp_path)},
+        )
+
+        assert done.returncode == 2
+        assert MARKER in json.loads(done.stdout)["reason"]
+        assert ".gates/ is hook-managed" in done.stderr and MARKER in done.stderr

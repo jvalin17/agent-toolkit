@@ -587,6 +587,9 @@ def main() -> int:
     if response:
         event_name = hook_event or ("PreToolUse" if tool_name else "UserPromptSubmit")
         if blocked:
+            # Hosts differ in what they show for an exit code of 2: some read the
+            # JSON on stdout, some only stderr. The reason goes to both.
+            sys.stderr.write(response + "\n")
             print(make_block_json(response, agent=agent, event=event_name))
         else:
             print(make_context_json(response, agent=agent, event=event_name))
