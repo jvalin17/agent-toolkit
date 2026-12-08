@@ -16,6 +16,7 @@ signed mode with the secret held in CI (see gate/flags.py docstring).
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from bisect import bisect_right
 from fnmatch import fnmatchcase
@@ -114,21 +115,36 @@ READ_ONLY_HINT = (
 )
 
 # agent-toolkit-setup rewrites gates.json: an agent running it edits policy by proxy.
-# Running it is what counts, not naming it: linting, reading or committing its
-# source is ordinary work, and asking for the status changes nothing.
+# A command that names it is refused unless it is one that cannot run it: a read,
+# a linter, a test run, git, or the setup command itself asked only for its status.
+# Everything else that names it is refused, because a shell has too many ways to
+# run a program (`bash -c`, `eval`, `timeout`, `if ...; then`, `source`, ...).
 SETUP_CLI_PROGRAMS = ("agent-toolkit-setup", "setup_modes.py")
 SETUP_CLI_MODULE = "setup_modes"
-SETUP_CLI_BASH_REF = re.compile(r"(?<![\w.-])(agent-toolkit-setup|setup_modes(\.py)?)(?![\w.-])")
+SETUP_CLI_NAME = re.compile(r"agent-toolkit-setup|setup_modes")
 SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--help", "-h"})
 SETUP_CLI_FLAG_WITH_VALUE = "--project-dir"
 # Programs that run another program given as an argument.
 COMMAND_WRAPPERS = frozenset({"env", "sudo", "exec", "command", "nohup", "time", "nice", "xargs", "builtin"})
+# Programs that read or check a file they are given and never run it.
+NEVER_RUNS_ITS_ARGUMENTS = frozenset({
+    "git", "gh", "which", "type", "ruff", "flake8", "pylint", "pyflakes", "mypy", "black", "isort",
+    "bandit", "shellcheck", "pytest", "diffstat",
+})
+PYTHON_MODULES_THAT_ONLY_CHECK = frozenset({
+    "py_compile", "compileall", "pytest", "ruff", "flake8", "pylint", "mypy", "black", "isort",
+})
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 VERSION_SUFFIX = re.compile(r"[\d.]+$")
 OPENS_INNER_COMMAND = re.compile(r"\$\(|`|[<>]\(")
+SHELL_PUNCTUATION = ";&|()<>"
+MAX_SETUP_GLOB_LENGTH = 40
+MIN_SETUP_GLOB_LETTERS = 6
 SETUP_CLI_MESSAGE = (
     "G-CONFIG-1: agent-toolkit-setup changes enforcement policy and is for the user to run. "
     "What to do: run `agent-toolkit-setup --status` or read gates.json to see the current settings; "
-    "for any change, ask the user to run the command themselves."
+    "for any change, ask the user to run the command themselves. If this command only reads or "
+    "checks the setup command's source, run that on its own line."
 )
 
 # Secret material: never readable by the agent through any tool.
@@ -473,13 +489,17 @@ DISGUISE_MESSAGE = (
 
 def _is_setup_cli(token: str) -> bool:
     name = token.rsplit("/", 1)[-1]
-    if any(char in name for char in "*?["):
-        return any(fnmatchcase(program, name) for program in SETUP_CLI_PROGRAMS)
-    return name in SETUP_CLI_PROGRAMS
+    if not any(char in name for char in GLOB_CHARACTERS):
+        return name in SETUP_CLI_PROGRAMS
+    # A glob counts only when it spells out part of the name: a bare `*` names nothing.
+    spelled_out = re.sub(r"[*?\[\]!^]", "", name)
+    if len(name) > MAX_SETUP_GLOB_LENGTH or len(spelled_out) < MIN_SETUP_GLOB_LETTERS or name.count("[") > 2:
+        return False
+    return any(fnmatchcase(program, name) for program in SETUP_CLI_PROGRAMS)
 
 
 def _setup_cli_arguments(tokens: list) -> Optional[list]:
-    """What the setup command is handed, when these tokens run it; None when they do not."""
+    """What the setup command is handed, when these tokens plainly run it; None when they do not."""
     while tokens and (ENV_ASSIGNMENT.match(tokens[0]) or tokens[0].rsplit("/", 1)[-1] in COMMAND_WRAPPERS):
         tokens = tokens[1:]
         while tokens and tokens[0].startswith("-"):
@@ -491,14 +511,10 @@ def _setup_cli_arguments(tokens: list) -> Optional[list]:
     if VERSION_SUFFIX.sub("", tokens[0].rsplit("/", 1)[-1]) not in INTERPRETERS:
         return None
     for index, token in enumerate(tokens[1:], start=1):
-        following = tokens[index + 1] if index + 1 < len(tokens) else ""
-        if token == "-m":
-            return tokens[index + 2:] if following.rsplit(".", 1)[-1] == SETUP_CLI_MODULE else None
-        if token in ("-c", "-e"):
-            # Code that names the module can call it; what it passes cannot be read here.
-            return ["<code>"] if SETUP_CLI_MODULE in following else None
         if not token.startswith("-"):
             return tokens[index + 1:] if _is_setup_cli(token) else None
+        if token in ("-m", "-c", "-e", "-X", "-W"):
+            return None
     return None
 
 
@@ -519,18 +535,61 @@ def _only_asks_for_status(arguments: list) -> bool:
     return asked
 
 
+def _names_setup_cli(text: str, tokens: Optional[list]) -> bool:
+    if SETUP_CLI_NAME.search(QUOTES.sub("", text).replace("\\", "")):
+        return True
+    return any(_is_setup_cli(token) for token in tokens or [])
+
+
+def _cannot_run_setup_cli(tokens: list) -> bool:
+    """True when a command that names the setup command plainly does not run it for a change."""
+    tokens = [token for token in tokens if not ENV_ASSIGNMENT.match(token)] or tokens
+    if not tokens:
+        return True
+    name = tokens[0].rsplit("/", 1)[-1]
+    flags = [token for token in tokens[1:] if token.startswith("-")]
+    if name == "command" and flags[:1] and flags[0] in ("-v", "-V"):
+        return True
+    if name in SHELLS and "-n" in flags and "-c" not in flags:
+        return True  # `bash -n file` checks the syntax and runs nothing
+    arguments = _setup_cli_arguments(tokens)
+    if arguments is not None:
+        return _only_asks_for_status(arguments)
+    if name in NEVER_RUNS_ITS_ARGUMENTS or name in READ_ONLY_COMMANDS - {"awk", "find"}:
+        return True
+    if VERSION_SUFFIX.sub("", name) in ("python", "python3") and "-m" in tokens:
+        module = tokens[tokens.index("-m") + 1] if tokens.index("-m") + 1 < len(tokens) else ""
+        return module in PYTHON_MODULES_THAT_ONLY_CHECK and tokens.index("-m") == 1
+    return False
+
+
+def _one_command(command: str) -> Optional[list]:
+    """The command's words when it is a single command with nothing chained, substituted or redirected."""
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=SHELL_PUNCTUATION)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        return None
+    if any(word and all(char in SHELL_PUNCTUATION for char in word) for word in words):
+        return None
+    return words
+
+
 def _runs_setup_cli(command: str) -> bool:
-    """True when the command runs the setup command for anything but its status or help."""
-    if not SETUP_CLI_BASH_REF.search(QUOTES.sub("", command).replace("\\", "")):
-        return False
+    """True when the command names the setup command and could run it for more than its status."""
+    whole = _one_command(command)
+    if whole is not None:
+        # One command, however many lines its quoted text has (a commit message).
+        return _names_setup_cli(command, whole) and not _cannot_run_setup_cli(whole)
     for segment in _segments(command):
         for part in OPENS_INNER_COMMAND.split(segment):
-            tokens = _tokens(part.strip().strip("(){}").strip())
-            if tokens is None:
-                # Cannot be read as a command, and it names the setup command: refuse.
-                return True
-            arguments = _setup_cli_arguments(tokens)
-            if arguments is not None and not _only_asks_for_status(arguments):
+            part = part.strip().strip("(){}").strip()
+            tokens = _tokens(part)
+            if not _names_setup_cli(part, tokens):
+                continue
+            # Named, and either unreadable as a command or not known to be harmless: refuse.
+            if tokens is None or not _cannot_run_setup_cli(tokens):
                 return True
     return False
 

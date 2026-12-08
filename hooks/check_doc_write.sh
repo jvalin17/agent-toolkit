@@ -20,10 +20,15 @@ if [ "${AGENT_TOOLKIT_DEV:-}" = "1" ] && python3 "$(dirname "$0")/dev_mode.py" "
 fi
 
 # The decision is made in Python (one program to depend on, and it writes the
-# JSON itself, so a path with quotes cannot break the answer).
-if ! command -v python3 >/dev/null 2>&1; then
-    printf '%s\n' '{"decision":"block","reason":"Write outside project directory: python3 was not found, so the target cannot be shown to be inside the current project and the write was refused. What to do: stop and tell the user that agent-toolkit needs python3 on PATH; do not try another way to write the file."}'
+# JSON itself, so a path with quotes cannot break the answer). If Python is
+# missing, fails or says nothing it should have said, the write is refused.
+refuse() {
+    printf '%s\n' "{\"decision\":\"block\",\"reason\":\"Write outside project directory: $1, so the target cannot be shown to be inside the current project and the write was refused. What to do: stop and tell the user that agent-toolkit needs a working python3 on PATH; do not try another way to write the file.\"}"
     exit 0
-fi
+}
 
-exec python3 "$(dirname "$0")/check_doc_write.py"
+command -v python3 >/dev/null 2>&1 || refuse "python3 was not found"
+
+ANSWER=$(python3 "$(dirname "$0")/check_doc_write.py") || refuse "python3 could not run the write guard"
+[ -n "$ANSWER" ] && printf '%s\n' "$ANSWER"
+exit 0

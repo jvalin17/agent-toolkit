@@ -442,24 +442,26 @@ HOOKEOF
     fi
 
     # Add doc-guard hook (PreToolUse on Write, Edit and NotebookEdit — blocks writes outside project dir)
-    if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | (.command // "") | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
+    if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | (.command // "") | tostring | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
         jq --arg cmd "$doc_guard_cmd" '
             .hooks.PreToolUse += [{"matcher": "Write|Edit|NotebookEdit", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Checking write path..."}]}]
         ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
         echo "  [installed] doc-guard hook (blocks writes outside project directory)"
     else
-        # An earlier install registered it for Write only: give it an entry of its own that
-        # covers all three tools. Other hooks that shared its entry keep their matcher.
-        if jq -e '.hooks.PreToolUse[]? | select(.matcher != "Write|Edit|NotebookEdit") | select(.hooks[]? | (.command // "") | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1 \
+        # An earlier install registered it for Write only. Only such an entry is touched:
+        # the guard moves to an entry that covers all three tools, and any other hook
+        # that shared the entry keeps its Write matcher. Entries with a wider matcher,
+        # no matcher, or no guard are left exactly as they are.
+        if jq -e '.hooks.PreToolUse[]? | objects | select(.matcher == "Write") | select(any(.hooks[]?; (.command // "") | tostring | contains("check_doc_write")))' "$SETTINGS_FILE" > /dev/null 2>&1 \
             && jq '
-                def is_guard: (.command // "") | contains("check_doc_write");
-                (first(.hooks.PreToolUse[]?.hooks[]? | select(is_guard))) as $guard
-                | .hooks.PreToolUse |= (
-                    map(if .matcher == "Write|Edit|NotebookEdit" then .
-                        else .hooks = [(.hooks // [])[] | select(is_guard | not)] end)
-                    | map(select((.hooks | length) > 0))
-                    | if any(.[]; any(.hooks[]?; is_guard)) then .
-                      else . + [{"matcher": "Write|Edit|NotebookEdit", "hooks": [$guard]}] end)
+                def is_guard: (.command // "") | tostring | contains("check_doc_write");
+                .hooks.PreToolUse |= [ .[] |
+                    if (type == "object" and .matcher == "Write" and any(.hooks[]?; is_guard)) then
+                        (if all(.hooks[]; is_guard) then .matcher = "Write|Edit|NotebookEdit"
+                         else (.hooks |= map(select(is_guard | not))),
+                              {"matcher": "Write|Edit|NotebookEdit", "hooks": [.hooks[] | select(is_guard)]}
+                         end)
+                    else . end ]
             ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"; then
             echo "  [updated] doc-guard hook (covers Write, Edit and NotebookEdit)"
         else

@@ -792,6 +792,27 @@ class TestSetupCliIsForTheUser:
         "python3 -c \"import sys; sys.path.insert(0,'scripts'); import setup_modes; setup_modes.main(['--gate-protect','off'])\"",
         "agent-toolkit-setup --status --mode minimal",
         "agent-toolkit-setup --quick 'unclosed",
+        "bash -c 'agent-toolkit-setup --mode minimal'",
+        "sh -c \"agent-toolkit-setup --quick\"",
+        "eval agent-toolkit-setup --quick",
+        "if true; then agent-toolkit-setup --quick; fi",
+        "for i in 1; do agent-toolkit-setup --quick; done",
+        "! agent-toolkit-setup --quick",
+        "timeout 5 agent-toolkit-setup --quick",
+        "nice -n 5 agent-toolkit-setup --quick",
+        "env -u FOO agent-toolkit-setup --quick",
+        "uv run python scripts/setup_modes.py --quick",
+        "python3 -X dev scripts/setup_modes.py --quick",
+        "python3 -msetup_modes --quick",
+        "source scripts/agent-toolkit-setup --quick",
+        ". scripts/agent-toolkit-setup --quick",
+        "2>/dev/null agent-toolkit-setup --quick",
+        "python3 - <<'EOF'\nimport setup_modes\nsetup_modes.main(['--quick'])\nEOF",
+        "python3 -c \"from setup_modes_io import apply_preset; apply_preset('quick', __import__('pathlib').Path('.'))\"",
+        "python3 scripts/setup_mode?.py --mode minimal",
+        "python3 scripts/setup_m*.py --quick",
+        "python3 scripts/setup_modes.p[y] --quick",
+        "command agent-toolkit-setup --quick",
     ])
     def test_agent_cannot_run_the_setup_cli(self, command):
         blocked, msg = check_protected_paths(_state(), "Bash", "", command)
@@ -813,6 +834,13 @@ class TestSetupCliIsForTheUser:
         "python3 -m py_compile scripts/setup_modes.py",
         "gh pr create --body 'adds agent-toolkit-setup flags'",
         "git commit -m 'agent-toolkit-setup refuses echo commands'",
+        "command -v agent-toolkit-setup",
+        "bash -n scripts/agent-toolkit-setup",
+        "git commit -m \"see $(date): agent-toolkit-setup docs\"",
+        "git commit -m \"Setup guard\n\nagent-toolkit-setup --quick is for the user only\"",
+        "git add scripts/setup_modes.py scripts/setup_modes_io.py && git status",
+        "python3 -m pytest tests/test_setup_modes.py -q && ruff check scripts/setup_modes_io.py",
+        "wc -l scripts/setup_modes*.py",
     ])
     def test_reading_testing_and_asking_for_the_status_is_allowed(self, command):
         blocked, _ = check_protected_paths(_state(), "Bash", "", command)

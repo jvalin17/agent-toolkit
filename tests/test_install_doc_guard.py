@@ -82,3 +82,22 @@ def test_the_fresh_install_check_reads_hooks_without_a_command():
     done = subprocess.run(["jq", "-e", program], input=settings, capture_output=True, text=True)
 
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("matcher", ["Write|Edit|MultiEdit|NotebookEdit", "*", WIDE])
+def test_an_entry_that_already_covers_more_than_write_is_left_alone(matcher):
+    settings = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [OTHER, GUARD]}]}}
+
+    assert _widen(settings) == settings
+
+
+def test_an_entry_with_no_matcher_is_left_alone():
+    settings = {"hooks": {"PreToolUse": [{"hooks": [GUARD]}]}}
+
+    assert _widen(settings) == settings
+
+
+def test_unrelated_entries_are_kept_even_when_they_hold_no_hooks():
+    result = _widen({"hooks": {"PreToolUse": [{"matcher": "Read"}, {"matcher": "Write", "hooks": [GUARD]}]}})
+
+    assert result["hooks"]["PreToolUse"] == [{"matcher": "Read"}, {"matcher": WIDE, "hooks": [GUARD]}]
