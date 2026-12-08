@@ -156,8 +156,8 @@ Two independent axes in `gates.json`:
 | Combo | Commit gates | Push gates | Notes |
 |-------|-------------|------------|-------|
 | legacy · mode default | precommit | — | Template default |
-| legacy · mode standard | precommit | evaluate | Common production preset |
-| legacy · mode safe | precommit | evaluate + reviewer | Lockdown preset |
+| legacy · mode standard | precommit | — | Adds test-first and plan checks while editing; same gates as default |
+| legacy · mode safe | precommit | reviewer | Lockdown preset. For evaluate on push, use signed mode with a profile |
 | signed · profile standard | precommit (JWT) | evaluate (JWT) | Team + CI |
 | signed · profile paranoid | precommit + evaluate | reviewer + assess | Strongest team setup |
 

@@ -19,7 +19,10 @@ EXEC_WRAPPERS = {"env", "command", "exec", "nohup", "xargs", "sudo", "doas", "ti
 # Shells whose -c argument is itself a command line.
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 # git global options that take a value before the subcommand.
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
+GIT_VALUE_OPTIONS = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--attr-source",
+    "--config-env",
+}
 # Subcommand options that mean "do nothing": these are not gated.
 DRY_RUN_FLAGS = {"--dry-run", "-n", "--help", "-h"}
 

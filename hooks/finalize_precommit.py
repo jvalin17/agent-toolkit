@@ -332,10 +332,10 @@ def _append_session_summary(project_dir: Path) -> None:
 
 
 def _collect_diff_checks(project_dir: Path) -> dict:
-    """Staged diff (or unstaged fallback) plus the TDD/noqa/UI scans over it."""
-    diff_text = checks._git_output(project_dir, ["diff", "--cached", "--unified=0"])
+    """Scans over staged and unstaged changes together: a staged rename alone hid the rest."""
+    diff_text = checks._git_output(project_dir, ["diff", "HEAD", "--unified=0"])
     if not diff_text.strip():
-        diff_text = checks._git_output(project_dir, ["diff", "HEAD", "--unified=0"])
+        diff_text = checks._git_output(project_dir, ["diff", "--cached", "--unified=0"])
     return {
         "diff_text": diff_text,
         "untested": check_diff_for_untested_functions(diff_text),

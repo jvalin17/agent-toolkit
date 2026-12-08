@@ -25,6 +25,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import url_guard  # noqa: E402
+
 try:
     import httpx
 except ImportError:
@@ -352,16 +356,17 @@ def fetch(source_type: str, source: str, cache_dir: Path) -> FetchResult:
         # Block git exploit vectors
         if any(flag in source for flag in ["--upload-pack", "--config", "-c "]):
             raise ValueError(f"Suspicious repo URL rejected: {source[:50]}")
+        url_guard.check_public_url(source, url_guard.resolve_host)
 
         repo_dir = cache_dir / slug(source)
         if repo_dir.exists():
             subprocess.run(
-                ["git", "-C", str(repo_dir), "pull", "--ff-only"],
+                ["git", "-c", "http.followRedirects=false", "-C", str(repo_dir), "pull", "--ff-only"],
                 capture_output=True, timeout=120, check=False,
             )
         else:
             subprocess.run(
-                ["git", "clone", "--depth", "1", source, str(repo_dir)],
+                ["git", "-c", "http.followRedirects=false", "clone", "--depth", "1", source, str(repo_dir)],
                 capture_output=True, timeout=300, check=False,
             )
         return FetchResult(source_type="repo", path=repo_dir)
@@ -370,7 +375,7 @@ def fetch(source_type: str, source: str, cache_dir: Path) -> FetchResult:
         if httpx is None:
             raise ImportError("httpx is required for URL fetching: pip install httpx")
 
-        response = httpx.get(source, follow_redirects=True, timeout=30)
+        response = url_guard.fetch_public(source, httpx.get, timeout=30, resolve=url_guard.resolve_host)
         if markdownify:
             md_content = markdownify(response.text, strip=["script", "style", "nav"])
         else:
@@ -386,7 +391,7 @@ def fetch(source_type: str, source: str, cache_dir: Path) -> FetchResult:
         if httpx is None:
             raise ImportError("httpx is required for paper fetching: pip install httpx")
 
-        response = httpx.get(source, follow_redirects=True, timeout=60)
+        response = url_guard.fetch_public(source, httpx.get, timeout=60, resolve=url_guard.resolve_host)
         pdf_path = cache_dir / f"{slug(source)}.pdf"
         pdf_path.write_bytes(response.content)
 

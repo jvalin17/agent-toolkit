@@ -38,6 +38,8 @@ Set the gate commands with `agent-toolkit-setup --lint-command "ruff check ."` (
 
 A `mode` value that is not one of the seven names is not ignored: the toolkit enforces `safe`, the strictest mode, and says so at every session start until the name is fixed. Earlier versions fell back to `default`, so a misspelt `safe` quietly dropped the plan and reviewer checks.
 
+A command that names `gates.json`, `.gates/`, `.session/`, `reports/` or `.agent-toolkit/` is allowed only when it plainly reads. The check denies by default: a program, a `git` subcommand or an option that is not known to only read counts as a write (`git -c core.pager=…`, `rg --pre`, `less -o`, `awk -i inplace`, `PATH=… cat`, a program run from outside the system folders). `cd` and plain variable assignments are fine. The older `scripts/set-gate-mode.sh` and `scripts/setup-signed-gates.sh` are covered by the same rule as `agent-toolkit-setup`.
+
 Enforcement is always block. A `gates.json` that exists but cannot be parsed blocks commit and push until it is fixed. Keep **`gate_protect`** and **`report_protect`** at defaults for any project where the agent can commit or push.
 
 ## Rare but important

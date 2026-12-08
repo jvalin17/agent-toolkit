@@ -2,7 +2,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **15 skills**, hooks that verify behavior (not agent claims).
+Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **15 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed.
 
 Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI client (Aider and others use `hosts/default.json`). Detection loads `hosts/<id>.json`; skills are short stubs with modules pulled on demand.
 
@@ -11,6 +11,17 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 "Use /implementation to build a user auth system"
 "use the security role to review auth"
 ```
+
+### What is enforced, and where
+
+| | Claude Code | Cursor, Codex, Grok | Gemini, Windsurf, others |
+|---|---|---|---|
+| Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host <name>` | Only through `scripts/atk.py commit` / `push` |
+| Test-first order, protected paths | Hook | Hook | Instructions only |
+| Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
+| Tests and lint at commit time | Re-run by the toolkit | Re-run by the toolkit | Re-run by the toolkit |
+
+Two limits. Five of the precommit checks are the agent's own report (instructions addressed, rule violations, README valid, tests meaningful, app verified): the toolkit checks that the report is complete and consistent, not that it is true. And the hooks read command text, so an agent that sets out to get round them can; they stop drift and shortcuts. The backstop against that is signed gates with the key held in CI ([gate-unlock.md](shared/gate-unlock.md)).
 
 Pipeline: [docs/workflow.md](docs/workflow.md) · Multi-host: [docs/other-llms.md](docs/other-llms.md)
 
@@ -59,7 +70,7 @@ agent-toolkit-continue "Build a price comparison feature"
 
 1. Open a project → roles auto-detect from files (e.g. React+Express+Prisma → frontend, backend, dba, security).
 2. Ask for a change → matching roles inject checks; research/implement skills run as needed.
-3. Commit → detected roles review in parallel; hooks verify session/tool evidence, not self-reports.
+3. Commit → detected roles review in parallel; the commit hook re-runs tests and lint itself and checks the session record. The rest of the precommit report is the agent's own and is checked for completeness ([GATE-RULES.md](shared/GATE-RULES.md)).
 
 ---
 
@@ -176,7 +187,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 | Feature | Command / doc |
 |---------|----------------|
-| Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` |
+| Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
 | Bootstrap knowledge | `bash roles/bootstrap.sh` · `bash roles/bootstrap-books.sh` |
 | Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` |
 | Auto-continue | `agent-toolkit-continue "…"` · [architecture/auto-continuation.md](architecture/auto-continuation.md) |
