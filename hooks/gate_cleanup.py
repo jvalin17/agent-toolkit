@@ -96,19 +96,20 @@ def _note_gated_commit(project_dir: Path) -> None:
     """During a pilot-assist run: record that this commit came through the gate.
 
     This hook only runs after a commit command the commit gate allowed. The
-    run ends here once the agent's own state says it is finished and the gate
-    integrity check finds nothing; until then the check keeps running.
+    run ends here when the gate integrity check finds nothing (decided by the
+    user 2026-12-07); while a finding stands it stays open. The agent's own run
+    state is not read: it could be edited to end the checking. If the agent is
+    still working, the next tool call starts a new record from this commit.
     Bookkeeping only: a failure is written to stderr and blocks nothing.
     """
     try:
         import gate_integrity
-        from autopilot_state import is_active
         from gate_integrity_checks import detect
 
         if not gate_integrity.run_is_active(project_dir):
             return
         gate_integrity.record_gate_pass(project_dir)
-        if not is_active(project_dir) and not detect(project_dir):
+        if not detect(project_dir):
             gate_integrity.close_baseline(project_dir)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")

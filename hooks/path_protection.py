@@ -28,13 +28,18 @@ from session_state import SessionState  # noqa: E402
 
 # --- Protected locations --------------------------------------------------------
 
+# What may follow a protected folder's name in a shell command for it to be that
+# folder: a slash, a space, the end, a quote, or shell punctuation that ends a word
+# (`rm -rf .gates)`, `rm -rf .gates;echo`).
+NAME_ENDS_HERE = r"(/|\s|$|['\"`)};&|<>])"
+
 # Hook-managed directories: readable, never writable by the agent.
 PROTECTED_PATHS = (
     {
         "marker": ".session/",
         "suffix": ".session",
         "path_key": ".session",
-        "bash_ref": re.compile(r"\.session(/|\s|$|['\"])"),
+        "bash_ref": re.compile(r"\.session" + NAME_ENDS_HERE),
         "rule": "G-SESSION-1",
         "read_tool": "deny",
         "message": ".session/ is hook-managed — use a different path.",
@@ -43,7 +48,7 @@ PROTECTED_PATHS = (
         "marker": ".gates/",
         "suffix": ".gates",
         "path_key": ".gates",
-        "bash_ref": re.compile(r"\.gates(/|\s|$|['\"])"),
+        "bash_ref": re.compile(r"\.gates" + NAME_ENDS_HERE),
         "rule": "G-GATE-1",
         "read_tool": "allow",
         "message": ".gates/ is hook-managed — run /precommit or /evaluate instead.",
@@ -52,7 +57,7 @@ PROTECTED_PATHS = (
         "marker": "reports/",
         "suffix": "/reports",
         "path_key": "reports",
-        "bash_ref": re.compile(r"\breports(/|\s|$|['\"])"),
+        "bash_ref": re.compile(r"\breports" + NAME_ENDS_HERE),
         "rule": "G-REPORT-1",
         "read_tool": "allow",
         "message": "reports/ is hook-managed — use finalize_report.py to write reports.",
@@ -61,7 +66,7 @@ PROTECTED_PATHS = (
         "marker": ".gate/",
         "suffix": ".gate",
         "path_key": ".gate",
-        "bash_ref": re.compile(r"\.gate(/|\s|$|['\"])"),
+        "bash_ref": re.compile(r"\.gate" + NAME_ENDS_HERE),
         "rule": "G-GATE-1",
         "read_tool": "allow",
         "message": ".gate/ holds the signing key and token — hook-managed, use setup-signed-gates.sh.",
@@ -140,6 +145,14 @@ WRITE_REDIRECT = re.compile(r"(?<![0-9])>{1,2}\s*(?!/dev/null)|[0-9]>{1,2}\s*(?!
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Programs that execute a heredoc body as code; for anything else the body is data.
 INTERPRETERS = {"bash", "sh", "zsh", "dash", "ksh", "python", "python3", "node", "perl", "ruby", "php"}
+# What `find` can be told to do to the files it finds, beyond listing them.
+FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+# An awk program that runs a command or sends its output into one.
+AWK_RUNS_OR_PIPES = re.compile(r"\bsystem\s*\(|\|")
+MAX_SUBSTITUTION_DEPTH = 8
+# Stands in for a heredoc body that is data. No `<` or `>`: it must not read as a redirect.
+HEREDOC_DATA = "heredoc-data"
+HEREDOC_DATA_THEN_CLOSE = re.compile(re.escape(HEREDOC_DATA) + r"[ \t]*\n[ \t]*(?=[)`\"'])")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2(?=\n|$)", re.DOTALL)
 
 
@@ -159,9 +172,12 @@ def _strip_data_heredocs(command: str) -> str:
         names = {t.rsplit("/", 1)[-1] for t in tokens}
         if names & INTERPRETERS:
             return match.group(0)
-        return match.group(0)[: match.start(3) - match.start()] + "<heredoc-data>" + match.group(0)[match.end(3) - match.start():]
+        opener_rest = match.group(0)[: match.start(3) - match.start()].rstrip("\n")
+        return opener_rest + " " + HEREDOC_DATA
 
-    return HEREDOC.sub(replace, command)
+    # The body and its end marker go; a bracket or quote that closed on the line
+    # after the marker is pulled up, so the command still reads as one command.
+    return HEREDOC_DATA_THEN_CLOSE.sub(HEREDOC_DATA, HEREDOC.sub(replace, command))
 
 
 def _segment_is_read_only(segment: str) -> bool:
@@ -181,12 +197,61 @@ def _segment_is_read_only(segment: str) -> bool:
         return sub not in GIT_WRITE_SUBCOMMANDS
     if cmd in ("awk", "sed") and any(t in ("-i", "--in-place") for t in tokens):
         return False
+    if cmd == "find" and FIND_ACTIONS & set(tokens):
+        return False
+    if cmd == "sort" and any(t == "-o" or t.startswith("--output") for t in tokens):
+        return False
+    if cmd == "awk" and any(AWK_RUNS_OR_PIPES.search(t) for t in tokens[1:]):
+        return False
     return True
 
 
-def _command_is_read_only(command: str) -> bool:
-    """Every segment must be a read-only command; one writer poisons the whole line."""
-    return all(_segment_is_read_only(seg) for seg in _segments(command))
+def _substituted_commands(command: str) -> Optional[list]:
+    """The commands inside `$(...)`, backticks and `<(...)` / `>(...)`, outermost only.
+
+    None when a bracket or backtick is never closed: what would run cannot be
+    read, so the caller treats the command as a write.
+    """
+    found = []
+    position, length = 0, len(command)
+    while position < length:
+        char = command[position]
+        if char == "`":
+            end = command.find("`", position + 1)
+            if end < 0:
+                return None
+            found.append(command[position + 1:end])
+            position = end + 1
+            continue
+        if char in "$<>" and command.startswith("(", position + 1) and not command.startswith("((", position + 1):
+            depth, end = 1, position + 2
+            while end < length and depth:
+                depth += (command[end] == "(") - (command[end] == ")")
+                end += 1
+            if depth:
+                return None
+            found.append(command[position + 2:end - 1])
+            position = end
+            continue
+        position += 1
+    return found
+
+
+def _command_is_read_only(command: str, depth: int = 0) -> bool:
+    """Every segment must be a read-only command; one writer poisons the whole line.
+
+    A command run inside another (`echo $(rm -rf .gates)`) is judged the same
+    way, so reading through a substitution stays allowed and acting through
+    one does not.
+    """
+    if depth > MAX_SUBSTITUTION_DEPTH:
+        return False
+    if not all(_segment_is_read_only(seg) for seg in _segments(command)):
+        return False
+    inner = _substituted_commands(command)
+    if inner is None:
+        return False
+    return all(_command_is_read_only(text, depth + 1) for text in inner)
 
 
 # --- The toolkit's home folder under another spelling ---------------------------------------
@@ -235,7 +300,6 @@ LIST_END = re.compile(r"[{},]")
 BRACKET_GLOB = re.compile(r"\[[^\]]*\]\]?")  # any one character: more than the glob allows, never less
 PLAIN_FOLDER = re.compile(r"(?:~|\$\w+|\$\{\w+\}|[a-z0-9_-][\w.-]*)\Z")
 QUOTES = re.compile(r"['\"]")
-FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 RUNS_ANOTHER_COMMAND = re.compile(r"\$\(|`|[<>]\(|\bsystem\s*\(")
 
 

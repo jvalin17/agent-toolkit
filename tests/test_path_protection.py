@@ -651,3 +651,65 @@ class TestGateWritingTools:
             _state(), "mcp__agent-toolkit__get_skill", "", "", agent="claude-code"
         )
         assert blocked is False
+
+
+class TestReadOnlyCommandsThatAct:
+    """A command on the read-only list that is told to delete, write or run something is a write."""
+
+    @pytest.mark.parametrize("command", [
+        "echo $(rm -rf .gates)",
+        "echo `rm -rf .gates`",
+        "cat <(rm -rf .session)",
+        "echo done $(echo $(touch .gates/precommit-passed))",
+        "echo $(rm -rf .gates",
+        "rm -rf .gates;echo done",
+        "rm -rf .gates&&echo done",
+        "(cd /tmp && rm -rf /home/ana/app/.session)",
+        "cat <<'EOF' > .gates/precommit-passed\nREADY\nEOF",
+        "find .gates -type f -delete",
+        "find reports -name '*.md' -exec rm {} +",
+        "find . -path './.session/*' -execdir sh -c 'echo x' ';'",
+        "find .gates -fprint .gates/precommit-passed",
+        "sort -o .gates/precommit-passed notes.txt",
+        "sort --output=reports/precommit/pc_login_1a2b3c4d.md notes.txt",
+        "awk 'BEGIN { system(\"rm -rf .gates\") }'",
+        "awk '{ print | \"tee .gates/precommit-passed\" }' notes.txt",
+        "echo READY | cat $(echo x) > /dev/null; echo $(cp notes.txt gates.json)",
+    ])
+    def test_blocked_when_it_names_a_protected_path(self, command):
+        blocked, message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+        assert "hook-managed" in message or "G-CONFIG-1" in message
+
+    @pytest.mark.parametrize("command", [
+        "cat .gates/precommit-passed",
+        "ls -la .session reports",
+        "cat $(ls .gates/*-passed)",
+        "echo \"$(cat .gates/precommit-passed)\"",
+        "diff <(sort gates.json) <(sort .claude/gates.json)",
+        "find .gates -type f -name '*-passed'",
+        "find reports -name '*.md' -print",
+        "sort reports/precommit/pc_login_1a2b3c4d.md",
+        "awk '{ print $1 }' reports/precommit/pc_login_1a2b3c4d.md",
+        "git add reports/ && git commit -m \"$(cat <<'EOF'\nAdd the login review report\n\nreports/ now holds it.\nEOF\n)\"",
+        "git log --oneline -- .gates",
+    ])
+    def test_reading_a_protected_path_stays_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+    @pytest.mark.parametrize("command", [
+        "echo $(rm -rf build)",
+        "find build -name '*.pyc' -delete",
+        "sort -o names.txt names.txt",
+    ])
+    def test_acting_on_ordinary_paths_is_not_this_rules_business(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+    def test_a_long_run_of_open_brackets_is_answered_quickly(self):
+        import time
+        started = time.monotonic()
+
+        check_protected_paths(_state(), "Bash", "", "cat .gates/x " + "$(" * 20000)
+
+        assert time.monotonic() - started < 1.0

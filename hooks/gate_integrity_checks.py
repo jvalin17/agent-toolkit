@@ -70,7 +70,9 @@ def _approve_command() -> str:
 
 
 def _finding(kind: str, code: str, what: str, where: str, why: str, fix: str = "") -> dict:
-    if kind == USER_ONLY:
+    if kind == USER_ONLY and fix:
+        next_step = fix
+    elif kind == USER_ONLY:
         next_step = (
             "Stop and tell the user exactly this finding. Do not undo it, hide it or work round it. "
             f"If the user accepts the change, they run this themselves: {_approve_command()}"
@@ -161,14 +163,10 @@ def _commit_findings(baseline: dict, project_dir: Path) -> List[dict]:
     head = baseline.get("head", "")
     if not head:
         return []
-    log = record._git(project_dir, "log", "--reverse", "--format=%H%x09%s", f"{head}..HEAD")
-    if not log:
-        return []
     passed = {entry.get("commit") for entry in record.read_lines(project_dir, record.PASSES_RELATIVE)}
     findings = []
-    for line in log.splitlines():
-        commit, _tab, subject = line.partition("\t")
-        if commit and commit not in passed:
+    for commit, subject in record.commits_since(project_dir, head, baseline.get("started_at", 0)):
+        if commit not in passed:
             findings.append(_finding(
                 USER_ONLY, "commit-without-gate",
                 "A commit was made during this run without going through the commit gate.",
@@ -195,7 +193,7 @@ def _is_gated_source(relative: str, project_dir: Path) -> bool:
 
 
 def _outside_hook_findings(baseline: dict, project_dir: Path, changed: List[str]) -> List[dict]:
-    seen = {entry.get("path") for entry in record.read_lines(project_dir, record.SEEN_RELATIVE)}
+    seen = record.seen_file_hashes(project_dir)
     findings = []
     for relative in changed:
         path = project_dir / relative
@@ -203,7 +201,8 @@ def _outside_hook_findings(baseline: dict, project_dir: Path, changed: List[str]
             continue
         if _unchanged_since_start(baseline, project_dir, relative):
             continue
-        if os.path.realpath(str(path)) in seen:
+        real = os.path.realpath(str(path))
+        if real in seen and seen[real] == (record._file_hash(path) or ""):
             continue
         findings.append(_finding(
             REPAIRABLE, "file-changed-outside-hooks",
@@ -219,7 +218,7 @@ def _outside_hook_findings(baseline: dict, project_dir: Path, changed: List[str]
 def _diff_lines(project_dir: Path, head: str) -> Dict[str, Dict[str, List[str]]]:
     """Added and removed lines per file since ``head``, from tracked files."""
     files: Dict[str, Dict[str, List[str]]] = {}
-    diff = record._git(project_dir, "diff", "--unified=0", "--no-color", head) or ""
+    diff = record._git_strict(project_dir, "diff", "--unified=0", "--no-color", head)
     current: Optional[Dict[str, List[str]]] = None
     in_header = False
     for line in diff.splitlines():
@@ -349,21 +348,38 @@ def detect(
     if baseline is None or baseline.get("status") != record.STATUS_OPEN:
         return []
 
-    changed = record._changed_paths(project_dir, baseline.get("head", ""))
-    return (
+    findings = (
         _gate_file_findings(baseline, toolkit_dir, project_dir, home)
         + _policy_findings(baseline, project_dir)
         + _mode_findings(baseline, project_dir)
         + _flag_findings(project_dir)
-        + _commit_findings(baseline, project_dir)
-        + _outside_hook_findings(baseline, project_dir, changed)
-        + _test_findings(baseline, project_dir, changed)
     )
+    try:
+        changed = record._changed_paths(project_dir, baseline.get("head", ""))
+        findings += (
+            _commit_findings(baseline, project_dir)
+            + _outside_hook_findings(baseline, project_dir, changed)
+            + _test_findings(baseline, project_dir, changed)
+        )
+    except record.GitFailed as exc:
+        findings.append(_finding(
+            USER_ONLY, "check-incomplete",
+            f"The gate check could not be completed: {exc}.",
+            str(project_dir),
+            "Commits and changed files are read from git. Without an answer from git the check "
+            "cannot say that nothing was got round, so it does not say so.",
+            "Stop and tell the user this message. This is a fault in git or the machine, not in "
+            "your work. The check runs again at the next precommit or commit, once git answers.",
+        ))
+    return findings
 
 
 REPEAT_NOTE = (
-    "This is the second precommit in a row with the same findings. Stop and tell the user "
-    "what is listed above; do not run precommit again until they answer."
+    "This is the second precommit in a row with a finding that was already reported: {places}. "
+    "Stop and tell the user what is listed above; do not run precommit again until they answer."
+)
+REPAIRED_NOTE = (
+    "GATE CHECK (non-blocking, for the user): found earlier in this run and since repaired: {items}."
 )
 
 
@@ -374,29 +390,75 @@ def _remove_precommit_pass(project_dir: Path) -> None:
         pass
 
 
-def _is_repeat(project_dir: Path, findings: List[dict]) -> bool:
-    """Remember this set of findings; True when the previous precommit had the same set."""
+def _repeated(project_dir: Path, findings: List[dict]) -> List[str]:
+    """Remember this set of findings; return the places the previous precommit already reported."""
     marker = project_dir / record.LAST_FINDINGS_RELATIVE
     signature = sorted([finding["code"], finding["where"]] for finding in findings)
     try:
         previous = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        previous = None
+        previous = []
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(json.dumps(signature), encoding="utf-8")
-    return previous == signature
+    if not isinstance(previous, list):
+        return []
+    return [where for code, where in signature if [code, where] in previous]
+
+
+def _remember(project_dir: Path, findings: List[dict]) -> None:
+    """Keep every finding of this run, so one that is repaired later still reaches the user."""
+    known = {
+        (entry.get("code"), entry.get("where"))
+        for entry in record.read_lines(project_dir, record.HISTORY_RELATIVE)
+    }
+    for finding in findings:
+        if (finding["code"], finding["where"]) not in known:
+            record._append_line(project_dir, record.HISTORY_RELATIVE, {
+                "code": finding["code"], "where": finding["where"], "what": finding["what"],
+            })
+
+
+def repaired_note(project_dir: Path) -> str:
+    """One line for the precommit report naming findings of this run that no longer stand; "" if none."""
+    project_dir = Path(project_dir)
+    history = record.read_lines(project_dir, record.HISTORY_RELATIVE)
+    if not history:
+        return ""
+    standing = {(finding["code"], finding["where"]) for finding in detect(project_dir)}
+    repaired = [entry for entry in history if (entry.get("code"), entry.get("where")) not in standing]
+    if not repaired:
+        return ""
+    return REPAIRED_NOTE.format(
+        items="; ".join(f"{entry.get('what', '')} ({entry.get('where', '')})" for entry in repaired)
+    )
+
+
+def _start_findings(project_dir: Path) -> List[dict]:
+    """Start the record for a run that has none yet. A record that cannot be written is a finding."""
+    try:
+        record.ensure_baseline(project_dir)
+    except Exception as exc:  # noqa: BLE001 — any failure here means the run is not being checked
+        return [_finding(
+            USER_ONLY, "starting-record-not-written",
+            f"The record of how this run started could not be written: {type(exc).__name__}: {exc}.",
+            str(project_dir / record.BASELINE_RELATIVE),
+            "Every check compares against this record. Without it the run is not being checked at all.",
+            "Stop and tell the user this message. This is a fault in the machine or the toolkit, not in "
+            "your work. The record is written at the next precommit or commit once the fault is gone.",
+        )]
+    return []
 
 
 def deliver(project_dir: Path, count_repeat: bool = False) -> str:
     """Run the check for hooks. Returns the block message, or "" when nothing was found.
 
     A finding takes the precommit pass away, so precommit has to run again.
-    ``count_repeat`` is set by precommit only: the same findings at two
-    precommits in a row tell the agent to stop and ask the user, so an
+    ``count_repeat`` is set by precommit only: a finding that is still there
+    at the next precommit tells the agent to stop and ask the user, so an
     unattended run cannot loop on a block it cannot clear.
     """
     project_dir = Path(project_dir)
-    findings = detect(project_dir)
+    findings = _start_findings(project_dir) or detect(project_dir)
     if not findings:
         if count_repeat:
             try:
@@ -405,9 +467,12 @@ def deliver(project_dir: Path, count_repeat: bool = False) -> str:
                 pass
         return ""
     _remove_precommit_pass(project_dir)
+    _remember(project_dir, findings)
     message = format_findings(findings)
-    if count_repeat and _is_repeat(project_dir, findings):
-        message += "\n\n" + REPEAT_NOTE
+    if count_repeat:
+        repeated = _repeated(project_dir, findings)
+        if repeated:
+            message += "\n\n" + REPEAT_NOTE.format(places=", ".join(repeated))
     return message
 
 

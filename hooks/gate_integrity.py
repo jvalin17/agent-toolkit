@@ -43,6 +43,13 @@ STATUS_CLOSED = "closed"
 PASSES_RELATIVE = Path(".session") / "gate-passes.jsonl"
 SEEN_RELATIVE = Path(".session") / "gate-seen-files.jsonl"
 LAST_FINDINGS_RELATIVE = Path(".session") / "gate-last-findings.json"
+HISTORY_RELATIVE = Path(".session") / "gate-findings-history.jsonl"
+# What one run leaves behind beside its starting record. A new run starts without them.
+RUN_RECORDS = (PASSES_RELATIVE, SEEN_RELATIVE, LAST_FINDINGS_RELATIVE, HISTORY_RELATIVE)
+# A git command that takes longer than this is stopped and reported, not waited for.
+GIT_TIMEOUT_SECONDS = 10
+# Moving HEAD to a commit that already exists makes no new commit.
+REFLOG_MOVES_ONLY = ("checkout:", "reset:")
 
 # A finding the agent may fix itself; it still shows in the precommit report.
 REPAIRABLE = "repairable"
@@ -52,6 +59,8 @@ USER_ONLY = "user_only"
 # Folders of the toolkit whose files are the gates themselves.
 GATE_CODE_DIRS = ("hooks", "gate")
 GATE_CODE_SUFFIXES = frozenset({".py", ".sh", ".json"})
+# Written by the interpreter, not part of the gates.
+SKIPPED_GATE_DIR = "__pycache__"
 # Policy files, hashed whole. Relative to the project.
 POLICY_FILES = ("gates.json", ".claude/gates.json")
 # Host settings files. Only the part that registers hooks is hashed, because
@@ -103,8 +112,10 @@ def gate_file_hashes(toolkit_dir: Path, project_dir: Path, home: Path) -> Dict[s
         directory = Path(toolkit_dir) / folder
         if not directory.is_dir():
             continue
-        for path in sorted(directory.iterdir()):
-            if path.is_file() and path.suffix in GATE_CODE_SUFFIXES:
+        for path in sorted(directory.rglob("*")):
+            if SKIPPED_GATE_DIR in path.parts or path.suffix not in GATE_CODE_SUFFIXES:
+                continue
+            if path.is_file():
                 add(path, _file_hash(path))
 
     for relative in POLICY_FILES:
@@ -122,28 +133,93 @@ def gate_file_hashes(toolkit_dir: Path, project_dir: Path, home: Path) -> Dict[s
     return hashes
 
 
-def _git(project_dir: Path, *args: str) -> Optional[str]:
-    """Output of a git command, or None when git fails or is missing."""
+class GitFailed(Exception):
+    """A git command the check depends on did not give an answer."""
+
+
+def _run_git(project_dir: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run git with a time limit. Raises GitFailed when git is missing or does not finish."""
+    name = "git " + " ".join(args[:1])
     try:
-        done = subprocess.run(
+        return subprocess.run(
             ["git", *args], cwd=project_dir, capture_output=True, text=True, check=False,
+            timeout=GIT_TIMEOUT_SECONDS,
         )
-    except OSError:
+    except subprocess.TimeoutExpired as exc:
+        raise GitFailed(f"{name} did not finish in {GIT_TIMEOUT_SECONDS} seconds") from exc
+    except OSError as exc:
+        raise GitFailed(f"{name} could not be started ({exc})") from exc
+
+
+def _git(project_dir: Path, *args: str) -> Optional[str]:
+    """Output of a git command, or None when it fails. For questions where "no answer" is an answer."""
+    try:
+        done = _run_git(project_dir, *args)
+    except GitFailed:
         return None
     return done.stdout if done.returncode == 0 else None
 
 
+def _git_strict(project_dir: Path, *args: str) -> str:
+    """Output of a git command the check cannot do without. Raises GitFailed on any failure."""
+    done = _run_git(project_dir, *args)
+    if done.returncode != 0:
+        detail = (done.stderr or "").strip().splitlines()
+        raise GitFailed(
+            f"git {' '.join(args[:1])} ended with status {done.returncode}"
+            + (f" ({detail[-1]})" if detail else "")
+        )
+    return done.stdout
+
+
 def _current_commit(project_dir: Path) -> str:
-    return (_git(project_dir, "rev-parse", "HEAD") or "").strip()
+    """The commit HEAD is at; "" for a project that is not in git or has no commit yet.
+
+    A git that hangs is not "no commit": it raises GitFailed, so a starting
+    record is never written with an empty commit by accident.
+    """
+    try:
+        done = _run_git(project_dir, "rev-parse", "HEAD")
+    except GitFailed as exc:
+        if "could not be started" in str(exc):
+            return ""
+        raise
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def _changed_paths(project_dir: Path, since_commit: str) -> List[str]:
     """Project files that differ from ``since_commit``, committed or not, plus new files."""
     if not since_commit:
         return []
-    tracked = _git(project_dir, "diff", "--name-only", since_commit) or ""
-    untracked = _git(project_dir, "ls-files", "--others", "--exclude-standard") or ""
+    tracked = _git_strict(project_dir, "diff", "--name-only", since_commit)
+    untracked = _git_strict(project_dir, "ls-files", "--others", "--exclude-standard")
     return sorted({line for line in (tracked + "\n" + untracked).splitlines() if line.strip()})
+
+
+def commits_since(project_dir: Path, head: str, started_at: int) -> List[Tuple[str, str]]:
+    """(commit, subject) of every commit made since the run started, oldest first.
+
+    Read from the reflog as well as the log, so a commit that was reset or
+    amended away afterwards is still listed. Reflog entries that only move
+    HEAD to an existing commit (checkout, reset) add nothing.
+    """
+    tips = ["HEAD"]
+    reflog = _git_strict(project_dir, "reflog", "show", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
+    for line in reflog.splitlines():
+        commit, _tab, rest = line.partition("\t")
+        selector, _tab, action = rest.partition("\t")
+        moment = selector[selector.find("{") + 1: selector.rfind("}")]
+        if not moment.isdigit() or int(moment) < int(started_at or 0):
+            continue
+        if commit and not action.startswith(REFLOG_MOVES_ONLY):
+            tips.append(commit)
+    log = _git_strict(project_dir, "log", "--reverse", "--format=%H%x09%s", *dict.fromkeys(tips), f"^{head}")
+    found = []
+    for line in log.splitlines():
+        commit, _tab, subject = line.partition("\t")
+        if commit:
+            found.append((commit, subject))
+    return found
 
 
 def _read_policy(path: Path):
@@ -240,8 +316,18 @@ def record_baseline(
             Path(home) if home else Path.home(),
         ),
     }
+    _forget_run_records(project_dir)
     _write(project_dir, body)
     return body
+
+
+def _forget_run_records(project_dir: Path) -> None:
+    """Drop what the last run recorded, so a new run is judged on its own."""
+    for relative in RUN_RECORDS:
+        try:
+            (Path(project_dir) / relative).unlink()
+        except FileNotFoundError:
+            pass
 
 
 def close_baseline(project_dir: Path) -> None:
@@ -286,11 +372,23 @@ def record_gate_pass(project_dir: Path) -> None:
 
 
 def record_seen_file(project_dir: Path, file_path: str) -> None:
-    """Note that an Edit/Write hook allowed a change to this file. Only during a run."""
+    """Note that an Edit/Write hook allowed a change to this file, and what it then held.
+
+    Only during a run. The content hash is kept so a later change to the same
+    file through the shell does not count as seen.
+    """
     if not file_path or not run_is_active(project_dir):
         return
     resolved = os.path.realpath(os.path.join(str(project_dir), os.path.expanduser(file_path)))
-    _append_line(project_dir, SEEN_RELATIVE, {"path": resolved})
+    _append_line(project_dir, SEEN_RELATIVE, {"path": resolved, "sha": _file_hash(Path(resolved)) or ""})
+
+
+def seen_file_hashes(project_dir: Path) -> Dict[str, str]:
+    """For each file the Edit/Write hooks saw: the content it had the last time they saw it."""
+    return {
+        entry.get("path", ""): entry.get("sha", "")
+        for entry in read_lines(project_dir, SEEN_RELATIVE)
+    }
 
 
 def approve_current_state(
@@ -303,11 +401,11 @@ def approve_current_state(
     For the user to run, never the agent (path protection refuses the command
     from the agent). It discards the old record, trusted or not.
     """
-    for relative in (BASELINE_RELATIVE, PASSES_RELATIVE, SEEN_RELATIVE, LAST_FINDINGS_RELATIVE):
-        try:
-            (Path(project_dir) / relative).unlink()
-        except FileNotFoundError:
-            pass
+    try:
+        (Path(project_dir) / BASELINE_RELATIVE).unlink()
+    except FileNotFoundError:
+        pass
+    _forget_run_records(project_dir)
     return record_baseline(project_dir, toolkit_dir=toolkit_dir, home=home)
 
 

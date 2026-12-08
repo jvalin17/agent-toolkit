@@ -306,6 +306,20 @@ Closed already: an environment variable can only strengthen the mode, never weak
   - The same finding twice in a row pauses the run for the user, so a domino run cannot loop on a block it cannot clear.
 - **Routes better closed than detected.** Route 3 (move the skill marker into the protected state) and route 2 (the mode skill asks the user) are small fixes. Whether to make them is the user's call.
 
+**Review findings of 2026-11-27, fixed 2026-12-07 at the user's decision ("lets fix it all"):**
+
+| # | Finding | Now |
+|---|---------|-----|
+| 1 | Gate files in subfolders were not hashed | Every `.py`, `.sh` and `.json` file under the toolkit's `hooks/` and `gate/` is hashed, at any depth; `__pycache__` is left out |
+| 2 | The seen-files list stored paths only and was never cleared | Each entry holds the content hash the hook saw; a file changed again through the shell is reported. A new starting record drops the last run's passes, seen files, last findings and history |
+| 3 | The agent could end a run by editing its own state file | **Decided by the user 2026-12-07: "A clean gated commit."** A run ends at a commit that went through the commit gate with nothing found. The agent's state file is not read for ending. If the agent's state still says the run is going, the next tool call starts a new record from that commit |
+| 4 | A git failure read as "nothing found"; no timeouts | Git commands the check depends on have a 10 second limit. A failure or a hang is a user-only finding, `check-incomplete`, and holds the commit |
+| 5 | Commits were compared with `git log`, not the reflog | Commits are read from the reflog as well, so one that was reset or amended away is still reported. Reflog entries that only move to an existing commit (checkout, reset) add nothing |
+| 6 | An unwritable starting record let the run proceed | Precommit and the commit gate try to start the record themselves. If it cannot be written the commit is held with a user-only finding, `starting-record-not-written`. The per-tool-call recorder still never blocks a tool call |
+| 7 | A repaired finding dropped out of the report; one new finding reset the repeat check | Every finding of a run is kept in hook-owned state. One that no longer stands is named in the precommit report under "Notes (not blocking)". A finding still there at the next precommit counts as a repeat even when new ones joined it |
+
+Stated limit of item 3: the agent chooses when to commit, so it chooses when a run ends; what it cannot do is end one while a finding stands or without going through the gate. Stated limit of item 5: commits brought in by a merge or pull during a run are listed like the run's own.
+
 **Built 2026-11-26 and toolkit-wide (a test-first rule, outside this section's mode limit):** folder names that skip the test-first rule (`hooks`, `scripts`, `migrations`, `.github`, `templates`) count only as top-level project folders, in every mode including safe.
 
 **Also removed 2026-11-26 at the user's request:** the toolkit-wide refusal log (`hooks/refusal_log.py`, its call in `tdd_enforce.py`, and `tests/test_refusal_log.py`).

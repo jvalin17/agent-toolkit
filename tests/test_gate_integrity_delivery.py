@@ -24,7 +24,7 @@ from gate.attest import CheckResult  # noqa: E402
 from gate.flags import write_flag  # noqa: E402
 from gate_cleanup import run_gate_cleanup  # noqa: E402
 from gate_hook import run_gate  # noqa: E402
-from gate_integrity import record_baseline, run_is_active  # noqa: E402
+from gate_integrity import record_baseline, record_seen_file, run_is_active  # noqa: E402
 from gate_integrity_checks import deliver, detect  # noqa: E402
 from path_protection import check_protected_paths  # noqa: E402
 from session_state import SessionState  # noqa: E402
@@ -118,11 +118,12 @@ class TestDeliver:
         assert "second precommit in a row" in second
         assert "Stop and tell the user" in second
 
-    def test_a_different_finding_is_not_a_repeat(self, tmp_path):
+    def test_a_different_finding_after_the_first_was_repaired_is_not_a_repeat(self, tmp_path):
         project = _project(tmp_path)
         record_baseline(project)
         _change_source_through_the_shell(project)
         deliver(project, count_repeat=True)
+        record_seen_file(project, "src/billing.py")
         (project / "src" / "refunds.py").write_text("def refund():\n    return 1\n")
 
         assert "second precommit in a row" not in deliver(project, count_repeat=True)
@@ -166,7 +167,7 @@ class TestAfterTheCommit:
 
         assert detect(project) == []
 
-    def test_run_ends_after_a_clean_commit_once_the_agent_says_it_is_finished(self, tmp_path):
+    def test_run_ends_after_a_clean_commit_when_the_agent_says_it_is_finished(self, tmp_path):
         project = _project(tmp_path)
         _set_run_state(project, "done")
         record_baseline(project)
@@ -176,13 +177,25 @@ class TestAfterTheCommit:
 
         assert run_is_active(project) is False
 
-    def test_run_stays_active_while_the_agent_state_says_running(self, tmp_path):
+    def test_run_ends_after_a_clean_commit_whatever_the_agent_state_says(self, tmp_path):
         project = _project(tmp_path)
         _set_run_state(project, "running")
         record_baseline(project)
         _commit(project, "middle step")
 
         run_gate_cleanup(COMMIT_EVENT, project)
+
+        assert run_is_active(project) is False
+
+    def test_the_next_tool_call_of_a_run_still_going_starts_a_new_record(self, tmp_path, monkeypatch):
+        project = _project(tmp_path)
+        _set_run_state(project, "running")
+        record_baseline(project)
+        _commit(project, "middle step")
+        run_gate_cleanup(COMMIT_EVENT, project)
+        monkeypatch.chdir(project)
+
+        session_monitor.handle_pre_tool_use(SessionState(session_start=int(time.time())), "Bash", "", "ls")
 
         assert run_is_active(project) is True
 
