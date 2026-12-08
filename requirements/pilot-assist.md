@@ -328,7 +328,18 @@ Closed already: an environment variable can only strengthen the mode, never weak
 - Commits already on a branch when the run started are not reported. Paths are read relative to the project folder, also below the top of its repository. A moved test file counts as deleted.
 - `path_protection`: git's own options (`-C`, `-c`) no longer hide the subcommand; `sort -o` in any spelling, `uniq` with an output file, `tree -o`, `git --output` and `git config` that sets count as writes; a diff fed to `patch` or `git apply` and code fed to a versioned interpreter (`python3.12`) are read; the heredoc reader is linear; text in single quotes is not a command.
 
-Stated limits after both reviews:
+**Third round, 2026-12-07 (from the reviewer's re-check; not reviewed again after it):**
+
+- Gate passes and seen files keep being recorded after a run ends, for as long as the next run could carry on from it. Gated work done between two runs of one session is therefore not reported when the run resumes; work done past the gate in between still is.
+- Tool leftovers in the toolkit's folders are not gate files: anything in a dot folder, dot files, editor swap and backup files, logs.
+- Tags that existed at the start count as known, like branches. An ungated commit is still reported after a switch to a new branch with no commit yet.
+- A file that was uncommitted at the start and is deleted afterwards is seen (a deleted test file is reported).
+- `path_protection`: a heredoc piped into an interpreter, `patch` or `git apply` is read; a here-string and a quoted `<<` are not heredocs; `sort --o=`, more interpreters; `git config name` reads and `git config name value` writes.
+
+Stated limits after the reviews:
+
+- Work the owner commits by hand in another terminal, during a session in which a run ended and then resumes, is reported as not gated. The owner clears it with the approve command.
+- A test file that was uncommitted when the run started is compared by hash only: its deletion is seen, a test removed from inside it is not.
 
 - The agent chooses when to commit, so it chooses when a run ends; it cannot end one while a finding stands, without going through the gate, or by editing its state file.
 - Commits brought in by a merge, pull, cherry-pick or rebase during a run are listed like the run's own, and a formatter or `git mv` that rewrites source files is reported as a change outside the hooks. Both stop the run for the user.

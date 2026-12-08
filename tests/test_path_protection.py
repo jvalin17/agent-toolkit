@@ -767,3 +767,33 @@ class TestReadOnlyListSecondReview:
         check_protected_paths(_state(), "Bash", "", command)
 
         assert time.monotonic() - started < 1.0
+
+
+class TestReadOnlyListThirdRound:
+    @pytest.mark.parametrize("command", [
+        "cat <<'EOF' | bash\nrm -rf .session\nEOF",
+        "cat <<'EOF' | python3\nimport shutil; shutil.rmtree('.gates')\nEOF",
+        "cat <<'EOF' | git apply\n--- a/gates.json\n+++ b/gates.json\nEOF",
+        "cat <<<EOF\nrm -rf .session\nEOF",
+        "echo \"<<EOF\"\nrm -rf .session\nEOF",
+        "sort --o=gates.json notes.txt",
+        "sort --out gates.json notes.txt",
+        "pypy3 - <<'EOF'\nimport shutil; shutil.rmtree('.session')\nEOF",
+        "git config core.hooksPath .gates",
+        "git config --global core.hooksPath .gates",
+    ])
+    def test_blocked(self, command):
+        blocked, _message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+
+    @pytest.mark.parametrize("command", [
+        "git commit -m 'Document gate_integrity approve command'",
+        "uniq -f 1 gates.json",
+        "uniq -w 5 reports/a.txt",
+        "git config user.name && cat gates.json",
+        "git log --output-indicator-new=+ -- gates.json",
+        "cat <<'EOF' | grep mode\nsee .gates for flags\nEOF",
+    ])
+    def test_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")

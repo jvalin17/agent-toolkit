@@ -358,7 +358,14 @@ def detect(
         + _flag_findings(project_dir)
     )
     try:
-        changed = record._changed_paths(project_dir, baseline.get("head", ""))
+        changed = sorted(
+            set(record._changed_paths(project_dir, baseline.get("head", "")))
+            # A file that was uncommitted at the start and has changed or gone since.
+            | {
+                relative for relative, digest in baseline.get("dirty", {}).items()
+                if (record._file_hash(project_dir / relative) or "") != digest
+            }
+        )
         findings += (
             _commit_findings(baseline, project_dir)
             + _outside_hook_findings(baseline, project_dir, changed)
