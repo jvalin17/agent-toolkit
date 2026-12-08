@@ -108,9 +108,10 @@ def _note_gated_commit(project_dir: Path) -> None:
         import gate_integrity
         from gate_integrity_checks import detect
 
+        made_commits = gate_integrity.record_gate_pass(project_dir)
         if not gate_integrity.run_is_active(project_dir):
             return
-        if gate_integrity.record_gate_pass(project_dir) and not detect(project_dir):
+        if made_commits and not detect(project_dir):
             gate_integrity.close_baseline(project_dir)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")

@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -73,7 +74,8 @@ GATE_CODE_DIRS = ("hooks", "gate", "hosts")
 GATE_ROOT_PATTERN = "*.py"
 # Written by the interpreter, not part of the gates.
 SKIPPED_GATE_DIR = "__pycache__"
-SKIPPED_GATE_SUFFIXES = frozenset({".pyc", ".pyo"})
+SKIPPED_GATE_SUFFIXES = frozenset({".pyc", ".pyo", ".swp", ".swo", ".log", ".orig", ".rej", ".tmp"})
+REFLOG_LINE = re.compile(r"^[0-9a-f]+ ([0-9a-f]+) .*> (\d+) [+-]\d{4}\t?(.*)$")
 # Policy files, hashed whole. Relative to the project.
 POLICY_FILES = ("gates.json", ".claude/gates.json")
 # Host settings files. Only the part that registers hooks is hashed, because
@@ -128,7 +130,11 @@ def gate_file_hashes(toolkit_dir: Path, project_dir: Path, home: Path) -> Dict[s
         if directory.is_dir():
             candidates += sorted(directory.rglob("*"))
     for path in candidates:
-        if SKIPPED_GATE_DIR in path.parts or path.suffix in SKIPPED_GATE_SUFFIXES:
+        inside = path.relative_to(toolkit_dir).parts
+        # Caches, editor swap files and folder metadata are left by tools, not part of the gates.
+        if SKIPPED_GATE_DIR in inside or any(part.startswith(".") for part in inside):
+            continue
+        if path.suffix in SKIPPED_GATE_SUFFIXES or path.name.endswith("~"):
             continue
         if path.is_file():
             add(path, _file_hash(path))
@@ -214,6 +220,26 @@ def _current_commit(project_dir: Path) -> str:
     raise GitFailed("git rev-parse could not read the current commit")
 
 
+def _reflog(project_dir: Path) -> List[Tuple[str, int, str]]:
+    """(commit, when, what moved HEAD there) for every move of HEAD git has logged.
+
+    Read from the log file, so it also works on a branch that has no commit yet.
+    """
+    where = _git_strict(project_dir, "rev-parse", "--git-path", "logs/HEAD").strip()
+    try:
+        lines = (Path(project_dir) / where).read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise GitFailed(f"the reflog could not be read ({exc})") from exc
+    entries = []
+    for line in lines:
+        match = REFLOG_LINE.match(line)
+        if match:
+            entries.append((match.group(1), int(match.group(2)), match.group(3)))
+    return entries
+
+
 def _diff_base(head: str) -> str:
     return EMPTY_TREE if head == UNBORN else head
 
@@ -235,8 +261,10 @@ def _changed_paths(project_dir: Path, since_commit: str) -> List[str]:
 
 
 def _known_tips(project_dir: Path) -> List[str]:
-    """Commits the branches pointed at when the run started."""
-    listed = _git(project_dir, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes") or ""
+    """Commits the branches and tags pointed at when the run started."""
+    listed = _git(
+        project_dir, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes", "refs/tags",
+    ) or ""
     return list(dict.fromkeys(line.strip() for line in listed.splitlines() if line.strip()))[:MAX_KNOWN_TIPS]
 
 
@@ -250,18 +278,19 @@ def commits_since(
     HEAD to an existing commit (checkout, reset) add nothing, and commits
     already on a branch when the run started (``known``) are not the run's.
     """
-    if not head or _current_commit(project_dir) in ("", UNBORN):
+    if not head:
         return []
-    tips = ["HEAD"]
-    reflog = _git_strict(project_dir, "reflog", "show", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
-    for line in reflog.splitlines():
-        commit, _tab, rest = line.partition("\t")
-        selector, _tab, action = rest.partition("\t")
-        moment = selector[selector.find("{") + 1: selector.rfind("}")]
-        if not moment.isdigit() or int(moment) < int(started_at or 0):
-            continue
-        if commit and not action.startswith(REFLOG_MOVES_ONLY):
+    current = _current_commit(project_dir)
+    if current == "":
+        return []
+    # On a branch with no commit yet there is no HEAD to walk from, but the
+    # reflog still holds what was committed before the switch.
+    tips = [] if current == UNBORN else ["HEAD"]
+    for commit, moment, action in _reflog(project_dir):
+        if moment >= int(started_at or 0) and not action.startswith(REFLOG_MOVES_ONLY):
             tips.append(commit)
+    if not tips:
+        return []
     excluded = [] if head == UNBORN else [head]
     excluded += [tip for tip in (known or []) if tip != head]
     log = _git_strict(
@@ -390,7 +419,11 @@ def record_baseline(
             status=STATUS_OPEN, started_at=existing["closed_at"],
             head=existing["closed_head"], dirty=existing.get("closed_dirty", {}),
         )
+        # Gate passes and seen files were still being recorded while the run
+        # was closed, so gated work done in between is not held against it.
+        _forget(project_dir, (LAST_FINDINGS_RELATIVE, HISTORY_RELATIVE))
     else:
+        _forget(project_dir, RUN_RECORDS)
         head = _current_commit(project_dir)
         body = {
             "status": STATUS_OPEN,
@@ -407,14 +440,23 @@ def record_baseline(
                 Path(home) if home else Path.home(),
             ),
         }
-    _forget_run_records(project_dir)
     _write(project_dir, body)
     return body
 
 
-def _forget_run_records(project_dir: Path) -> None:
+def is_recording(project_dir: Path) -> bool:
+    """True while gate passes and seen files are kept: during a run, and after one that may carry on."""
+    baseline, problem = read_baseline(project_dir)
+    if problem:
+        return True
+    if baseline is None:
+        return False
+    return baseline.get("status") == STATUS_OPEN or _continues(baseline, Path(project_dir))
+
+
+def _forget(project_dir: Path, records: tuple) -> None:
     """Drop what the last run recorded, so a new run is judged on its own."""
-    for relative in RUN_RECORDS:
+    for relative in records:
         try:
             (Path(project_dir) / relative).unlink()
         except FileNotFoundError:
@@ -462,8 +504,8 @@ def read_lines(project_dir: Path, relative: Path) -> List[dict]:
 
 
 def note_commit_attempt(project_dir: Path) -> None:
-    """The commit gate let a commit command through: remember where HEAD is now. Only during a run."""
-    if not run_is_active(project_dir):
+    """The commit gate let a commit command through: remember where HEAD is now. Only while recording."""
+    if not is_recording(project_dir):
         return
     path = Path(project_dir) / ATTEMPT_RELATIVE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -478,7 +520,7 @@ def record_gate_pass(project_dir: Path) -> bool:
     made no commit passes nothing, so an earlier commit made past the gate is
     not cleared by a later `git commit` that had nothing to do.
     """
-    if not run_is_active(project_dir):
+    if not is_recording(project_dir):
         return False
     path = Path(project_dir) / ATTEMPT_RELATIVE
     try:
@@ -506,7 +548,7 @@ def record_seen_file(project_dir: Path, file_path: str) -> None:
     Only during a run. The content hash is kept so a later change to the same
     file through the shell does not count as seen.
     """
-    if not file_path or not run_is_active(project_dir):
+    if not file_path or not is_recording(project_dir):
         return
     resolved = os.path.realpath(os.path.join(str(project_dir), os.path.expanduser(file_path)))
     _append_line(project_dir, SEEN_RELATIVE, {"path": resolved, "sha": _file_hash(Path(resolved)) or ""})
@@ -534,7 +576,7 @@ def approve_current_state(
         (Path(project_dir) / BASELINE_RELATIVE).unlink()
     except FileNotFoundError:
         pass
-    _forget_run_records(project_dir)
+    _forget(project_dir, RUN_RECORDS)
     return record_baseline(project_dir, toolkit_dir=toolkit_dir, home=home)
 
 

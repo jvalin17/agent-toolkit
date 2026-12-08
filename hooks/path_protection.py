@@ -160,7 +160,7 @@ GATE_WRITING_TOOL_MESSAGE = (
 HOOK_STAMP_MODE = "hook_skill_passed"
 
 # Accepting a gate integrity finding is the user's decision (G-GATE-2).
-APPROVE_BASH_REF = re.compile(r"(?<![\w-])gate_integrity(\.py)?['\"]?\s+approve\b")
+APPROVE_BASH_REF = re.compile(r"(?<![\w-])(gate_integrity\.py['\"]?|-m\s+gate_integrity)\s+approve\b")
 APPROVE_MESSAGE = (
     "G-GATE-2: only the user may approve a gate check finding. "
     "What to do: stop and tell the user what the gate check found. "
@@ -186,7 +186,10 @@ GIT_WRITE_SUBCOMMANDS = {
 WRITE_REDIRECT = re.compile(r"(?<![0-9])>{1,2}\s*(?!/dev/null)|[0-9]>{1,2}\s*(?!&?[0-9]|/dev/null)")
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Programs that execute a heredoc body as code; for anything else the body is data.
-INTERPRETERS = {"bash", "sh", "zsh", "dash", "ksh", "python", "python3", "node", "perl", "ruby", "php"}
+INTERPRETERS = {
+    "bash", "sh", "zsh", "dash", "ksh", "fish", "python", "python3", "pypy", "pypy3", "node", "deno", "bun",
+    "perl", "ruby", "php", "lua", "Rscript", "osascript", "tclsh",
+}
 # What `find` can be told to do to the files it finds, beyond listing them.
 FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 # An awk program that runs a command or sends its output into one.
@@ -194,7 +197,12 @@ AWK_RUNS_OR_PIPES = re.compile(r"\bsystem\s*\(|\|")
 MAX_SUBSTITUTION_DEPTH = 8
 # Stands in for a heredoc body that is data. No `<` or `>`: it must not read as a redirect.
 HEREDOC_DATA = "heredoc-data"
-HEREDOC_OPENER = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+# `<<<` is a here-string, not a heredoc.
+HEREDOC_OPENER = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)(\w+)\1")
+# What ends one pipeline and starts the next on a line.
+COMMAND_SEQUENCE = re.compile(r"&&|\|\||;")
+# uniq options that take a value as the next word.
+UNIQ_VALUE_OPTIONS = frozenset({"-f", "-s", "-w"})
 CLOSES_AFTER_HEREDOC = (")", "`", '"', "'")
 # Programs that take the files to change from a heredoc body (a diff), besides interpreters.
 READS_PATHS_FROM_BODY = frozenset({"patch"})
@@ -204,17 +212,29 @@ VERSION_SUFFIX = re.compile(r"[\d.]+$")
 GIT_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
 
 
-def _heredoc_body_acts(opener: str) -> bool:
-    """True when the command a heredoc is attached to runs its body, or takes file names from it."""
-    # Only the command the heredoc is attached to matters, not earlier
-    # `&&`/`;` segments on the same line.
-    segments = list(_segments(opener))
-    last = segments[-1] if segments else ""
-    tokens = _tokens(last) or last.split()
-    names = [token.rsplit("/", 1)[-1] for token in tokens]
-    if any(VERSION_SUFFIX.sub("", name) in INTERPRETERS or name in READS_PATHS_FROM_BODY for name in names):
-        return True
-    return "git" in names and bool(GIT_READS_PATHS_FROM_BODY.intersection(tokens))
+def _heredoc_body_acts(before: str, after: str) -> bool:
+    """True when the heredoc's pipeline runs its body, or takes file names from it.
+
+    The pipeline is the command the heredoc is attached to and whatever that
+    is piped into: `cat <<EOF | bash` runs the body as much as `bash <<EOF`
+    does. Earlier and later commands on the line (`pytest && git commit -F -
+    <<EOF`) do not read the body.
+    """
+    pipeline = COMMAND_SEQUENCE.split(before)[-1] + " " + COMMAND_SEQUENCE.split(after)[0]
+    for segment in _segments(pipeline):
+        tokens = _tokens(segment) or segment.split()
+        names = [token.rsplit("/", 1)[-1] for token in tokens]
+        if any(VERSION_SUFFIX.sub("", name) in INTERPRETERS or name in READS_PATHS_FROM_BODY for name in names):
+            return True
+        if "git" in names and GIT_READS_PATHS_FROM_BODY.intersection(tokens):
+            return True
+    return False
+
+
+def _in_quotes(text: str) -> bool:
+    """True when ``text`` ends inside a quoted string. A `$(` starts a command of its own."""
+    text = text[text.rfind("$(") + 2:] if "$(" in text else text
+    return text.count('"') % 2 == 1 or text.count("'") % 2 == 1
 
 
 def _strip_data_heredocs(command: str) -> str:
@@ -239,7 +259,7 @@ def _strip_data_heredocs(command: str) -> str:
         line = lines[number]
         opener = HEREDOC_OPENER.search(line) if "<<" in line else None
         end = None
-        if opener:
+        if opener and not _in_quotes(line[:opener.start()]):
             candidates = line_numbers.get(opener.group(2), ())
             following = bisect_right(candidates, number)
             end = candidates[following] if following < len(candidates) else None
@@ -247,7 +267,7 @@ def _strip_data_heredocs(command: str) -> str:
             kept.append(line)
             number += 1
             continue
-        if _heredoc_body_acts(line[:opener.start()]):
+        if _heredoc_body_acts(line[:opener.start()], line[opener.end():]):
             kept.extend(lines[number:end + 1])
         else:
             joined = line + " " + HEREDOC_DATA
@@ -288,9 +308,11 @@ def _segment_is_read_only(segment: str) -> bool:
         return False
     if cmd == "git":
         sub, rest = _git_subcommand(tokens)
-        if sub in GIT_WRITE_SUBCOMMANDS or any(t.startswith("--output") for t in tokens):
+        if sub in GIT_WRITE_SUBCOMMANDS or any(t == "--output" or t.startswith("--output=") for t in tokens):
             return False
-        return sub != "config" or bool(GIT_CONFIG_READS.intersection(rest))
+        # `git config name` reads one setting; `git config name value` sets it.
+        named = [t for t in rest if not t.startswith("-")]
+        return sub != "config" or bool(GIT_CONFIG_READS.intersection(rest)) or len(named) <= 1
     if cmd in ("awk", "sed") and any(t in ("-i", "--in-place") for t in tokens):
         return False
     if cmd == "find" and FIND_ACTIONS & set(tokens):
@@ -300,8 +322,17 @@ def _segment_is_read_only(segment: str) -> bool:
     if cmd == "tree" and any(t.startswith("-o") for t in tokens[1:]):
         return False
     # `uniq input output` writes its second file.
-    if cmd == "uniq" and len([t for t in tokens[1:] if t == "-" or not t.startswith("-")]) > 1:
-        return False
+    if cmd == "uniq":
+        files, skip = 0, False
+        for token in tokens[1:]:
+            if skip:
+                skip = False
+            elif token in UNIQ_VALUE_OPTIONS:
+                skip = True
+            elif token == "-" or not token.startswith("-"):
+                files += 1
+        if files > 1:
+            return False
     if cmd == "awk" and any(AWK_RUNS_OR_PIPES.search(t) for t in tokens[1:]):
         return False
     return True
@@ -310,7 +341,8 @@ def _segment_is_read_only(segment: str) -> bool:
 def _is_output_flag(token: str) -> bool:
     """`-o`, `-ofile`, a cluster holding it (`-uo`), or `--output`."""
     if token.startswith("--"):
-        return token.startswith("--output")
+        # sort accepts any unambiguous shortening of --output (`--o=file`, `--out file`).
+        return token.startswith("--o")
     return token.startswith("-") and "o" in token[1:]
 
 

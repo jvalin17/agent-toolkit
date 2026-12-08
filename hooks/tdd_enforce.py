@@ -74,7 +74,7 @@ def in_exempt_root_dir(file_path: Path, project_dir: Path) -> bool:
         return False
     if folders[0] in TDD_EXEMPT_ROOT_DIRS:
         return True
-    return folders[0] not in NOT_APP_DIRS and bool(TDD_EXEMPT_ANYWHERE_DIRS.intersection(folders))
+    return not NOT_APP_DIRS.intersection(folders) and bool(TDD_EXEMPT_ANYWHERE_DIRS.intersection(folders))
 
 LAST_TEST_EDITS_WINDOW = 5
 

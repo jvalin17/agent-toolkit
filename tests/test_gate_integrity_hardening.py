@@ -165,6 +165,7 @@ class TestSeenFiles:
         record_gate_pass(project)
         close_baseline(project)
 
+        _session_started(project, int(time.time()) + 5)
         record_baseline(project)
 
         assert read_lines(project, SEEN_RELATIVE) == []
@@ -378,6 +379,7 @@ class TestRepairedAndRepeatedFindings:
         record_seen_file(project, "src/refunds.py")
         close_baseline(project)
 
+        _session_started(project, int(time.time()) + 5)
         record_baseline(project)
 
         assert repaired_note(project) == ""
@@ -619,3 +621,95 @@ class TestNormalGitWork:
         (project / PASSES_RELATIVE).write_bytes(b"\xff\xfe\x00not utf-8\n")
 
         assert read_lines(project, PASSES_RELATIVE) == []
+
+
+# --- Third round, 2026-12-07 ---------------------------------------------------
+
+
+class TestGatedWorkBetweenRuns:
+    """A run that carries on from the last one must not hold gated work done in between against it."""
+
+    def test_a_gated_commit_and_a_seen_edit_between_runs_are_not_reported(self, tmp_path):
+        project = _project(tmp_path)
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+        _gated_commit(project, "run one")
+        _set_run_state(project, "done")
+
+        _change_through_the_shell(project, "    return round(amount, 1)\n")
+        record_seen_file(project, "src/refunds.py")
+        _gated_commit(project, "a fix made by hand, through the normal gate")
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+
+        assert detect(project) == []
+
+    def test_ungated_work_between_runs_is_still_reported(self, tmp_path):
+        project = _project(tmp_path)
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+        _gated_commit(project, "run one")
+        _set_run_state(project, "done")
+
+        _gated_commit(project, "gated, in between")
+        _change_through_the_shell(project)
+        hidden = _commit(project, "not gated, in between")
+        _set_run_state(project, "running")
+        gate_integrity.ensure_baseline(project)
+
+        assert [f["where"] for f in detect(project) if f["code"] == "commit-without-gate"] == [
+            f"{hidden[:7]} not gated, in between"
+        ]
+
+
+class TestEditorAndToolLeftovers:
+    @pytest.mark.parametrize("relative", [
+        "hooks/.DS_Store", "hooks/gate_hook.py.swp", "hooks/gate_hook.py~", "hooks/.ruff_cache/0.1/cache",
+        "gate/.pytest_cache/v/lastfailed", "hooks/debug.log", "hosts/.DS_Store",
+    ])
+    def test_a_leftover_file_is_not_a_gate_file(self, tmp_path, relative):
+        project, toolkit, home = _project(tmp_path), _toolkit(tmp_path), tmp_path / "home"
+        (toolkit / "hosts").mkdir()
+        record_baseline(project, toolkit_dir=toolkit, home=home)
+        target = toolkit / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        target.write_text("left behind by a tool\n")
+
+        assert detect(project, toolkit_dir=toolkit, home=home) == []
+
+
+class TestMoreNormalGitWork:
+    def test_checking_out_a_tag_that_was_there_before_the_run_is_not_reported(self, tmp_path):
+        project = _project(tmp_path)
+        start_branch = _git(project, "rev-parse", "--abbrev-ref", "HEAD")
+        _git(project, "checkout", "-q", "--detach")
+        _commit(project, "release 1.0")
+        _git(project, "tag", "v1")
+        _git(project, "checkout", "-q", start_branch)
+        record_baseline(project)
+
+        _git(project, "checkout", "-q", "v1")
+
+        assert detect(project) == []
+
+    def test_an_ungated_commit_is_still_reported_from_an_empty_new_branch(self, tmp_path):
+        project = _project(tmp_path)
+        record_baseline(project)
+        hidden = _commit(project, "made past the gate")
+
+        _git(project, "checkout", "-q", "--orphan", "scratch-branch")
+
+        assert f"{hidden[:7]} made past the gate" in [f["where"] for f in detect(project)]
+
+    def test_a_test_file_that_was_uncommitted_at_the_start_and_is_then_deleted_is_reported(self, tmp_path):
+        project = tmp_path / "fresh"
+        (project / "tests").mkdir(parents=True)
+        (project / "gates.json").write_text(json.dumps({"mode": "guarded"}))
+        (project / "tests" / "test_refunds.py").write_text("def test_refund_rounds():\n    assert round(2.675, 1) == 2.7\n")
+        _git(project, "init", "-q")
+        record_baseline(project)
+
+        (project / "tests" / "test_refunds.py").unlink()
+
+        assert [(f["code"], f["where"]) for f in detect(project)] == [("test-file-deleted", "tests/test_refunds.py")]
