@@ -476,7 +476,7 @@ This table covers **building pilot-assist itself**.
 3. Whether the October design's random role spot check is dropped. Treated as dropped.
 4. Whether an existing `.scratch/autopilot/state.json` is migrated or ignored at the rename. Proposed: ignored.
 5. How the sealed runner works per worktree. For the architecture pass on deliverable 4.
-6. Section K: the proposed detector design needs the user's confirmation, and whether routes 2 and 3 are closed as well as detected.
+6. Section K: the detector was built along the proposed design on 2026-12-07 ("lets fix it all"). Still open: whether routes 2 and 3 are closed as well as detected.
 7. Section L: closed. The proposed items were confirmed 2026-11-26.
 
 ## Dependencies
@@ -517,6 +517,7 @@ This table covers **building pilot-assist itself**.
 | E. Scripted review | complete |
 | F, G, H, I. UI gate, infrastructure, role agents, optimisation | complete, 1 open question (3) |
 | J. Parallel cheap slabs | 3 open questions (1, 2, 5) |
-| K. Gates cannot be manipulated | one requirement, decided 2026-11-26; 9 routes found; detector design proposed (6); nothing built |
+| K. Gates cannot be manipulated | built and merged 2026-12-07 (detector, recorders, precommit and commit-gate checks; review findings 1-7 fixed). Routes 2 and 3 are detected, not closed: the user's call |
 | L. Learning mode | complete, confirmed 2026-11-26; nothing built |
+| Build status, 2026-12-08 | Of deliverables 1-5 nothing is built: the skill is still `skills/autopilot` with `hooks/autopilot_state.py`. Only section K and the toolkit-wide block messages exist in code |
 | Scale estimation | n/a — single developer, one repo |
