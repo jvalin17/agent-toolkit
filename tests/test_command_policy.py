@@ -167,3 +167,29 @@ class TestProjectLocalRunners:
         result = detect_and_run_tests(tmp_path, {"test_command": ".venv/bin/python -m pytest -q"})
         assert result.passed is True, result.detail
         assert result.name == ".venv/bin/python -m pytest -q"
+
+
+class TestAuditCommands:
+    """A gates.json written before the allowlist can hold a command the gate now refuses."""
+
+    def test_refused_lint_placeholder_is_reported(self):
+        from gate.command_policy import audit_commands
+
+        issues = audit_commands({"lint_command": "echo 'lint: pre-existing issues'"})
+        assert [key for key, _reason in issues] == ["lint_command"]
+        assert "echo" in issues[0][1]
+
+    def test_both_commands_are_checked(self):
+        from gate.command_policy import audit_commands
+
+        issues = audit_commands({"test_command": "bash run.sh", "lint_command": "curl x"})
+        assert [key for key, _reason in issues] == ["test_command", "lint_command"]
+
+    def test_trusted_and_unset_commands_are_clean(self):
+        from gate.command_policy import audit_commands
+
+        assert audit_commands({}) == []
+        assert audit_commands({
+            "test_command": ["python3", "-m", "pytest", "-q"],
+            "lint_command": ".venv/bin/python -m ruff check backend",
+        }) == []

@@ -86,6 +86,13 @@ CONFIG_MESSAGE = (
     "not change it. Ask the user to edit it, or use /agent-toolkit-mode for the mode."
 )
 
+# agent-toolkit-setup rewrites gates.json: an agent running it edits policy by proxy.
+SETUP_CLI_BASH_REF = re.compile(r"(^|[\s/'\"])(agent-toolkit-setup|setup_modes\.py)(?![\w.-])")
+SETUP_CLI_MESSAGE = (
+    "G-CONFIG-1: agent-toolkit-setup changes enforcement policy and is for the user to run. "
+    "Read gates.json to see the current settings; ask the user to run the command."
+)
+
 # Secret material: never readable by the agent through any tool.
 SECRET_FILE_PATTERNS = (
     re.compile(r"(^|/)signing\.key$"),
@@ -393,6 +400,8 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
             return spec["message"] + " (only read-only commands may name this path)"
     if state.gate_protect and CONFIG_BASH_REF.search(command) and not read_only:
         return CONFIG_MESSAGE.format(name="that policy file")
+    if state.gate_protect and SETUP_CLI_BASH_REF.search(command) and not read_only:
+        return SETUP_CLI_MESSAGE
     acts = not read_only or _reads_only_in_name(command)
     if state.gate_protect and acts and _names_toolkit_home_in_disguise(command):
         return DISGUISE_MESSAGE

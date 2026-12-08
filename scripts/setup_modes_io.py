@@ -7,6 +7,28 @@ from pathlib import Path
 
 from setup_modes_data import PRESETS, SETTINGS
 
+COMMAND_FLAGS = {"test_command": "--test-command", "lint_command": "--lint-command"}
+
+
+def refused_commands(config: dict) -> list:
+    """(key, reason) for each gate command in ``config`` the gate refuses to run."""
+    import sys
+
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from gate.command_policy import audit_commands
+
+    return audit_commands(config)
+
+
+def show_refused_commands(config: dict) -> None:
+    for key, reason in refused_commands(config):
+        print(f"  WARNING: {key} is refused by the gate — {reason}")
+        print("    The check fails on every run until you set a real command:")
+        print(f"    agent-toolkit-setup {COMMAND_FLAGS[key]} \"<command>\"")
+        print()
+
 
 def load_current_config(project_dir: Path) -> dict:
     """Load current gates.json or return empty dict."""
@@ -83,7 +105,11 @@ def show_status(project_dir: Path) -> None:
         label = setting["label"]
         display = format_value(key, value)
         print(f"  {label:<22} {display}")
+    for key in COMMAND_FLAGS:
+        if config.get(key):
+            print(f"  {key:<22} {config[key]}")
     print()
+    show_refused_commands(config)
 
 
 def show_confirmation(config: dict) -> None:

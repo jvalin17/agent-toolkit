@@ -283,6 +283,29 @@ def clear_stale_gates(project_dir: Path) -> List[str]:
     return warnings
 
 
+def check_gate_commands(project_dir: Path) -> List[str]:
+    """Warnings for gates.json commands the gate refuses to run.
+
+    Never raises: a session must start even when the config or the policy
+    module cannot be read.
+    """
+    try:
+        root = str(Path(__file__).resolve().parent.parent)
+        if root not in _sys.path:
+            _sys.path.insert(0, root)
+        from gate.command_policy import audit_commands
+
+        issues = audit_commands(load_gate_config(project_dir))
+    except Exception:  # noqa: BLE001 — a warning must never block session start
+        return []
+    return [
+        f"gates.json {key} is refused by the gate ({reason}); that check fails on every "
+        "/precommit until it is changed. Agents cannot edit gates.json — tell the user now "
+        f"and ask them to run: agent-toolkit-setup --{key.replace('_', '-')} \"<real command>\""
+        for key, reason in issues
+    ]
+
+
 def build_context(
     files: List[str],
     report_count: int,
@@ -481,7 +504,7 @@ def main() -> int:
 
     # 4. Hook integrity check
     integrity_warnings = check_hook_integrity(project_dir, settings_path)
-    all_warnings = gate_warnings + integrity_warnings
+    all_warnings = gate_warnings + integrity_warnings + check_gate_commands(project_dir)
 
     # 5. Scan project files
     files, report_count = scan_project_files(project_dir)

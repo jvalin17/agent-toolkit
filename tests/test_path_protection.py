@@ -651,3 +651,29 @@ class TestGateWritingTools:
             _state(), "mcp__agent-toolkit__get_skill", "", "", agent="claude-code"
         )
         assert blocked is False
+
+
+class TestSetupCliIsForTheUser:
+    """agent-toolkit-setup rewrites policy; an agent running it edits policy by proxy."""
+
+    @pytest.mark.parametrize("command", [
+        "agent-toolkit-setup --mode minimal",
+        "agent-toolkit-setup --lint-command true",
+        "python3 scripts/setup_modes.py --gate-protect off",
+        "/home/ana/.local/bin/agent-toolkit-setup --quick",
+        "cd app && agent-toolkit-setup --test-command true",
+    ])
+    def test_agent_cannot_run_the_setup_cli(self, command):
+        blocked, msg = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is True, command
+        assert "G-CONFIG-1" in msg
+
+    @pytest.mark.parametrize("command", [
+        "cat scripts/setup_modes.py",
+        "git diff scripts/setup_modes.py",
+        "python3 -m pytest tests/test_setup_modes.py -q",
+        "grep -n lint scripts/agent-toolkit-setup",
+    ])
+    def test_reading_and_testing_the_cli_source_is_allowed(self, command):
+        blocked, _ = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is False, command

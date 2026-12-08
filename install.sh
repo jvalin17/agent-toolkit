@@ -267,7 +267,7 @@ install_hooks() {
         ]
       },
       {
-        "matcher": "Write",
+        "matcher": "Write|Edit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -441,14 +441,20 @@ HOOKEOF
         echo "  [skip] taxonomy enforcement hook (already installed)"
     fi
 
-    # Add doc-guard hook (PreToolUse on Write — blocks writes outside project dir)
+    # Add doc-guard hook (PreToolUse on Write, Edit and NotebookEdit — blocks writes outside project dir)
     if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | contains("check_doc_write"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
         jq --arg cmd "$doc_guard_cmd" '
-            .hooks.PreToolUse += [{"matcher": "Write", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Checking write path..."}]}]
+            .hooks.PreToolUse += [{"matcher": "Write|Edit|NotebookEdit", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Checking write path..."}]}]
         ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
         echo "  [installed] doc-guard hook (blocks writes outside project directory)"
     else
-        echo "  [skip] doc-guard hook (already installed)"
+        # An earlier install registered it for Write only; widen it in place.
+        jq '
+            .hooks.PreToolUse |= map(
+                if any(.hooks[]?; .command | contains("check_doc_write"))
+                then .matcher = "Write|Edit|NotebookEdit" else . end)
+        ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
+        echo "  [updated] doc-guard hook (covers Write, Edit and NotebookEdit)"
     fi
 
     # Add route-to-skill hook (UserPromptSubmit)

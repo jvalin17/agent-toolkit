@@ -167,3 +167,51 @@ class TestParseArgs:
         assert args.status is False
         assert args.quick is False
         assert args.mode is None
+
+
+class TestGateCommands:
+    """--lint-command / --test-command: the user's way to set the gate commands."""
+
+    def _config(self, project_dir):
+        return json.loads((project_dir / "gates.json").read_text())
+
+    def test_trusted_lint_command_is_written(self, project_dir):
+        from setup_modes import main
+
+        apply_preset("balanced", project_dir)
+        code = main(["--project-dir", str(project_dir),
+                     "--lint-command", ".venv/bin/python -m ruff check backend"])
+        assert code == 0
+        config = self._config(project_dir)
+        assert config["lint_command"] == ".venv/bin/python -m ruff check backend"
+        assert config["mode"] == "default"
+
+    def test_trusted_test_command_is_written(self, project_dir):
+        from setup_modes import main
+
+        apply_preset("balanced", project_dir)
+        assert main(["--project-dir", str(project_dir), "--test-command", "pytest -q"]) == 0
+        assert self._config(project_dir)["test_command"] == "pytest -q"
+
+    def test_refused_command_changes_nothing(self, project_dir, capsys):
+        from setup_modes import main
+
+        apply_preset("balanced", project_dir)
+        before = (project_dir / "gates.json").read_text()
+        code = main(["--project-dir", str(project_dir),
+                     "--mode", "minimal", "--lint-command", "echo skipped"])
+        assert code == 2
+        assert (project_dir / "gates.json").read_text() == before
+        assert "echo" in capsys.readouterr().err
+
+    def test_status_flags_a_refused_command(self, project_dir, capsys):
+        write_config({"mode": "safe", "lint_command": "echo 'lint: pre-existing'"}, project_dir)
+        show_status(project_dir)
+        output = capsys.readouterr().out
+        assert "lint_command" in output
+        assert "--lint-command" in output
+
+    def test_status_is_quiet_for_trusted_commands(self, project_dir, capsys):
+        write_config({"mode": "safe", "lint_command": "ruff check ."}, project_dir)
+        show_status(project_dir)
+        assert "refuse" not in capsys.readouterr().out.lower()
