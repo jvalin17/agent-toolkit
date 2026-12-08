@@ -206,6 +206,23 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 PRs welcome. Open an issue with battle-tested patterns or bugs you caught.
 
+### Developer mode (working on the toolkit itself)
+
+The toolkit's hooks run live from this repository, so while you change them they would police their own edits. Developer mode switches every toolkit hook off for one session.
+
+```bash
+cd /path/to/agent-toolkit        # the clone itself, or a git worktree of it
+AGENT_TOOLKIT_DEV=1 claude
+```
+
+- The session start prints `AGENT TOOLKIT: developer mode is on`. If it does not, hooks are enforcing as normal.
+- The variable is read once, when the host is launched. It cannot be turned on inside a running session or from a project file. To turn it off, quit and launch without it.
+- It only works inside this repository. In any other project the variable does nothing.
+- An installed plugin copy steps aside as well, once it is up to date.
+- Nothing enforces the gates while it is on, so run them by hand before you commit: `python3 -m pytest tests/ -q`, `bash tests/test-hooks.sh`, then `/reviewer` and `/precommit`. Both end with "reviewer stamp missing" in developer mode, because the hook that stamps a skill run is off; read their test and lint results instead. CI runs the gate on every pull request.
+
+Rules and limits: [requirements/developer-mode.md](requirements/developer-mode.md).
+
 ## License
 
 Apache 2.0 — see [LICENSE](LICENSE).
