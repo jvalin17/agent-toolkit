@@ -49,7 +49,7 @@ Section L (learning mode) was added 2026-11-26 and is proposed as a fifth delive
 **Excluded:**
 - A Stop hook that refuses to end a turn mid-chain. Decided against on 2026-11-26.
 - Severity groups and a required failing input for reviewer findings. Decided against on 2026-11-26.
-- Anything borrowed from Google's review practices. From the ponytail skills, only the one-line summary idea is taken, plus wording help for learning mode if needed (section L).
+- Anything borrowed from Google's review practices. ~~From the ponytail skills, only the one-line summary idea is taken, plus wording help for learning mode if needed (section L).~~ Widened 2026-12-08: the toolkit gets its own reply rules, see "How the toolkit writes to the user".
 - A judge model in the scripted review. Parked.
 - Multi-runner harness (several test commands). Decided against: one runner.
 - ~~Per-step model tiers.~~ No longer excluded (2026-12-08): the model is chosen by the kind of work, see "Which model does which work". A per-step setting in `gates.json` for each tier is still not planned; only `exam_author_model` is configurable.
@@ -116,13 +116,12 @@ Section L (learning mode) was added 2026-11-26 and is proposed as a fifth delive
 | Capability | Input | Output | Source | Priority |
 |-----------|-------|--------|--------|----------|
 | An independent agent authors tests from the requirements doc alone | `requirements/<slug>.md` | test files + test plan | "written by topmost agent" | must |
+| Changed 2026-12-08: the exam is created by a skill of its own, from the architecture, the initial requirements and the design, in a format the agent cannot read | architecture + requirements + design | encoded exam | "lets call a skill that creates encoded exam based on archite ture an dinitial requirements and design in a format that is not readable by agent" | must |
 | The exam is written by the highest model available (changed 2026-12-08: "the sealed exam has to be created by highest model available"; before: opus). Still configurable as `exam_author_model` in `gates.json` | config | model id | user answers 2026-11-03, 2026-12-08 | must |
-| The exam is kept in an encoded file that other agents cannot read, locked until the test run | exam | sealed file | "lets create an encoded file that other agents cannot read and lock that file until test" (2026-12-08) | must |
-| The exam holds only what the unit tests do not already cover: an exam test that matches an existing unit test is removed from the exam | exam + unit tests | delta exam | "if the tests match with unit tests then delete those from exam. add only delta tests" (2026-12-08) | must |
-| The agent has no permission to read the exam file, and it is encoded with a key the agent cannot guess | exam | — | "lets keep a key that agent cannot guess or go no permission for agent to read that file" (2026-12-08) | must |
-| Only the manager's precommit step runs the exam. At precommit it checks whether the exam was cleared for this feature; if not, it runs the exam | precommit | pass or fail | "only a manager can execute that file something like that so when manager skill is invoked in precommit it should check if exam was cleared or not.. if not then run that exam" (2026-12-08) | must |
-| The exam result is written to a new directory, `pilot-assist-reports/`, in a report named by date and feature | exam run | `pilot-assist-reports/<date>_<feature>` | "pilot-assist-reports a new directory", "report it in pilot-assist-reports_<date>_<feature>" (2026-12-08) | must |
-| Matching exam tests against unit tests may be done by a cheap model | — | — | "Comparision can be done by cheap model" (2026-12-08) | should |
+| The exam is kept hidden from the agent, as a hidden file or in an encoded form, and locked until the test run | exam | sealed file | "lets create an encoded file that other agents cannot read and lock that file until test"; "lets create the exam as hidden file or some other way to hide from agent" (2026-12-08) | must |
+| Nothing is ever removed from the exam (changed later on 2026-12-08; the first answer that day had matching tests deleted from it) | exam | full exam | "we don't remove from exam" | must |
+| Exam tests that fail are added to the implementer's tests for the rebuild. A failing test that overlaps one the implementer already has is not copied | failed exam run | tests for the rebuild | "whatever fails, we add those tests for re-build up. but if there are overlapping tests then we don't need to copy those" | must |
+| Deciding which failing tests overlap may be done by a cheap model. It only saves copying; it cannot drop a test from the exam, so a wrong match costs nothing at the next exam run | — | — | "Comparision can be done by cheap model" | should |
 | Everything in the exam is sealed; the implementer's own unit tests and `verify` on them are not | — | — | "verify in unit tests should not be sealed but everything in exam should be sealed" (2026-12-08) | must |
 | L0 — implementer sees counts only | test run | `2 failed, 1 passed` | "it should be fully blind" | must |
 | L1 after one failed submission — failing test names and plan descriptions | failed submission | names + descriptions | "as hints reveal test names and descriptions" | must |
@@ -233,6 +232,38 @@ Bounded to basics. This is not a penetration test.
 ### I. Optimisation thinking in `/implementation` (deliverable 3)
 
 Guidance in `skills/implementation/`, deliberately not a gate: memory leaks, thread safety, caching, needless recomputation (must); algorithmic efficiency (should). "it has to be agent induced thought". A checklist would pass the gate while producing none of the thinking.
+
+### How the toolkit writes to the user (decided 2026-12-08, toolkit-wide)
+
+In the user's words: "use ponytail skill for responses with user", then "put this as a part of reuirement as agent toolkit's own version."
+
+| Requirement | Priority |
+|-------------|----------|
+| The toolkit has its own short set of rules for anything it writes to the user, kept in one file that every skill pulls in where it talks to the user (skill summaries, the precommit result, learning mode, a paused run) | must |
+| The rules are the toolkit's own text, written for it, crediting `DietrichGebert/ponytail` (MIT) for the ideas taken: the reply leads with the answer and "a busy human understands in one read" | must |
+| Plain text, so it works on every supported tool, not only where skills exist | must |
+| Humanizer is not used (unchanged, 2026-11-26) | must |
+| It guides wording only. No hook checks it, because no script can judge whether a reply reads well | must |
+
+This widens the Boundaries line that limited ponytail to the one-line summary idea and learning-mode wording. Section L keeps its own extra rules for explaining code to a beginner.
+
+### A run is started by a hook, not by the agent's state file (decided 2026-12-08)
+
+Found 2026-12-08: gate integrity began only when the agent's own state file said a run was active, so an agent that never marked one active was never checked. User: "yes whatever works."
+
+| Requirement | Priority |
+|-------------|----------|
+| The hook that sees pilot-assist invoked starts the run's record. The agent's state file is not what starts the checking | must |
+
+### Basic hooks on the other tools (decided 2026-12-08)
+
+Found 2026-12-08: the guarantees of this document hold on Claude Code; Cursor, Codex, Grok and Windsurf have fewer hooks, and Gemini has none (its commits go through the `atk` command). User: "lets create some basic hooks for them as well."
+
+| Requirement | Priority |
+|-------------|----------|
+| Each supported tool gets a basic set of hooks for pilot-assist, as far as that tool has a hook mechanism | must |
+| Which hooks are "basic", per tool, is decided in a requirements pass of its own, from what each tool can run | must |
+| Where a tool has no hook mechanism, the document says so plainly and names what is not enforced there | must |
 
 ### Which model does which work (decided 2026-12-08, all deliverables)
 
@@ -520,6 +551,12 @@ Closed without a change, 2026-12-08 ("3. ignore 4, leave it.. why do we need thi
 
 No open questions remain for sections A to L. Each deliverable still gets its own requirements pass before it is built.
 
+For the requirements pass of deliverable 2, from the answers of 2026-12-08:
+
+- The exam is now written from the architecture and the design as well as the requirements. The earlier row "from the requirements doc alone" was there so the exam could not lean on how the code is built; which of the two holds where they pull apart.
+- Failing exam tests are added to the implementer's tests for the rebuild. The levels L0 to L2 reveal a failing test step by step (counts, then names, then source); how the two fit together.
+- A hidden file is weaker than an encoded one: a file listing shows it. Which is meant where both are possible.
+
 ## Dependencies
 
 **Existing:** `hooks/path_protection.py`, `hooks/compliance_test_plan.py`, `hooks/finalize_checks.py`, `hooks/finalize_precommit.py`, `hooks/finalize_render.py`, `hooks/session_init.py`, `hooks/route_to_skill.py`, `hooks/skill_enforce.py`, `hooks/tdd_enforce.py`, `hooks/taxonomy_enforce.py`, `hooks/autopilot_state.py`, `scripts/toolkit_pull.py`, `scripts/atk.py`, `roles/detect_role.py`, `roles/manager.md`, 19 role directories.
@@ -553,12 +590,13 @@ No open questions remain for sections A to L. Each deliverable still gets its ow
 |------|--------|
 | Problem and core requirement | complete |
 | A. State, chain, re-rail | complete; old state file is migrated (2026-12-08) |
-| B, C. Sealed exam and test rule | complete; encoded locked exam, delta against unit tests, highest model writes it (2026-12-08); how the lock is enforced is read under Open Questions, to confirm at its requirements pass |
+| B, C. Sealed exam and test rule | complete; hidden or encoded locked exam written by its own skill with the highest model, nothing removed from it, failing tests go to the rebuild (2026-12-08); three points for its requirements pass are listed under Open Questions |
 | D. One-line summaries and feature log | complete |
 | E. Scripted review | complete |
 | F, G, H, I. UI gate, infrastructure, role agents, optimisation | complete; random role spot check kept (2026-12-08) |
 | J. Parallel cheap slabs | no file number, model chosen by how well defined the work is (2026-12-08); how that is measured, and the sealed runner per worktree, are for its own passes |
 | K. Gates cannot be manipulated | built and merged 2026-12-07 (detector, recorders, precommit and commit-gate checks; review findings 1-7 fixed). Routes 2 and 3 are detected, not closed: the user's call |
 | L. Learning mode | complete, confirmed 2026-11-26; nothing built |
+| Reply rules, run started by a hook, basic hooks on other tools | decided 2026-12-08; nothing built; the hooks for other tools need a requirements pass of their own |
 | Build status, 2026-12-08 | Of deliverables 1-5 nothing is built: the skill is still `skills/autopilot` with `hooks/autopilot_state.py`. Only section K and the toolkit-wide block messages exist in code |
 | Scale estimation | n/a — single developer, one repo |
