@@ -315,6 +315,26 @@ class TestDocGuardMessage:
 
 
 class TestDocGuardWhatCountsAsTheProject:
+    def test_the_claude_folder_counts_before_it_exists(self, tmp_path):
+        home = tmp_path / "home"
+        home.mkdir()
+        project = tmp_path / "project"
+        project.mkdir()
+
+        result = _run(_write(str(home / ".claude" / "memory" / "notes.md")), project, {"HOME": str(home)})
+
+        assert result.stdout.strip() == ""
+
+    def test_a_folder_beside_a_claude_folder_that_does_not_exist_is_still_outside(self, tmp_path):
+        home = tmp_path / "home"
+        home.mkdir()
+        project = tmp_path / "project"
+        project.mkdir()
+
+        result = _run(_write(str(home / ".claude-other" / "notes.md")), project, {"HOME": str(home)})
+
+        assert json.loads(result.stdout)["decision"] == "block"
+
     def test_the_folder_the_session_was_launched_in_counts_when_working_in_a_subfolder(self, tmp_path):
         project = tmp_path / "project"
         (project / "backend").mkdir(parents=True)
