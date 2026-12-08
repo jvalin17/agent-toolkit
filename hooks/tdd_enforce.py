@@ -172,7 +172,11 @@ def run_tdd_enforce(
         return 0, ""
 
     message = (
-        f"Write the test for {filename} first — source edits need a test file."
+        (
+            f"Write the test for {filename} first — source edits need a test file. What to do: create "
+            f"the test file (for example tests/test_{file_path.stem}{file_path.suffix}) with a failing "
+            "test for this change, then make this edit again."
+        )
     )
     return 0, make_block_response(message, agent=agent)
 

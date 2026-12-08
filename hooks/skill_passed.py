@@ -155,11 +155,13 @@ def run_skill_passed(
         else:
             message = f"/{skill} PASSED — all gates unlocked. git commit/push is allowed."
     else:
-        # Skill did NOT set its flag — it did not pass
+        # No flag yet. This hook runs when the skill is launched, before it can
+        # have a result, so "no flag" means "not finished", not "failed".
         message = (
-            f"/{skill} ran but did NOT pass. Gate remains locked. "
-            "The skill must end with a passing result to unlock the gate. "
-            "Check the skill output for BLOCKED reasons."
+            f"/{skill} was started. Its pass flag is not there yet, so the gate stays locked. "
+            "What to do: finish the skill's steps, ending with its finalize_report.py step; the gate "
+            "unlocks when that ends with a pass. If it ends BLOCKED, fix the reasons it lists and "
+            f"run /{skill} again."
         )
 
     return 0, make_hook_response(message, agent=agent)

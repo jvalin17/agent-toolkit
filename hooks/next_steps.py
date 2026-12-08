@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""What to do next, for every reason a finalize step can block on.
+
+The user's rule (2026-11-26): "every block from toolkit must give agent how it
+could fix that block by following correct path." Hook messages carry their
+next step in their own text. Finalize reasons are short labels checked by
+tests and shown in reports, so their next steps live here and are added where
+the result is printed for the agent (``finalize_checks._emit_response``).
+
+A reason nobody listed still gets a next step (``FALLBACK``); the test suite
+fails when a reason written in the finalize modules has only that.
+
+Standard library only.
+"""
+
+import re
+
+MARKER = "What to do:"
+NOT_BLOCKING = "(non-blocking"
+FALLBACK = (
+    "fix what this reason names and run the skill again. If you cannot tell what it asks for, "
+    "stop and tell the user this message."
+)
+
+# (pattern matched anywhere in the reason, next step). First match wins.
+STEPS = (
+    (r"^test re-run failed", "run the project's test command, fix the failing tests (do not delete, skip or weaken them), then run the skill again."),
+    (r"^lint re-run failed", "run the lint command from gates.json, fix what it reports without suppressing it, then run the skill again."),
+    (r"^instructions:", "go back to what the user asked for in this session, do the items not yet addressed, or tell the user which you are leaving out and why; then update findings.json and run /precommit again."),
+    (r"^rules:", "fix each rule violation listed in your findings, then run /precommit again."),
+    (r"^readme:", "run /readme to correct the README claims that failed, then run /precommit again."),
+    (r"^test quality:", "rewrite the tests so each one asserts a specific outcome with realistic data and would fail if the feature were removed, then run /precommit again."),
+    (r"^app verification: still pending", "start the app and check the change in it; if the project has no app to run, say so in findings with the evidence you used instead. Then run /precommit again."),
+    (r"^app verification: no server", "start the app and make a real request against the change, then run /precommit again. If the project has no running app, say so in app_verification with the evidence you used."),
+    (r"^TDD violation", "this session's order cannot be changed, so tell the user it happened and let them decide. For the work still to do, write the failing test before the source change."),
+    (r"^test plan written after", "tell the user the plan came after the code in this session. For the work still to do, write .scratch/test-plan_<slug>.json first, then the tests, then the code."),
+    (r"^hollow skill invocation", "invoke the skill again through the Skill tool and read its SKILL.md before you carry on, then run /precommit again."),
+    (r"^precommit skill not invoked", "run /precommit through the Skill tool and let it write findings.json; do not write findings by hand."),
+    (r"^TDD: ", "write a test for each function listed, run the tests, then run /precommit again."),
+    (r"^noqa in tests", "remove each suppression from the test files and fix the lint issue it hid, then run /precommit again."),
+    (r"^tautological tests", "replace each listed assertion with one whose expected value comes from a literal, a worked example or the spec, then run /precommit again."),
+    (r"^test plan required", "write .scratch/test-plan_<slug>.json (schema in /implementation Step 4) with a case for each behaviour you changed, write those tests, then run /precommit again."),
+    (r"^test plan: cannot read", "open the named plan file under .scratch/ and make it valid JSON, then run /precommit again."),
+    (r"^test plan .*invalid", "add the fields the message names to that plan file (schema in /implementation Step 4), then run /precommit again."),
+    (r"^test plan .*not covered", "write a test for each case listed, named so the plan's case can be matched to it, then run /precommit again."),
+    (r"^execution plan: cannot read", "make .scratch/execution-plan.json valid JSON (schema in /implementation), then run /precommit again."),
+    (r"^execution plan invalid", "add the fields the message names to .scratch/execution-plan.json, then run /precommit again."),
+    (r"^execution plan missing", "if /precommit already passed once for this work, commit now: a passing precommit removes the plan and the next commit clears this. Otherwise write .scratch/execution-plan.json again as /implementation describes, then run /precommit."),
+    (r"^slab '", "invoke the skill that slab names through the Skill tool, do its steps, then run /precommit again."),
+    (r"stamp missing", "run that skill through the Skill tool, let it finish, then submit the findings again. Never write a stamp by hand."),
+    (r"stamp unreadable", "run that skill through the Skill tool so the hook writes the stamp; do not write or edit stamps by hand."),
+    (r"stamp names a different skill", "run the skill this step needs through the Skill tool; a stamp cannot be copied from another skill."),
+    (r"stamp was written via the cli", "run the skill through the Skill tool; on this host the stamp_skill tool is not accepted."),
+    (r"^shallow review", "run /reviewer again and let it start the per-role review agents its Step 2 lists, then finalize again."),
+    (r"^score \d+ below threshold", "fix the lowest-scoring areas the evaluate report lists, then run /evaluate again. The threshold is the user's setting: do not change it, and report the score as it is."),
+    (r"^high-severity findings", "fix each high-severity finding, then run /reviewer again. If one cannot be fixed, tell the user which and why."),
+    (r"^critical fix_now findings", "fix each fix_now finding, then run /assess again. If one cannot be fixed, tell the user which and why."),
+)
+_COMPILED = tuple((re.compile(pattern), step) for pattern, step in STEPS)
+
+
+def specific_step(reason: str) -> str:
+    """The next step written for this reason; "" when only the fallback applies."""
+    for pattern, step in _COMPILED:
+        if pattern.search(reason):
+            return step
+    return ""
+
+
+def with_next_step(reason: str) -> str:
+    """The reason followed by what to do about it. Notes that block nothing are left as they are."""
+    if MARKER in reason or NOT_BLOCKING in reason:
+        return reason
+    return f"{reason.rstrip()} {MARKER} {specific_step(reason) or FALLBACK}"

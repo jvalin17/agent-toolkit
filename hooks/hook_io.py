@@ -121,8 +121,8 @@ def run_guarded(main: Callable[[], int], hook_name: str) -> int:
     except Exception as exc:  # noqa: BLE001 — any crash fails closed
         reason = (
             f"{hook_name} crashed ({type(exc).__name__}: {exc}); gates fail closed. "
-            f"Run `python3 hooks/{hook_name}.py` on the same input to debug, "
-            "or fix gates.json."
+"This is a fault in the toolkit, not in your work. What to do: stop and tell the user this "
+            f"message; they can debug it with `python3 hooks/{hook_name}.py` on the same input."
         )
         sys.stderr.write(f"{hook_name}: {reason}\n")
         print(make_block_json(reason))

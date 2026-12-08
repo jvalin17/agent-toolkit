@@ -462,7 +462,8 @@ def handle_pre_tool_use(
         else:
             filename = Path(failed_file).name
             return state, (
-                f"Edit to {filename} failed — re-read {failed_file} first, then retry."
+                f"Edit to {filename} failed. What to do: re-read {failed_file} with the Read tool, "
+                "then retry the edit with text copied from what you just read."
             ), True
 
     # Retry loop detection — same error 3+ times means agent is stuck
@@ -471,7 +472,9 @@ def handle_pre_tool_use(
         if len(set(last_errors)) == 1:
             return state, (
                 f"RETRY LOOP DETECTED: Same error {RETRY_LOOP_THRESHOLD} times in a row. "
-                f"Stop and try a DIFFERENT approach. Error: {last_errors[0][:80]}..."
+                f"Error: {last_errors[0][:80]}... What to do: stop repeating the command. Read the error, "
+                "check what you assumed (the file, the path, the command), and try a different approach. "
+                "If you have none, tell the user what fails."
             ), True
 
     # Damage radius: a new file past the limit is stopped
@@ -481,7 +484,7 @@ def handle_pre_tool_use(
             return state, (
                 f"DAMAGE RADIUS: {edited_count} files edited this session (limit: {DAMAGE_RADIUS_BLOCK}). "
                 f"{Path(file_path).name} would be one more. Files already edited can still be changed. "
-                "Stop and tell the user what is left to do."
+                "What to do: stop and tell the user what is left to do."
             ), True
 
     # Bash source-write detection — invalidate precommit if Bash modifies source files

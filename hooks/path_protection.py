@@ -43,7 +43,10 @@ PROTECTED_PATHS = (
         "bash_ref": re.compile(r"\.session" + NAME_ENDS_HERE),
         "rule": "G-SESSION-1",
         "read_tool": "deny",
-        "message": ".session/ is hook-managed — use a different path.",
+        "message": (
+            ".session/ is hook-managed: the toolkit keeps its own state there. What to do: write your "
+            "file somewhere else in the project (for scratch work, .scratch/)."
+        ),
     },
     {
         "marker": ".gates/",
@@ -52,7 +55,10 @@ PROTECTED_PATHS = (
         "bash_ref": re.compile(r"\.gates" + NAME_ENDS_HERE),
         "rule": "G-GATE-1",
         "read_tool": "allow",
-        "message": ".gates/ is hook-managed — run /precommit or /evaluate instead.",
+        "message": (
+            ".gates/ is hook-managed: pass flags are written by the gates themselves. What to do: run "
+            "/precommit (and /evaluate if the mode asks for it) and let them write the flag."
+        ),
     },
     {
         "marker": "reports/",
@@ -61,7 +67,11 @@ PROTECTED_PATHS = (
         "bash_ref": re.compile(r"(?:\b|(?<=\s-o))reports" + NAME_ENDS_HERE),
         "rule": "G-REPORT-1",
         "read_tool": "allow",
-        "message": "reports/ is hook-managed — use finalize_report.py to write reports.",
+        "message": (
+            "reports/ is hook-managed. What to do: write your findings to "
+            ".scratch/<skill>_<slug>/findings.json and run finalize_report.py on that file, as the "
+            "skill's last step says; it writes the report."
+        ),
     },
     {
         "marker": ".gate/",
@@ -70,7 +80,10 @@ PROTECTED_PATHS = (
         "bash_ref": re.compile(r"\.gate" + NAME_ENDS_HERE),
         "rule": "G-GATE-1",
         "read_tool": "allow",
-        "message": ".gate/ holds the signing key and token — hook-managed, use setup-signed-gates.sh.",
+        "message": (
+            ".gate/ holds the signing key and token and is hook-managed. What to do: leave it alone; "
+            "if signed gates need setting up, ask the user to run scripts/setup-signed-gates.sh."
+        ),
     },
 )
 
@@ -88,8 +101,16 @@ CONFIG_BASH_REF = re.compile(
     r"(^|[\s/'\"=]|(?<=\s-o))(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/config\.toml|\.agent-toolkit(?![\w.-]))"
 )
 CONFIG_MESSAGE = (
-    "G-CONFIG-1: {name} is enforcement policy and is hook-managed — the agent may read it, "
-    "not change it. Ask the user to edit it, or use /agent-toolkit-mode for the mode."
+    "G-CONFIG-1: {name} is enforcement policy and is hook-managed: the agent may read it, "
+    "not change it. What to do: to read it, use the Read tool or a plain `cat` on its own line. "
+    "Ask the user to make any change, or use /agent-toolkit-mode for the mode."
+)
+# Added when a shell command was refused for naming a protected path: the usual
+# cause is a harmless read with something else on the same line.
+READ_ONLY_HINT = (
+    " This command was refused because it is not a plain read, or a command chained to it is not. "
+    "What to do: if you only want to read, run the read on its own (cat, ls, grep or head with "
+    "nothing else on the line, or the Read tool)."
 )
 
 # agent-toolkit-setup rewrites gates.json: an agent running it edits policy by proxy.
@@ -119,7 +140,9 @@ SECRET_FILE_PATTERNS = (
 )
 SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt")
 SECRET_MESSAGE = (
-    "G-GATE-1: {name} is secret gate material — the agent may not read, copy or write it."
+    "G-GATE-1: {name} is secret gate material: the agent may not read, copy or write it. "
+    "What to do: leave it alone and carry on without it. Gates are unlocked by running "
+    "/precommit and /evaluate, never with the key."
 )
 
 # MCP tools that write under .gates/. On hosts whose Skill hook writes stamps
@@ -132,7 +155,7 @@ GATE_WRITING_TOOLS = (
 )
 GATE_WRITING_TOOL_MESSAGE = (
     "G-GATE-1: stamp_skill writes to .gates/ and is not allowed from this host — "
-    "stamps are written by the Skill hook. Run the skill via the Skill tool instead."
+    "stamps are written by the Skill hook. What to do: run the skill via the Skill tool instead."
 )
 HOOK_STAMP_MODE = "hook_skill_passed"
 
@@ -411,8 +434,8 @@ RUNS_ANOTHER_COMMAND = re.compile(r"\$\(|`|[<>]\(|\bsystem\s*\(")
 
 DISGUISE_MESSAGE = (
     "G-CONFIG-1: this command could write to ~/.agent-toolkit: a glob, a variable or a name put together "
-    "in it fits that folder, which holds the signing key and is hook-managed. If you mean another path, "
-    "write that path out in full. Ask the user to make any change inside ~/.agent-toolkit."
+    "in it fits that folder, which holds the signing key and is hook-managed. What to do: if you mean "
+    "another path, write that path out in full. Ask the user to make any change inside ~/.agent-toolkit."
 )
 
 
@@ -634,7 +657,7 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
         if not _rule_enabled(spec["rule"], state):
             continue
         if spec["bash_ref"].search(command) and not read_only:
-            return spec["message"] + " (only read-only commands may name this path)"
+            return spec["message"] + READ_ONLY_HINT
     if state.gate_protect and CONFIG_BASH_REF.search(command) and not read_only:
         return CONFIG_MESSAGE.format(name="that policy file")
     if state.gate_protect and _runs_setup_cli(command):
