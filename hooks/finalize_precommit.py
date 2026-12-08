@@ -406,6 +406,20 @@ def _policy_reasons(
     return reasons, test_plan_results
 
 
+def _gate_integrity_reasons(project_dir: Path) -> tuple[list[str], list[str]]:
+    """Gate manipulation during a pilot-assist run: (what blocks, what was repaired and only shows)."""
+    import gate_integrity_checks as integrity
+
+    try:
+        message, note = integrity.deliver(project_dir, count_repeat=True), integrity.repaired_note(project_dir)
+    except Exception as exc:  # noqa: BLE001 — a crash here must read as "not checked", never as "clean"
+        message, note = (
+            f"The gate integrity check could not run ({type(exc).__name__}: {exc}). This is a fault in "
+            "the toolkit, not in your work. What to do: stop and tell the user this message."
+        ), ""
+    return ([message] if message else []), ([note] if note else [])
+
+
 def _write_precommit_report(
     project_dir: Path, slug: str, report_id: str, markdown: str, session_audit: dict,
 ) -> Path:
@@ -454,6 +468,9 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
         reasons.extend(policy_reasons)
 
     ready = _apply_execution_plan_check(project_dir, ready, reasons)
+    integrity_reasons, repaired = _gate_integrity_reasons(project_dir)
+    ready = ready and not integrity_reasons
+    reasons.extend(integrity_reasons + repaired)
 
     session_audit = checks._check_session_audit()
     report_id = uuid.uuid4().hex[:8]

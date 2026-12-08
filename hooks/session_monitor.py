@@ -368,6 +368,22 @@ def _track_strict_mode(
         state.has_queried_this_slab = False
 
 
+def _record_seen_file(tool_name: str, file_path: str) -> None:
+    """During a pilot-assist run, note each file an Edit/Write hook let through.
+
+    Bookkeeping for the gate integrity check: a failure is written to stderr
+    and never blocks the tool call.
+    """
+    if tool_name not in EDIT_TOOLS or not file_path:
+        return
+    try:
+        import gate_integrity
+
+        gate_integrity.record_seen_file(Path.cwd(), file_path)
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
+        sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
+
+
 def handle_post_tool_use(
     state: SessionState,
     tool_result: str,
@@ -379,6 +395,7 @@ def handle_post_tool_use(
     state.cumulative_output_bytes += len(tool_result)
     edit_warning = _track_edit_failure(state, tool_name, tool_result, file_path)
     _track_edited_files(state, tool_name, file_path)
+    _record_seen_file(tool_name, file_path)
     _track_bash_errors(state, tool_name, tool_result)
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
@@ -401,6 +418,20 @@ def handle_post_compact(state: SessionState) -> tuple:
     return state, response
 
 
+def _record_run_baseline(project_dir: Path) -> None:
+    """Record the gate starting point the first time a pilot-assist run is seen.
+
+    Recording is bookkeeping, not a gate: a failure here is written to stderr
+    and never blocks the tool call.
+    """
+    try:
+        import gate_integrity
+
+        gate_integrity.ensure_baseline(project_dir)
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
+        sys.stderr.write(f"session_monitor: could not record the gate starting point: {exc}\n")
+
+
 def handle_pre_tool_use(
     state: SessionState,
     tool_name: str,
@@ -414,6 +445,7 @@ def handle_pre_tool_use(
     rules such as the stamp_skill block apply only where they belong.
     """
     state.tool_calls += 1
+    _record_run_baseline(Path.cwd())
 
     # Edit failure recovery: block everything except Read on the failed file
     if state.pending_failed_edit:
@@ -430,7 +462,8 @@ def handle_pre_tool_use(
         else:
             filename = Path(failed_file).name
             return state, (
-                f"Edit to {filename} failed — re-read {failed_file} first, then retry."
+                f"Edit to {filename} failed. What to do: re-read {failed_file} with the Read tool, "
+                "then retry the edit with text copied from what you just read."
             ), True
 
     # Retry loop detection — same error 3+ times means agent is stuck
@@ -439,7 +472,9 @@ def handle_pre_tool_use(
         if len(set(last_errors)) == 1:
             return state, (
                 f"RETRY LOOP DETECTED: Same error {RETRY_LOOP_THRESHOLD} times in a row. "
-                f"Stop and try a DIFFERENT approach. Error: {last_errors[0][:80]}..."
+                f"Error: {last_errors[0][:80]}... What to do: stop repeating the command. Read the error, "
+                "check what you assumed (the file, the path, the command), and try a different approach. "
+                "If you have none, tell the user what fails."
             ), True
 
     # Damage radius: a new file past the limit is stopped
@@ -449,7 +484,7 @@ def handle_pre_tool_use(
             return state, (
                 f"DAMAGE RADIUS: {edited_count} files edited this session (limit: {DAMAGE_RADIUS_BLOCK}). "
                 f"{Path(file_path).name} would be one more. Files already edited can still be changed. "
-                "Stop and tell the user what is left to do."
+                "What to do: stop and tell the user what is left to do."
             ), True
 
     # Bash source-write detection — invalidate precommit if Bash modifies source files
@@ -552,6 +587,9 @@ def main() -> int:
     if response:
         event_name = hook_event or ("PreToolUse" if tool_name else "UserPromptSubmit")
         if blocked:
+            # Hosts differ in what they show for an exit code of 2: some read the
+            # JSON on stdout, some only stderr. The reason goes to both.
+            sys.stderr.write(response + "\n")
             print(make_block_json(response, agent=agent, event=event_name))
         else:
             print(make_context_json(response, agent=agent, event=event_name))

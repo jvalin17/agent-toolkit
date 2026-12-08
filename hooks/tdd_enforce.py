@@ -21,10 +21,11 @@ if __name__ == "__main__":  # developer mode: first, before any other import (de
             sys.stderr.write(f"developer mode check failed, so hooks stay on: {exc!r}\n")
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -47,7 +48,33 @@ CONFIG_PATTERNS = re.compile(
     r"\.config\.|^Makefile$|^Dockerfile$|^docker-compose|^setup\.|\.sh$"
 )
 
-TDD_EXEMPT_DIRS = re.compile(r"(^|/)(hooks|scripts|migrations|\.github|templates)(/|$)")
+# Folders whose files need no test of their own.
+# Tooling folders count only as the project's own top-level folders: a folder
+# that merely has one of these names somewhere else (nested deeper, or outside
+# the project) is not exempt, so a file cannot be moved under such a name to
+# skip the rule.
+TDD_EXEMPT_ROOT_DIRS = frozenset({"hooks", "scripts", ".github"})
+# Frameworks keep these inside each app (blog/migrations, src/templates), so
+# they are exempt at any depth, but still only inside the project.
+TDD_EXEMPT_ANYWHERE_DIRS = frozenset({"migrations", "templates"})
+# Scratch space is not an app: a file parked under .scratch/templates is not a template.
+NOT_APP_DIRS = frozenset({".scratch"})
+
+
+def in_exempt_root_dir(file_path: Path, project_dir: Path) -> bool:
+    """True when the file really sits in an exempt folder of this project."""
+    root = os.path.realpath(str(project_dir))
+    real = os.path.realpath(os.path.join(root, str(file_path)))
+    try:
+        relative = Path(real).relative_to(root)
+    except ValueError:
+        return False
+    folders = relative.parts[:-1]
+    if not folders:
+        return False
+    if folders[0] in TDD_EXEMPT_ROOT_DIRS:
+        return True
+    return not NOT_APP_DIRS.intersection(folders) and bool(TDD_EXEMPT_ANYWHERE_DIRS.intersection(folders))
 
 LAST_TEST_EDITS_WINDOW = 5
 
@@ -95,7 +122,7 @@ def find_test_file(file_path: Path, project_dir: Path) -> bool:
     return False
 
 
-def is_skipped_file(file_path: Path, filename: str) -> bool:
+def is_skipped_file(file_path: Path, filename: str, project_dir: Optional[Path] = None) -> bool:
     if file_path.suffix in NON_CODE_EXTENSIONS or filename.startswith(".env"):
         return True
     if TEST_NAME_PATTERNS.search(filename):
@@ -104,7 +131,7 @@ def is_skipped_file(file_path: Path, filename: str) -> bool:
         return True
     if CONFIG_PATTERNS.search(filename):
         return True
-    if TDD_EXEMPT_DIRS.search(str(file_path)):
+    if in_exempt_root_dir(file_path, project_dir or Path.cwd()):
         return True
     return False
 
@@ -135,7 +162,7 @@ def run_tdd_enforce(
     file_path = Path(file_path_str)
     filename = file_path.name
 
-    if is_skipped_file(file_path, filename):
+    if is_skipped_file(file_path, filename, project_dir):
         return 0, ""
 
     if find_test_file(file_path, project_dir):
@@ -145,7 +172,9 @@ def run_tdd_enforce(
         return 0, ""
 
     message = (
-        f"Write the test for {filename} first — source edits need a test file."
+        f"Write the test for {filename} first — source edits need a test file. What to do: create "
+        f"the test file (for example tests/test_{file_path.stem}{file_path.suffix}) with a failing "
+        "test for this change, then make this edit again."
     )
     return 0, make_block_response(message, agent=agent)
 

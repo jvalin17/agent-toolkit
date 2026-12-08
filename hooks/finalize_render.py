@@ -81,6 +81,9 @@ def compose_precommit_markdown(
         f"- README: {'PASS' if readme['passed'] else 'FAIL'}{inline(' — ', readme.get('details'))}\n"
         f"- App verification: {appv['status']}{inline(' — ', appv.get('notes'))}\n"
     )
+    if ready and reasons:
+        # Warnings that block nothing still reach whoever reads the report.
+        md += "\n## Notes (not blocking)\n\n" + "".join(f"- {reason}\n" for reason in reasons)
     return _append_summary_and_gate(md, summary, final_marker)
 
 

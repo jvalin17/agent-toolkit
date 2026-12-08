@@ -292,10 +292,10 @@ EOF
 # Test 12: skill completion WITHOUT flag file → reports not passed
 rm -rf .gates
 OUTPUT=$(echo '{"tool_input":{"skill":"precommit"}}' | python3 "$HOOKS_DIR/skill_passed.py" 2>/dev/null)
-if echo "$OUTPUT" | grep -q "did NOT pass"; then
-  pass "skill without flag reports not passed"
+if echo "$OUTPUT" | grep -q "gate stays locked"; then
+  pass "skill without flag reports the gate still locked"
 else
-  fail "should report skill did not pass" "got: $OUTPUT"
+  fail "should report the gate still locked" "got: $OUTPUT"
 fi
 
 # Test 13: skill completion WITH flag file → reports passed

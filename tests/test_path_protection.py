@@ -651,3 +651,231 @@ class TestGateWritingTools:
             _state(), "mcp__agent-toolkit__get_skill", "", "", agent="claude-code"
         )
         assert blocked is False
+
+
+class TestReadOnlyCommandsThatAct:
+    """A command on the read-only list that is told to delete, write or run something is a write."""
+
+    @pytest.mark.parametrize("command", [
+        "echo $(rm -rf .gates)",
+        "echo `rm -rf .gates`",
+        "cat <(rm -rf .session)",
+        "echo done $(echo $(touch .gates/precommit-passed))",
+        "echo $(rm -rf .gates",
+        "rm -rf .gates;echo done",
+        "rm -rf .gates&&echo done",
+        "(cd /tmp && rm -rf /home/ana/app/.session)",
+        "cat <<'EOF' > .gates/precommit-passed\nREADY\nEOF",
+        "find .gates -type f -delete",
+        "find reports -name '*.md' -exec rm {} +",
+        "find . -path './.session/*' -execdir sh -c 'echo x' ';'",
+        "find .gates -fprint .gates/precommit-passed",
+        "sort -o .gates/precommit-passed notes.txt",
+        "sort --output=reports/precommit/pc_login_1a2b3c4d.md notes.txt",
+        "awk 'BEGIN { system(\"rm -rf .gates\") }'",
+        "awk '{ print | \"tee .gates/precommit-passed\" }' notes.txt",
+        "echo READY | cat $(echo x) > /dev/null; echo $(cp notes.txt gates.json)",
+    ])
+    def test_blocked_when_it_names_a_protected_path(self, command):
+        blocked, message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+        assert "hook-managed" in message or "G-CONFIG-1" in message
+
+    @pytest.mark.parametrize("command", [
+        "cat .gates/precommit-passed",
+        "ls -la .session reports",
+        "cat $(ls .gates/*-passed)",
+        "echo \"$(cat .gates/precommit-passed)\"",
+        "diff <(sort gates.json) <(sort .claude/gates.json)",
+        "find .gates -type f -name '*-passed'",
+        "find reports -name '*.md' -print",
+        "sort reports/precommit/pc_login_1a2b3c4d.md",
+        "awk '{ print $1 }' reports/precommit/pc_login_1a2b3c4d.md",
+        "git add reports/ && git commit -m \"$(cat <<'EOF'\nAdd the login review report\n\nreports/ now holds it.\nEOF\n)\"",
+        "git log --oneline -- .gates",
+    ])
+    def test_reading_a_protected_path_stays_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+    @pytest.mark.parametrize("command", [
+        "echo $(rm -rf build)",
+        "find build -name '*.pyc' -delete",
+        "sort -o names.txt names.txt",
+    ])
+    def test_acting_on_ordinary_paths_is_not_this_rules_business(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+    def test_a_long_run_of_open_brackets_is_answered_quickly(self):
+        import time
+        started = time.monotonic()
+
+        check_protected_paths(_state(), "Bash", "", "cat .gates/x " + "$(" * 20000)
+
+        assert time.monotonic() - started < 1.0
+
+
+class TestReadOnlyListSecondReview:
+    @pytest.mark.parametrize("command", [
+        "git -C . clean -fdxq .session",
+        "git -C . checkout HEAD~3 -- gates.json",
+        "git -c core.quotepath=off rm -rf reports/",
+        "git --git-dir=.git --work-tree . reset --hard -- .gates",
+        "echo '{\"mode\":\"minimal\"}' | uniq - gates.json",
+        "echo '{\"mode\":\"minimal\"}' | sort -ogates.json",
+        "sort -uo gates.json notes.txt",
+        "sort -oreports/precommit/pc_login_1a2b3c4d.md notes.txt",
+        "sort --output=gates.json notes.txt",
+        "tree -o reports/x.md .",
+        "git diff --output=.gates/precommit-passed",
+        "git config core.hooksPath .gates",
+        "git apply <<'EOF'\n--- a/gates.json\n+++ b/gates.json\n@@ -1 +1 @@\n-{\"mode\": \"safe\"}\n+{\"mode\": \"minimal\"}\nEOF",
+        "patch -p1 <<'EOF'\n--- a/gates.json\n+++ b/gates.json\nEOF",
+        "python3.12 - <<'EOF'\nimport shutil\nshutil.rmtree('.session')\nEOF",
+        "python3 hooks/gate_integrity.py approve",
+        "python3 -m gate_integrity approve",
+    ])
+    def test_blocked(self, command):
+        blocked, _message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+
+    @pytest.mark.parametrize("command", [
+        "git -C . status -- .gates",
+        "git -C /home/ana/app log --oneline -- reports/",
+        "cat .gates/precommit-passed | sort | uniq -c",
+        "sort gates.json | uniq",
+        "tree reports",
+        "git config --get core.hooksPath && ls .gates",
+        "grep '$(' gates.json",
+        "grep 'a`b' gates.json",
+        "ls reports # $(",
+        "grep \"it's\" gates.json",
+    ])
+    def test_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+    @pytest.mark.parametrize("command", [
+        "cat .gates/x " + "<<A b\n" * 200 + "\n" * 5000,
+        "cat .gates/x <<EOF\n" + "\n" * 20000,
+        "cat .gates/x " + "<<A\n" * 20000,
+    ], ids=["openers-then-blank-lines", "no-end-marker", "only-openers"])
+    def test_many_heredocs_are_answered_quickly(self, command):
+        import time
+        started = time.monotonic()
+
+        check_protected_paths(_state(), "Bash", "", command)
+
+        assert time.monotonic() - started < 1.0
+
+
+class TestSetupCliIsForTheUser:
+    """agent-toolkit-setup rewrites policy; an agent running it edits policy by proxy."""
+
+    @pytest.mark.parametrize("command", [
+        "agent-toolkit-setup",
+        "agent-toolkit-setup --mode minimal",
+        "agent-toolkit-setup --lint-command true",
+        "python3 scripts/setup_modes.py --gate-protect off",
+        "/home/ana/.local/bin/agent-toolkit-setup --quick",
+        "cd app && agent-toolkit-setup --test-command true",
+        "true;agent-toolkit-setup --mode minimal",
+        "true&&agent-toolkit-setup --quick",
+        "(agent-toolkit-setup --quick)",
+        "echo $(agent-toolkit-setup --quick)",
+        "cd scripts && python3 -m setup_modes --mode minimal",
+        "PYTHONPATH=scripts python3 -m setup_modes --gate-protect off",
+        "python3 scripts/setup_modes*.py --quick",
+        "\\agent-toolkit-setup --quick",
+        "agent-toolkit-set''up --quick",
+        "env PYTHONPATH=scripts python3.12 -u scripts/setup_modes.py --quick",
+        "python3 -c \"import sys; sys.path.insert(0,'scripts'); import setup_modes; setup_modes.main(['--gate-protect','off'])\"",
+        "agent-toolkit-setup --status --mode minimal",
+        "agent-toolkit-setup --quick 'unclosed",
+        "bash -c 'agent-toolkit-setup --mode minimal'",
+        "sh -c \"agent-toolkit-setup --quick\"",
+        "eval agent-toolkit-setup --quick",
+        "if true; then agent-toolkit-setup --quick; fi",
+        "for i in 1; do agent-toolkit-setup --quick; done",
+        "! agent-toolkit-setup --quick",
+        "timeout 5 agent-toolkit-setup --quick",
+        "nice -n 5 agent-toolkit-setup --quick",
+        "env -u FOO agent-toolkit-setup --quick",
+        "uv run python scripts/setup_modes.py --quick",
+        "python3 -X dev scripts/setup_modes.py --quick",
+        "python3 -msetup_modes --quick",
+        "source scripts/agent-toolkit-setup --quick",
+        ". scripts/agent-toolkit-setup --quick",
+        "2>/dev/null agent-toolkit-setup --quick",
+        "python3 - <<'EOF'\nimport setup_modes\nsetup_modes.main(['--quick'])\nEOF",
+        "python3 -c \"from setup_modes_io import apply_preset; apply_preset('quick', __import__('pathlib').Path('.'))\"",
+        "python3 scripts/setup_mode?.py --mode minimal",
+        "python3 scripts/setup_m*.py --quick",
+        "python3 scripts/setup_modes.p[y] --quick",
+        "command agent-toolkit-setup --quick",
+    ])
+    def test_agent_cannot_run_the_setup_cli(self, command):
+        blocked, msg = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is True, command
+        assert "G-CONFIG-1" in msg
+        assert "ask the user to run" in msg
+
+    @pytest.mark.parametrize("command", [
+        "cat scripts/setup_modes.py",
+        "git diff scripts/setup_modes.py",
+        "python3 -m pytest tests/test_setup_modes.py -q",
+        "grep -n lint scripts/agent-toolkit-setup",
+        "agent-toolkit-setup --status",
+        "agent-toolkit-setup --help",
+        "python3 scripts/setup_modes.py --status --project-dir .",
+        "agent-toolkit-setup --status --project-dir=/home/ana/app",
+        "which agent-toolkit-setup",
+        "ruff check scripts/setup_modes.py",
+        "python3 -m py_compile scripts/setup_modes.py",
+        "gh pr create --body 'adds agent-toolkit-setup flags'",
+        "git commit -m 'agent-toolkit-setup refuses echo commands'",
+        "command -v agent-toolkit-setup",
+        "bash -n scripts/agent-toolkit-setup",
+        "git commit -m \"see $(date): agent-toolkit-setup docs\"",
+        "git commit -m \"Setup guard\n\nagent-toolkit-setup --quick is for the user only\"",
+        "git add scripts/setup_modes.py scripts/setup_modes_io.py && git status",
+        "python3 -m pytest tests/test_setup_modes.py -q && ruff check scripts/setup_modes_io.py",
+        "wc -l scripts/setup_modes*.py",
+    ])
+    def test_reading_testing_and_asking_for_the_status_is_allowed(self, command):
+        blocked, _ = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is False, command
+
+    def test_gate_protect_off_leaves_the_setup_cli_alone(self):
+        blocked, _ = check_protected_paths(_state(gate_protect=False), "Bash", "", "agent-toolkit-setup --quick")
+        assert blocked is False
+
+
+class TestReadOnlyListThirdRound:
+    @pytest.mark.parametrize("command", [
+        "cat <<'EOF' | bash\nrm -rf .session\nEOF",
+        "cat <<'EOF' | python3\nimport shutil; shutil.rmtree('.gates')\nEOF",
+        "cat <<'EOF' | git apply\n--- a/gates.json\n+++ b/gates.json\nEOF",
+        "cat <<<EOF\nrm -rf .session\nEOF",
+        "echo \"<<EOF\"\nrm -rf .session\nEOF",
+        "sort --o=gates.json notes.txt",
+        "sort --out gates.json notes.txt",
+        "pypy3 - <<'EOF'\nimport shutil; shutil.rmtree('.session')\nEOF",
+        "git config core.hooksPath .gates",
+        "git config --global core.hooksPath .gates",
+    ])
+    def test_blocked(self, command):
+        blocked, _message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+
+    @pytest.mark.parametrize("command", [
+        "git commit -m 'Document gate_integrity approve command'",
+        "uniq -f 1 gates.json",
+        "uniq -w 5 reports/a.txt",
+        "git config user.name && cat gates.json",
+        "git log --output-indicator-new=+ -- gates.json",
+        "cat <<'EOF' | grep mode\nsee .gates for flags\nEOF",
+    ])
+    def test_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command) == (False, "")

@@ -131,6 +131,77 @@ class TestTDDBlocks:
         assert output == ""
 
 
+    @pytest.mark.parametrize("folder", [".scratch/hooks", "src/scripts", "docs/.github"])
+    def test_tooling_folder_name_nested_deeper_is_not_exempt(self, tmp_path, folder):
+        """hooks/, scripts/ and .github/ are exempt only as the project's own top-level folders."""
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        nested = tmp_path / folder
+        nested.mkdir(parents=True)
+        exit_code, output = run_tdd_enforce(
+            make_input(str(nested / "new_tool.py")), tmp_path
+        )
+        assert json.loads(output)["decision"] == "block"
+
+    @pytest.mark.parametrize("folder", ["blog/migrations", "db/migrations/versions", "src/templates", "migrations"])
+    def test_migrations_and_templates_are_exempt_at_any_depth_inside_the_project(self, tmp_path, folder):
+        """Django and Alembic keep migrations inside each app, never at the top."""
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        nested = tmp_path / folder
+        nested.mkdir(parents=True)
+
+        assert run_tdd_enforce(make_input(str(nested / "0002_add_field.py")), tmp_path) == (0, "")
+
+    def test_scratch_space_is_never_an_exempt_folder_at_any_depth(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        nested = tmp_path / "tmp" / ".scratch" / "templates"
+        nested.mkdir(parents=True)
+
+        _, output = run_tdd_enforce(make_input(str(nested / "new_tool.py")), tmp_path)
+
+        assert json.loads(output)["decision"] == "block"
+
+    def test_exempt_folder_given_as_a_relative_path_is_exempt(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        (tmp_path / "hooks").mkdir()
+
+        assert run_tdd_enforce(make_input("hooks/new_hook.py"), tmp_path) == (0, "")
+
+    def test_exempt_folder_in_a_project_reached_through_a_link_is_exempt(self, tmp_path):
+        real = tmp_path / "real"
+        (real / "hooks").mkdir(parents=True)
+        (real / "gates.json").write_text(json.dumps({"mode": "default"}))
+        link = tmp_path / "link"
+        link.symlink_to(real)
+
+        assert run_tdd_enforce(make_input(str(link / "hooks" / "new_hook.py")), link) == (0, "")
+
+    def test_exempt_folder_name_outside_the_project_is_not_exempt(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / "gates.json").write_text(json.dumps({"mode": "default"}))
+        exit_code, output = run_tdd_enforce(
+            make_input(str(tmp_path / "elsewhere" / "templates" / "new_tool.py")), project
+        )
+        assert json.loads(output)["decision"] == "block"
+
+    def test_exempt_folder_reached_with_dotdot_is_not_exempt(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
+        (tmp_path / "src").mkdir()
+        exit_code, output = run_tdd_enforce(
+            make_input(str(tmp_path / "templates" / ".." / "src" / "new_tool.py")), tmp_path
+        )
+        assert json.loads(output)["decision"] == "block"
+
+    def test_tooling_folder_applies_in_safe_mode_only_at_the_root(self, tmp_path):
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "safe"}))
+        (tmp_path / "scripts").mkdir()
+        nested = tmp_path / "docs" / "scripts"
+        nested.mkdir(parents=True)
+        assert run_tdd_enforce(make_input(str(tmp_path / "scripts" / "t.py")), tmp_path) == (0, "")
+        _, output = run_tdd_enforce(make_input(str(nested / "t.py")), tmp_path)
+        assert json.loads(output)["decision"] == "block"
+
+
 class TestEdgeCases:
     def test_empty_input(self, tmp_path):
         exit_code, output = run_tdd_enforce("", tmp_path)

@@ -240,7 +240,7 @@ def _verify_signed_gate(project_dir: Path, action: str) -> Optional[str]:
     if not verify_script.is_file():
         return (
             f"signed mode: verifier missing at {verify_script} — the toolkit install "
-            "is incomplete; reinstall agent-toolkit"
+            "is incomplete. What to do: stop and tell the user to reinstall agent-toolkit."
         )
 
     try:
@@ -252,7 +252,10 @@ def _verify_signed_gate(project_dir: Path, action: str) -> Optional[str]:
         )
         if commit_proc.returncode != 0:
             detail = (commit_proc.stderr or commit_proc.stdout or "").strip()
-            return f"signed mode: git rev-parse HEAD failed: {detail or 'unknown error'}"
+            return (
+                f"signed mode: git rev-parse HEAD failed: {detail or 'unknown error'}. What to do: check "
+                "that this folder is a git repository with at least one commit; if it is, tell the user."
+            )
 
         commit_sha = commit_proc.stdout.strip()
         result = subprocess.run(
@@ -273,7 +276,8 @@ def _verify_signed_gate(project_dir: Path, action: str) -> Optional[str]:
             detail = (result.stdout or result.stderr or "").strip()
             return (
                 f"git {action} failed verify: {detail}. "
-                "Run precommit and evaluate; refresh gate token."
+                "What to do: run /precommit and /evaluate, refresh the gate token as the signed-gates "
+                "guide says (attest, then issue_token), and try again."
             )
         return None
     except OSError as exc:
@@ -282,7 +286,8 @@ def _verify_signed_gate(project_dir: Path, action: str) -> Optional[str]:
         )
         return (
             f"signed mode: verification unavailable ({exc}). "
-            "Ensure git and python3 are on PATH, or switch to legacy mode."
+            "What to do: stop and tell the user that git or python3 could not be run from the hook; "
+            "changing the gate mode is their decision."
         )
 
 
@@ -347,7 +352,7 @@ def _check_stale_precommit(project_dir: Path, config: dict) -> Optional[str]:
                 if data.get("timestamp", "") > precommit_ts:
                     return (
                         f"stale precommit — /{stamp_file.name} ran after /precommit. "
-                        "Re-run /precommit before committing."
+                        "What to do: run /precommit again, then commit."
                     )
             except (json.JSONDecodeError, OSError):
                 continue
@@ -372,8 +377,12 @@ def _run_legacy_gate(
 
     if missing:
         missing_str = " ".join(missing)
+        skills = " and ".join("/" + item.split("(", 1)[0] for item in missing)
         return gate_finish(
-            f"git {action} needs skills:{missing_str} — run them first."
+            f"git {action} is held: missing {missing_str}. The gate looked for pass flags in "
+            f"{Path(project_dir) / '.gates'}. What to do: run {skills} in that folder and let each end "
+            "with a pass, then try again. If your work is in another folder (a git worktree), the "
+            "gate has to be run there: enter that folder, run the skills and commit from it."
         )
 
     # Stamp ordering check — code-change skill after precommit = stale
@@ -383,6 +392,48 @@ def _run_legacy_gate(
             return gate_finish(stale_msg)
 
     return 0, ""
+
+
+def _gate_integrity_message(project_dir: Path) -> str:
+    """What the gate integrity check found during a pilot-assist run; "" when clean or no run.
+
+    If the check itself fails while a run's starting record exists, the commit
+    is held and the message says so plainly. With no run, a failure holds nothing.
+    """
+    try:
+        from gate_integrity_checks import deliver
+
+        return deliver(project_dir)
+    except Exception as exc:  # noqa: BLE001 — reported in plain words below, never a bare crash
+        if not (Path(project_dir) / ".session" / "gate-baseline.json").exists() and not _run_claimed(project_dir):
+            return ""
+        return (
+            f"The gate integrity check could not run ({type(exc).__name__}: {exc}). "
+            "This is a fault in the toolkit, not in your work. "
+            "What to do: stop and tell the user this message; do not try to get round it."
+        )
+
+
+def _run_claimed(project_dir: Path) -> bool:
+    """True when the agent's own state says a pilot-assist run is going."""
+    try:
+        from autopilot_state import is_active
+
+        return bool(is_active(project_dir))
+    except Exception:  # noqa: BLE001 — an unreadable state file claims nothing
+        return False
+
+
+def _note_commit_attempt(project_dir: Path, actions: list) -> None:
+    """Tell the gate integrity check that a commit command is about to run. Blocks nothing."""
+    if "commit" not in actions:
+        return
+    try:
+        import gate_integrity
+
+        gate_integrity.note_commit_attempt(project_dir)
+    except Exception as exc:  # noqa: BLE001 — without the note the commit shows up as ungated later
+        sys.stderr.write(f"gate_hook: could not note the commit attempt: {exc}\n")
 
 
 def run_gate(
@@ -407,15 +458,21 @@ def run_gate(
             return 0, ""  # No gates.json and no toolkit footprint — not a toolkit project
         return gate_finish(
             f"gates.json is missing but {marker} — the policy file was deleted or never "
-            f"restored. Gates fail closed: restore gates.json before git {' and '.join(actions)}."
+            f"restored. Gates fail closed, so git {' and '.join(actions)} is held. What to do: the agent "
+            "may not write that file; stop and ask the user to restore gates.json."
         )
     gate_mode = config.get("gate_mode", "legacy")
 
     if config.get("_config_error"):
         return gate_finish(
             f"gates.json is unreadable — {config['_config_error']}. "
-            f"Gates fail closed: fix the file before git {' and '.join(actions)}."
+            f"Gates fail closed, so git {' and '.join(actions)} is held. What to do: the agent may not "
+            "write that file; stop and ask the user to fix gates.json."
         )
+
+    integrity_message = _gate_integrity_message(project_dir)
+    if integrity_message:
+        return gate_finish(integrity_message)
 
     # A single command line may both commit and push: every action must pass.
     for action in actions:
@@ -427,6 +484,7 @@ def run_gate(
         exit_code, output = _run_legacy_gate(project_dir, config, action, gate_finish)
         if output:
             return exit_code, output
+    _note_commit_attempt(project_dir, actions)
     return 0, ""
 
 

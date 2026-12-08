@@ -124,7 +124,8 @@ NO_SKILL_MESSAGE = (
     "- Bug fix → run /debug_tool\n"
     "- Refactor → run /implementation in refactor mode\n"
     "- Architecture change → run /architecture first\n"
-    "Do NOT edit code directly. Follow the skill workflow."
+    "Do NOT edit code directly. What to do: pick the line above that fits the task and run that "
+    "skill first; it will take you to the edit."
 )
 
 

@@ -161,3 +161,20 @@ class TestFlagInternals:
         assert path.read_text().splitlines()[0] == "PASSED assess 2026-10-12"
         ok, content, _ = verify_flag(project, "assess")
         assert (ok, content) == (True, "PASSED assess 2026-10-12")
+
+
+class TestSignText:
+    def test_signed_text_verifies_and_any_change_fails(self, tmp_path, key_file):
+        from gate.flags import sign_text, text_signature_ok
+
+        signature = sign_text(tmp_path, "gate-baseline", '{"mode": "safe"}')
+
+        assert text_signature_ok(tmp_path, "gate-baseline", '{"mode": "safe"}', signature) is True
+        assert text_signature_ok(tmp_path, "gate-baseline", '{"mode": "minimal"}', signature) is False
+        assert text_signature_ok(tmp_path, "other-label", '{"mode": "safe"}', signature) is False
+
+    def test_no_key_means_nothing_verifies(self, tmp_path, key_file):
+        from gate.flags import text_signature_ok
+
+        assert text_signature_ok(tmp_path, "gate-baseline", "text", "0" * 64) is False
+        assert key_file.exists() is False

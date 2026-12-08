@@ -94,7 +94,7 @@ def check_model_match(model: str, expected_tier: str) -> dict:
         suggested = tier_suggestions.get(expected_tier, "sonnet")
         return {
             "block": True,
-            "reason": f"Agent call missing model parameter. Set model=\"{suggested}\" for this task.",
+            "reason": f"Agent call missing model parameter. What to do: make the call again with model=\"{suggested}\".",
         }
 
     model_lower = model.lower()
@@ -108,14 +108,14 @@ def check_model_match(model: str, expected_tier: str) -> dict:
     if actual_tier == "expensive" and expected_tier == "cheap":
         return {
             "block": True,
-            "reason": f"Expensive model ({model}) used for a cheap task (file search/lint). Use haiku instead.",
+            "reason": f"Expensive model ({model}) used for a cheap task (file search/lint). What to do: make the call again with model=\"haiku\".",
         }
 
     # Cheap model on clearly expensive task = risk
     if actual_tier == "cheap" and expected_tier == "expensive":
         return {
             "block": True,
-            "reason": f"Cheap model ({model}) used for deep reasoning task (architecture/security). Use opus or fable instead.",
+            "reason": f"Cheap model ({model}) used for deep reasoning task (architecture/security). What to do: make the call again with model=\"opus\" or \"fable\".",
         }
 
     return {"block": False}

@@ -67,13 +67,13 @@ class TestGatedSkillNotPassed:
         # No flag file — skill ran but didn't pass
         _, output = run_skill_passed(make_input("precommit"), project)
         context = parse_context(output)
-        assert "did NOT pass" in context
-        assert "Gate remains locked" in context
+        assert "was started" in context and "What to do:" in context
+        assert "gate stays locked" in context
 
     def test_evaluate_not_passed(self, project):
         _, output = run_skill_passed(make_input("evaluate"), project)
         context = parse_context(output)
-        assert "did NOT pass" in context
+        assert "was started" in context and "What to do:" in context
 
 
 class TestSkillStateTracking:

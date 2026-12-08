@@ -128,8 +128,8 @@ def _check_stamps(project_dir: Path, findings: dict) -> list[str]:
     exec_plan = project_dir / ".scratch" / "execution-plan.json"
     if impl_stamp.is_file() and not exec_plan.is_file():
         issues.append(
-            "execution plan missing — /implementation was invoked (stamp exists) "
-            "but .scratch/execution-plan.json was deleted. This bypasses plan compliance."
+            "execution plan missing — /implementation ran in this session but "
+            ".scratch/execution-plan.json is not there"
         )
 
     return issues
@@ -278,6 +278,11 @@ def _write_gate_flag(project_dir: Path, skill: str, *, score: int | None = None)
 
 
 def _emit_response(payload: dict, ok: bool) -> int:
+    # Every reason the agent is shown says what to do about it (next_steps.py).
+    if payload.get("blocking_reasons"):
+        from next_steps import with_next_step
+
+        payload = dict(payload, blocking_reasons=[with_next_step(str(r)) for r in payload["blocking_reasons"]])
     sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     return 0 if ok else 1
 

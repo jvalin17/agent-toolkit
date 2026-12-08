@@ -92,6 +92,31 @@ def _clear_signed_gate_files(project_dir: Path) -> None:
             token_file.unlink()
 
 
+def _note_gated_commit(project_dir: Path) -> None:
+    """During a pilot-assist run: record that this commit came through the gate.
+
+    The commit gate notes where HEAD was when it let the command through; the
+    commits made since then are the gated ones. A command that made no commit
+    passes nothing and ends nothing. The
+    run ends here when the gate integrity check finds nothing (decided by the
+    user 2026-12-07); while a finding stands it stays open. The agent's own run
+    state is not read: it could be edited to end the checking. If the agent is
+    still working, the next tool call starts a new record from this commit.
+    Bookkeeping only: a failure is written to stderr and blocks nothing.
+    """
+    try:
+        import gate_integrity
+        from gate_integrity_checks import detect
+
+        made_commits = gate_integrity.record_gate_pass(project_dir)
+        if not gate_integrity.run_is_active(project_dir):
+            return
+        if made_commits and not detect(project_dir):
+            gate_integrity.close_baseline(project_dir)
+    except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
+        sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")
+
+
 def run_gate_cleanup(
     stdin_input: str,
     project_dir: Path,
@@ -116,6 +141,7 @@ def run_gate_cleanup(
         _remove_gate_flags(gates_dir, COMMIT_GATE_FLAGS)
         _clear_stamps(gates_dir)
         _clear_signed_gate_files(project_dir)
+        _note_gated_commit(project_dir)
 
     if has_push:
         _remove_gate_flags(gates_dir, PUSH_GATE_FLAGS)

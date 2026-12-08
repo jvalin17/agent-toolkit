@@ -127,3 +127,25 @@ def check_command(argv: Sequence[str]) -> Tuple[bool, str]:
         if any(t not in TRUSTED_MAKE_TARGETS for t in targets):
             return False, f"make target(s) {targets} are not trusted test/lint targets"
     return True, ""
+
+
+COMMAND_KEYS = ("test_command", "lint_command")
+
+
+def audit_commands(config: dict) -> list[Tuple[str, str]]:
+    """(key, reason) for each gates.json command the gate would refuse to run.
+
+    A config written before this allowlist existed can still hold a command
+    such as ``echo skipped``; the gate fails on it every time, so callers
+    surface it instead of leaving the user to find out at commit.
+    """
+    issues = []
+    for key in COMMAND_KEYS:
+        custom = config.get(key)
+        if not custom:
+            continue
+        argv = list(custom) if isinstance(custom, list) else str(custom).split()
+        ok, reason = check_command([str(token) for token in argv])
+        if not ok:
+            issues.append((key, reason))
+    return issues
