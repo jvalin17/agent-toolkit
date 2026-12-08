@@ -68,6 +68,11 @@ def build_full_config(settings: dict) -> dict:
 def apply_preset(preset_name: str, project_dir: Path) -> dict:
     """Apply a named preset to gates.json. Returns the config."""
     config = build_full_config(PRESETS[preset_name])
+    # A preset sets the mode, not what the gate runs: the project's commands stay.
+    current = load_current_config(project_dir)
+    for key in COMMAND_FLAGS:
+        if current.get(key):
+            config[key] = current[key]
     write_config(config, project_dir)
     return config
 

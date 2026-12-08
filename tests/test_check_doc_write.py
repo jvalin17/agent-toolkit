@@ -181,3 +181,116 @@ class TestDocGuardHook:
         result = run_hook(outside, cwd=str(project_dir))
         output = json.loads(result.stdout)
         assert outside in output["reason"]
+
+
+def _run(payload: str, cwd: Path, env: dict = None) -> subprocess.CompletedProcess:
+    base = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_PROJECT_DIR", "AGENT_TOOLKIT_DEV")}
+    base.update(env or {})
+    return subprocess.run(
+        ["/bin/bash", str(HOOK_PATH)], input=payload, capture_output=True, text=True,
+        cwd=str(cwd), timeout=10, env=base,
+    )
+
+
+def _write(path: str) -> str:
+    return json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}})
+
+
+def _bin_with(tmp_path: Path, *programs: str) -> str:
+    """A folder holding only the named programs, to use as the whole PATH."""
+    import shutil
+
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for program in programs:
+        (folder / program).symlink_to(shutil.which(program))
+    return str(folder)
+
+
+class TestDocGuardFailsClosed:
+    """The guard must refuse when it cannot tell, and say so in valid JSON."""
+
+    def test_blocks_outside_write_when_jq_is_not_installed(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+        path = _bin_with(tmp_path, "python3", "dirname", "git")
+
+        result = _run(_write(str(tmp_path / "other" / "notes.txt")), project, {"PATH": path})
+
+        assert json.loads(result.stdout)["decision"] == "block"
+
+    def test_blocks_input_that_is_not_json(self, tmp_path):
+        result = _run('{"tool_name": "Write", "tool_input": {"file_path": "/etc/hos', tmp_path)
+
+        output = json.loads(result.stdout)
+        assert output["decision"] == "block"
+        assert "could not be read" in output["reason"]
+
+    def test_blocks_and_names_python_when_python_is_not_installed(self, tmp_path):
+        path = _bin_with(tmp_path, "dirname")
+
+        result = _run(_write(str(tmp_path / "src" / "app.py")), tmp_path, {"PATH": path})
+
+        output = json.loads(result.stdout)
+        assert output["decision"] == "block"
+        assert "python3" in output["reason"]
+
+    def test_a_path_with_quotes_still_gives_valid_json(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+        target = str(tmp_path / 'the "other" place' / "it's.txt")
+
+        output = json.loads(_run(_write(target), project).stdout)
+
+        assert output["decision"] == "block"
+        assert target in output["reason"]
+
+
+class TestDocGuardMessage:
+    def test_block_says_what_to_do_next(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+
+        reason = json.loads(_run(_write(str(tmp_path / "other" / "notes.txt")), project).stdout)["reason"]
+
+        assert "What to do:" in reason
+        assert "inside the project" in reason
+        assert "ask the user" in reason
+
+
+class TestDocGuardWhatCountsAsTheProject:
+    def test_the_folder_the_session_was_launched_in_counts_when_working_in_a_subfolder(self, tmp_path):
+        project = tmp_path / "project"
+        (project / "backend").mkdir(parents=True)
+
+        result = _run(
+            _write(str(project / "README.md")), project / "backend", {"CLAUDE_PROJECT_DIR": str(project)},
+        )
+
+        assert result.stdout.strip() == ""
+
+    def test_a_launch_folder_does_not_open_anything_outside_it(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+
+        result = _run(
+            _write(str(tmp_path / "other" / "notes.txt")), project, {"CLAUDE_PROJECT_DIR": str(project)},
+        )
+
+        assert json.loads(result.stdout)["decision"] == "block"
+
+    def test_the_project_spelled_in_another_letter_case_is_still_the_project(self, tmp_path):
+        project = tmp_path / "Project"
+        (project / "src").mkdir(parents=True)
+        if not (tmp_path / "project").exists():
+            pytest.skip("this file system tells upper and lower case apart")
+
+        result = _run(_write(str(tmp_path / "project" / "src" / "app.py")), project)
+
+        assert result.stdout.strip() == ""
+
+    def test_the_project_folder_itself_is_not_a_file_inside_it(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+
+        assert json.loads(_run(_write(str(project)), project).stdout)["decision"] == "block"

@@ -215,3 +215,36 @@ class TestGateCommands:
         write_config({"mode": "safe", "lint_command": "ruff check ."}, project_dir)
         show_status(project_dir)
         assert "refuse" not in capsys.readouterr().out.lower()
+
+
+class TestPresetKeepsGateCommands:
+    def test_a_preset_keeps_the_projects_test_and_lint_commands(self, project_dir):
+        import setup_modes
+
+        assert setup_modes.main(["--project-dir", str(project_dir), "--lint-command", "ruff check ."]) == 0
+        assert setup_modes.main(["--project-dir", str(project_dir), "--test-command", "pytest -q"]) == 0
+
+        assert setup_modes.main(["--project-dir", str(project_dir), "--guarded"]) == 0
+
+        config = json.loads((project_dir / "gates.json").read_text())
+        assert (config["mode"], config["lint_command"], config["test_command"]) == (
+            "standard", "ruff check .", "pytest -q",
+        )
+
+
+class TestInstalledCommand:
+    def test_the_command_works_through_the_link_install_makes(self, project_dir, tmp_path):
+        import subprocess
+
+        link = tmp_path / "bin" / "agent-toolkit-setup"
+        link.parent.mkdir()
+        link.symlink_to(Path(__file__).resolve().parents[1] / "scripts" / "agent-toolkit-setup")
+        (project_dir / "gates.json").write_text(json.dumps({"mode": "guarded"}))
+
+        done = subprocess.run(
+            [str(link), "--status", "--project-dir", str(project_dir)],
+            capture_output=True, text=True, timeout=20,
+        )
+
+        assert done.returncode == 0, done.stderr
+        assert "guarded" in done.stdout

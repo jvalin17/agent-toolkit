@@ -10,7 +10,8 @@
 # The target is compared by its real location: `..` segments and symlinks are
 # resolved first, whether or not the parent folder exists yet, so neither a
 # missing folder nor a link inside the project can make an outside path look
-# inside. If the path cannot be resolved the write is blocked (fail closed).
+# inside. If the input cannot be read the write is blocked (fail closed).
+# The rules live in check_doc_write.py, next to this file.
 
 # Developer mode: in the toolkit's own repository, launched with AGENT_TOOLKIT_DEV=1,
 # no hook is applied. dev_mode.py decides (the one place that rule lives).
@@ -18,44 +19,11 @@ if [ "${AGENT_TOOLKIT_DEV:-}" = "1" ] && python3 "$(dirname "$0")/dev_mode.py" "
     exit 0
 fi
 
-INPUT=$(cat)
-FILE_PATH=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty')
-
-# Nothing to check if no path provided
-[ -z "$FILE_PATH" ] && exit 0
-
-resolve() {
-    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null
-}
-
-# True when $1 is strictly inside directory $2 (plain string prefix, no regex).
-inside() {
-    [ -n "$2" ] || return 1
-    case "$1" in
-        "$2"/*) return 0 ;;
-    esac
-    return 1
-}
-
-block() {
-    jq -cn --arg reason "$1" '{decision: "block", reason: $reason}'
+# The decision is made in Python (one program to depend on, and it writes the
+# JSON itself, so a path with quotes cannot break the answer).
+if ! command -v python3 >/dev/null 2>&1; then
+    printf '%s\n' '{"decision":"block","reason":"Write outside project directory: python3 was not found, so the target cannot be shown to be inside the current project and the write was refused. What to do: stop and tell the user that agent-toolkit needs python3 on PATH; do not try another way to write the file."}'
     exit 0
-}
+fi
 
-CWD=$(pwd -P)
-RESOLVED=$(resolve "$FILE_PATH")
-
-[ -z "$RESOLVED" ] && block "Write outside project directory: $FILE_PATH -- The path could not be resolved, so it cannot be shown to be inside the current project ($CWD). Please confirm this is intended."
-
-# Allow: files within current working directory
-inside "$RESOLVED" "$CWD" && exit 0
-
-# Allow: files within git repository root (monorepo support)
-GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
-[ -n "$GIT_ROOT" ] && inside "$RESOLVED" "$(resolve "$GIT_ROOT")" && exit 0
-
-# Allow: ~/.claude/ internal files (memory, plans, settings, hooks)
-inside "$RESOLVED" "$(resolve "$HOME/.claude")" && exit 0
-
-# Block: anything outside the project directory
-block "Write outside project directory: $FILE_PATH -- The agent is trying to write outside the current project ($CWD). Please confirm this is intended."
+exec python3 "$(dirname "$0")/check_doc_write.py"
