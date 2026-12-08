@@ -49,8 +49,12 @@ def _same_folder(one, other):
 
 def is_inside(target, root):
     """True when ``target`` (already resolved) is strictly below the folder ``root``."""
-    if not root or not os.path.isdir(root):
+    if not root:
         return False
+    if not os.path.isdir(root):
+        # An allowed folder that does not exist yet (~/.claude on a new machine):
+        # nothing on disk to compare with, so compare the resolved paths.
+        return target.startswith(root.rstrip(os.sep) + os.sep)
     folder = os.path.dirname(target)
     while True:
         if os.path.exists(folder) and _same_folder(folder, root):
