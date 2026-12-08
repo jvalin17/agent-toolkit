@@ -119,6 +119,9 @@ Section L (learning mode) was added 2026-11-26 and is proposed as a fifth delive
 | The exam is written by the highest model available (changed 2026-12-08: "the sealed exam has to be created by highest model available"; before: opus). Still configurable as `exam_author_model` in `gates.json` | config | model id | user answers 2026-11-03, 2026-12-08 | must |
 | The exam is kept in an encoded file that other agents cannot read, locked until the test run | exam | sealed file | "lets create an encoded file that other agents cannot read and lock that file until test" (2026-12-08) | must |
 | The exam holds only what the unit tests do not already cover: an exam test that matches an existing unit test is removed from the exam | exam + unit tests | delta exam | "if the tests match with unit tests then delete those from exam. add only delta tests" (2026-12-08) | must |
+| The agent has no permission to read the exam file, and it is encoded with a key the agent cannot guess | exam | — | "lets keep a key that agent cannot guess or go no permission for agent to read that file" (2026-12-08) | must |
+| Only the manager's precommit step runs the exam. At precommit it checks whether the exam was cleared for this feature; if not, it runs the exam | precommit | pass or fail | "only a manager can execute that file something like that so when manager skill is invoked in precommit it should check if exam was cleared or not.. if not then run that exam" (2026-12-08) | must |
+| The exam result is written to a new directory, `pilot-assist-reports/`, in a report named by date and feature | exam run | `pilot-assist-reports/<date>_<feature>` | "pilot-assist-reports a new directory", "report it in pilot-assist-reports_<date>_<feature>" (2026-12-08) | must |
 | Matching exam tests against unit tests may be done by a cheap model | — | — | "Comparision can be done by cheap model" (2026-12-08) | should |
 | Everything in the exam is sealed; the implementer's own unit tests and `verify` on them are not | — | — | "verify in unit tests should not be sealed but everything in exam should be sealed" (2026-12-08) | must |
 | L0 — implementer sees counts only | test run | `2 failed, 1 passed` | "it should be fully blind" | must |
@@ -499,12 +502,21 @@ Answered by the user on 2026-12-08:
 6. Section K, route 2: closed by decision, not yet built: "let the mode skill ask before lowering the mode." Route 3 (the skill marker in protected state) was not answered and stays open.
 7. Section L: closed. The proposed items were confirmed 2026-11-26.
 
+Answered later on 2026-12-08:
+
+- Where reports go: a new directory, `pilot-assist-reports/` (section B). `reports/` stays as it is.
+- What "encoded" must withstand: a key the agent cannot guess, or no permission for the agent to read the file; only the manager's precommit step runs it (section B).
+
+How those two are read here, to confirm at the requirements pass of deliverable 2:
+
+- "Only a manager can execute" is enforced by hooks, not by which agent asks. Every agent in a session runs as the same account, so a manager skill has no more rights than the implementer. The exam file and its key are therefore put under the same hook protection as the signing key (no read, copy or write by any agent tool), the key sits outside the project in `~/.agent-toolkit`, and the exam is run by the script that precommit's finalize step calls, which also records "cleared" in hook-owned state.
+- The report is written by that script, not by an agent, and `pilot-assist-reports/` is hook-managed like `reports/`, so a result cannot be written by hand. File name: `pilot-assist-reports/<date>_<feature>.md`.
+- The stated limit of section K holds here too: this stops an agent that is not trying to cheat; an agent that deliberately disguises a command can reach a file on its own machine. Signed mode in CI remains the backstop.
+
 Still open after 2026-12-08:
 
 - Route 3 of section K: close it, or leave it detected only.
-- What "encoded" must withstand. An agent on the same machine that sets out to decode the file can, as with every local check here (section K, stated limit); the key would sit beside the flag key in `~/.agent-toolkit`. Is hiding the exam from an agent that is not trying to cheat enough, with signed mode as the backstop?
 - Which comparison the cheap model does. Read here as: matching exam tests against unit tests to find the delta. Pass or fail of the exam itself stays a test run, with no model, as the core requirement says.
-- Where reports go: see the parking lot.
 
 ## Dependencies
 
@@ -531,7 +543,7 @@ Still open after 2026-12-08:
 - A judge model for the part of review that scripts cannot check.
 - An enforced token budget. Still parked 2026-12-08: "not sure to enforce token budget."
 - Blocks seen on 2026-11-26 that break the "no block without a reason" principle: a read-only shell command refused for naming a policy file while the message said reading is allowed; shell commands refused because a docstring or a sentence contained the text `.session/` or the word "reports"; and a crashed hook that blocked every tool call with no usable hint.
-- Report-format contradiction (flagged G11): `shared/report-format.md` tells every skill to create a report in a directory that `path_protection` denies agent writes to. User, 2026-12-08: "write in new folder called reports." Needs one more answer before it is built: `reports/` is already the hook-managed folder the agent may not write to, so either a new folder with another name is meant, or the instruction in `shared/report-format.md` is to be changed to "write findings, the hook writes the report".
+- Report-format contradiction (flagged G11): `shared/report-format.md` tells every skill to create a report in a directory that `path_protection` denies agent writes to. User, 2026-12-08: "write in new folder called reports." Answered the same day: the new directory is `pilot-assist-reports/`, for the exam result (section B). `reports/` and the instruction in `shared/report-format.md` are not changed by this; that contradiction stays parked.
 
 ## Completeness
 
