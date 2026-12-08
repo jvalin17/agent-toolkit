@@ -52,7 +52,7 @@ Section L (learning mode) was added 2026-11-26 and is proposed as a fifth delive
 - Anything borrowed from Google's review practices. From the ponytail skills, only the one-line summary idea is taken, plus wording help for learning mode if needed (section L).
 - A judge model in the scripted review. Parked.
 - Multi-runner harness (several test commands). Decided against: one runner.
-- Per-step model tiers. Only the exam author model is configurable; parallel build agents always use the cheapest model (section J); every other spawn follows `roles/manager.md` Model Routing.
+- ~~Per-step model tiers.~~ No longer excluded (2026-12-08): the model is chosen by the kind of work, see "Which model does which work". A per-step setting in `gates.json` for each tier is still not planned; only `exam_author_model` is configurable.
 - Installing a browser test framework into a target project that does not already have one.
 - A fixed taxonomy of test kinds, a fixed skill sequence, or a prescribed per-submission cadence.
 - `fix/hook-path-scoping` — the `tdd_enforce` and `path_protection` false positives on files outside the repo. Tracked separately.
@@ -116,7 +116,11 @@ Section L (learning mode) was added 2026-11-26 and is proposed as a fifth delive
 | Capability | Input | Output | Source | Priority |
 |-----------|-------|--------|--------|----------|
 | An independent agent authors tests from the requirements doc alone | `requirements/<slug>.md` | test files + test plan | "written by topmost agent" | must |
-| Author model is opus, configurable as `exam_author_model` in `gates.json` | config | model id | user answer 2026-11-03 | must |
+| The exam is written by the highest model available (changed 2026-12-08: "the sealed exam has to be created by highest model available"; before: opus). Still configurable as `exam_author_model` in `gates.json` | config | model id | user answers 2026-11-03, 2026-12-08 | must |
+| The exam is kept in an encoded file that other agents cannot read, locked until the test run | exam | sealed file | "lets create an encoded file that other agents cannot read and lock that file until test" (2026-12-08) | must |
+| The exam holds only what the unit tests do not already cover: an exam test that matches an existing unit test is removed from the exam | exam + unit tests | delta exam | "if the tests match with unit tests then delete those from exam. add only delta tests" (2026-12-08) | must |
+| Matching exam tests against unit tests may be done by a cheap model | — | — | "Comparision can be done by cheap model" (2026-12-08) | should |
+| Everything in the exam is sealed; the implementer's own unit tests and `verify` on them are not | — | — | "verify in unit tests should not be sealed but everything in exam should be sealed" (2026-12-08) | must |
 | L0 — implementer sees counts only | test run | `2 failed, 1 passed` | "it should be fully blind" | must |
 | L1 after one failed submission — failing test names and plan descriptions | failed submission | names + descriptions | "as hints reveal test names and descriptions" | must |
 | L2 after a second failed submission — full output, source unsealed | failed submission | full pytest output | "if it fails again then reveal tests" | must |
@@ -227,6 +231,20 @@ Bounded to basics. This is not a penetration test.
 
 Guidance in `skills/implementation/`, deliberately not a gate: memory leaks, thread safety, caching, needless recomputation (must); algorithmic efficiency (should). "it has to be agent induced thought". A checklist would pass the gate while producing none of the thinking.
 
+### Which model does which work (decided 2026-12-08, all deliverables)
+
+In the user's words: "always do repetative tasks or well defined task with cheapest models. so anything that the skill defines and agent has to just follow, use cheapest model available. for planning,research, design use expensive models/highest models", and "We can evaluate what models to apply where but if there are clear instructions for 80% of feature then use cheaper model. Planning and design usually most expensive model."
+
+| Rule | Priority |
+|------|----------|
+| Repetitive work, and work a skill fully defines so the agent only follows it, uses the cheapest model available | must |
+| Planning, research and design use the highest model available | must |
+| Writing the sealed exam uses the highest model available | must |
+| Where the instructions for a feature are clear for about 80% of it, the cheaper model is used | must |
+| Models are named by tier ("cheapest", "highest"), not by product name, because the models keep changing | must |
+
+This replaces the earlier boundary that only the exam author model was configurable and every other spawn followed `roles/manager.md`. How "well defined" and "80% clear" are measured is for the requirements pass of deliverable 4; it is no longer a token figure or a file count.
+
 ### J. Parallel cheap slabs (deliverable 4)
 
 In the user's words: "no more than 5 agents at a time for a start also it has to be cheapest model and only if changes are too straightforward. we don't use this in architecture or reviewer or evaluate or planning", and "we have to keep in mind estimated token usage".
@@ -238,7 +256,7 @@ Already present: the slab table in `.scratch/execution-plan.json` with user appr
 | Applies to implementation only; never architecture, reviewer, evaluate or planning | must |
 | Parallel build agents always use the cheapest model | must |
 | At most 5 agents at once | must |
-| A slab qualifies only when a script confirms it lists its exact files, touches few of them, adds no new public interface, and touches nothing in security, auth, data model or migrations | must |
+| A slab qualifies only when a script confirms it lists its exact files, adds no new public interface, and touches nothing in security, auth, data model or migrations. There is no fixed number of files (changed 2026-12-08: "lets keep that dynamic. remove 5 or any number of files"); what qualifies a slab is how well defined it is (see the model rule below) | must |
 | Two slabs run together only when their file lists do not overlap and neither depends on the other; a script decides | must |
 | One git worktree per parallel agent; a script merges finished slabs in plan order and pauses on a conflict | must |
 | A cheap slab that fails its tests goes back to the main implementer in sequence; no second cheap attempt | must |
@@ -464,20 +482,29 @@ This table covers **building pilot-assist itself**.
 
 ## Assumptions
 
-- The opus-tier author produces better tests than a sonnet author. Unverified.
+- The highest-tier author produces better tests than a cheaper one. Unverified, and no longer to be measured (2026-12-08).
 - Sealing and the section K comparison stop drift, not a hostile agent. The backstop remains signed mode.
 - Target projects that need UI tests already have a browser runner configured.
 - A size-based token estimate is accurate enough to be useful. Unverified.
 
 ## Open Questions
 
-1. How few files is "few" for a straightforward slab? 5 or fewer was proposed, never confirmed.
-2. How the token estimate is computed, and what figure is too expensive to fan out.
-3. Whether the October design's random role spot check is dropped. Treated as dropped.
-4. Whether an existing `.scratch/autopilot/state.json` is migrated or ignored at the rename. Proposed: ignored.
-5. How the sealed runner works per worktree. For the architecture pass on deliverable 4.
-6. Section K: the detector was built along the proposed design on 2026-12-07 ("lets fix it all"). Still open: whether routes 2 and 3 are closed as well as detected.
+Answered by the user on 2026-12-08:
+
+1. ~~How few files is "few"?~~ No number: "lets keep that dynamic. remove 5 or any number of files."
+2. ~~How the token estimate is computed, and what is too expensive to fan out.~~ Replaced by the model rule above: well-defined or repetitive work goes to the cheapest model, planning, research and design to the highest.
+3. ~~Whether the random role spot check is dropped.~~ Kept: "keep it for now." It is a requirement of deliverable 3 again.
+4. ~~Migrate or ignore an existing `.scratch/autopilot/state.json`.~~ Migrated: "migrate it. why would we ignore it." At the rename the old file is read into the new state; a step marked done with no evidence behind it is demoted to pending by the crash-recovery rule of section A, like any other.
+5. ~~How the sealed runner works per worktree.~~ The exam is one encoded, locked file (section B); how each worktree's test run reads it is still for the architecture pass on deliverable 4.
+6. Section K, route 2: closed by decision, not yet built: "let the mode skill ask before lowering the mode." Route 3 (the skill marker in protected state) was not answered and stays open.
 7. Section L: closed. The proposed items were confirmed 2026-11-26.
+
+Still open after 2026-12-08:
+
+- Route 3 of section K: close it, or leave it detected only.
+- What "encoded" must withstand. An agent on the same machine that sets out to decode the file can, as with every local check here (section K, stated limit); the key would sit beside the flag key in `~/.agent-toolkit`. Is hiding the exam from an agent that is not trying to cheat enough, with signed mode as the backstop?
+- Which comparison the cheap model does. Read here as: matching exam tests against unit tests to find the delta. Pass or fail of the exam itself stays a test run, with no model, as the core requirement says.
+- Where reports go: see the parking lot.
 
 ## Dependencies
 
@@ -498,25 +525,25 @@ This table covers **building pilot-assist itself**.
 
 ## Parking Lot
 
-- Measuring whether opus-authored tests beat sonnet-authored ones.
+- ~~Measuring whether opus-authored tests beat sonnet-authored ones.~~ Dropped 2026-12-08: "i don't think we need to compare what 2 models write because models will keep changing."
 - Exam levels reached as a running grade on requirements quality.
-- Whether `verify` should also be sealed.
+- ~~Whether `verify` should also be sealed.~~ Decided 2026-12-08: not for unit tests; everything in the exam is sealed (section B).
 - A judge model for the part of review that scripts cannot check.
-- An enforced token budget.
+- An enforced token budget. Still parked 2026-12-08: "not sure to enforce token budget."
 - Blocks seen on 2026-11-26 that break the "no block without a reason" principle: a read-only shell command refused for naming a policy file while the message said reading is allowed; shell commands refused because a docstring or a sentence contained the text `.session/` or the word "reports"; and a crashed hook that blocked every tool call with no usable hint.
-- Report-format contradiction (flagged G11): `shared/report-format.md` tells every skill to create a report in a directory that `path_protection` denies agent writes to.
+- Report-format contradiction (flagged G11): `shared/report-format.md` tells every skill to create a report in a directory that `path_protection` denies agent writes to. User, 2026-12-08: "write in new folder called reports." Needs one more answer before it is built: `reports/` is already the hook-managed folder the agent may not write to, so either a new folder with another name is meant, or the instruction in `shared/report-format.md` is to be changed to "write findings, the hook writes the report".
 
 ## Completeness
 
 | Area | Status |
 |------|--------|
 | Problem and core requirement | complete |
-| A. State, chain, re-rail | complete, 1 open question (4) |
-| B, C. Sealed exam and test rule | complete |
+| A. State, chain, re-rail | complete; old state file is migrated (2026-12-08) |
+| B, C. Sealed exam and test rule | complete; encoded locked exam, delta against unit tests, highest model writes it (2026-12-08); two points to confirm (Open Questions) |
 | D. One-line summaries and feature log | complete |
 | E. Scripted review | complete |
-| F, G, H, I. UI gate, infrastructure, role agents, optimisation | complete, 1 open question (3) |
-| J. Parallel cheap slabs | 3 open questions (1, 2, 5) |
+| F, G, H, I. UI gate, infrastructure, role agents, optimisation | complete; random role spot check kept (2026-12-08) |
+| J. Parallel cheap slabs | no file number, model chosen by how well defined the work is (2026-12-08); how that is measured, and the sealed runner per worktree, are for its own passes |
 | K. Gates cannot be manipulated | built and merged 2026-12-07 (detector, recorders, precommit and commit-gate checks; review findings 1-7 fixed). Routes 2 and 3 are detected, not closed: the user's call |
 | L. Learning mode | complete, confirmed 2026-11-26; nothing built |
 | Build status, 2026-12-08 | Of deliverables 1-5 nothing is built: the skill is still `skills/autopilot` with `hooks/autopilot_state.py`. Only section K and the toolkit-wide block messages exist in code |
