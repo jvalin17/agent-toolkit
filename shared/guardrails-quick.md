@@ -18,6 +18,9 @@ One-line summaries. Read full `guardrails.md` only when a guardrail triggers or 
 - **G13:** Personal data and user preferences must be encrypted at rest. Never store plaintext passwords, tokens, or personal information in database or files.
 - **G14:** Project rules override toolkit defaults. If a project's CLAUDE.md, AGENTS.md, or DECISIONS.md specifies a convention that contradicts a skill's default, the project wins. The toolkit provides sensible defaults — not mandates.
 
+## Writing to the user
+- **G-REPLY-1:** Anything written for the user to read follows `shared/reply-style.md`: lead with the answer, exact numbers, failures stated plainly, one read. Wording guidance only; no hook checks it.
+
 ## Commit & Push
 - **G-PUSH-1:** Never run `git commit` or `git push` without `/precommit` passing first. No exceptions for "small changes" or "just docs." This is non-negotiable.
 

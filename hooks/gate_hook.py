@@ -292,12 +292,12 @@ def _verify_signed_gate(project_dir: Path, action: str) -> Optional[str]:
 def _required_skills_for_action(config: dict, action: str, project_dir: Optional[Path] = None) -> list:
     """Resolve required skills for commit or push from mode.
 
-    While an /autopilot pipeline is active in ``project_dir``, push also needs
-    a fresh precommit (strengthen-only; see autopilot_state).
+    While a /pilot-assist pipeline is active in ``project_dir``, push also needs
+    a fresh precommit (strengthen-only; see pilot_assist_state).
     """
     import sys as _sys
     _sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from autopilot_state import push_requires
+    from pilot_assist_state import push_requires
     from mode_resolver import resolve_mode_from_config
 
     mode = resolve_mode_from_config(config)
@@ -411,7 +411,7 @@ def _gate_integrity_message(project_dir: Path) -> str:
 def _run_claimed(project_dir: Path) -> bool:
     """True when the agent's own state says a pilot-assist run is going."""
     try:
-        from autopilot_state import is_active
+        from pilot_assist_state import is_active
 
         return bool(is_active(project_dir))
     except Exception:  # noqa: BLE001 — an unreadable state file claims nothing

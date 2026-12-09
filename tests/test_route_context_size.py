@@ -116,7 +116,7 @@ class TestModeProblemReachesHostsWithoutASessionStartHook:
         context = _routed(_project(tmp_path, {"mode": "saef"}), "build the login page")
 
         assert "'saef'" in context and "Tell the user" in context
-        assert "AUTOPILOT:" in context
+        assert "PILOT-ASSIST:" in context
 
     def test_and_on_a_prompt_that_routes_nowhere(self, tmp_path):
         assert "'saef'" in _routed(_project(tmp_path, {"mode": "saef"}), "thanks, that looks right")

@@ -1,10 +1,11 @@
-"""/autopilot — one entry point that runs every required toolkit skill and keeps the agent in the loop.
+"""/pilot-assist (called /autopilot until 2026-12-09) — one entry point that runs every required toolkit skill and keeps the agent in the loop.
 
 Covers the state module, the hook wiring (resume context, enforce message, push-needs-precommit on
 both the Claude hook and the CLI gate) and the skill stub + catalog entries. Host-neutral by design.
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -14,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import autopilot_state  # noqa: E402
-from autopilot_state import (  # noqa: E402
-    STATE_RELATIVE, current_step, is_active, push_requires, read_state, resume_context, state_path,
+import pilot_assist_state  # noqa: E402
+from pilot_assist_state import (  # noqa: E402
+    LEGACY_STATE_RELATIVE, STATE_RELATIVE, current_step, is_active, push_requires, read_state, resume_context, state_path,
 )
 from gate_hook import _required_skills_for_action, load_gate_config  # noqa: E402
 from route_to_skill import run_route_to_skill  # noqa: E402
@@ -84,10 +85,10 @@ class TestStateModule:
     def test_resume_context_names_task_step_and_rules(self, tmp_path):
         _write_state(tmp_path)
         text = resume_context(read_state(tmp_path))
-        assert text.startswith("AUTOPILOT ACTIVE")
+        assert text.startswith("PILOT-ASSIST ACTIVE")
         assert "add CSV export to the invoices page" in text
         assert "step 3/5: verify" in text
-        assert "/autopilot" in text
+        assert "/pilot-assist" in text
         assert str(STATE_RELATIVE) in text
 
     def test_push_requires_adds_precommit_only_while_active(self, tmp_path):
@@ -95,6 +96,164 @@ class TestStateModule:
         _write_state(tmp_path)
         assert push_requires(["evaluate"], tmp_path) == ["evaluate", "precommit"]
         assert push_requires(["precommit", "reviewer"], tmp_path) == ["precommit", "reviewer"]  # no duplicate
+
+
+class TestStateLeftByTheOldName:
+    """A run that was going under /autopilot carries on after the rename."""
+
+    def _write_old(self, project: Path, status: str = "running") -> Path:
+        new = _write_state(project, status=status)
+        old = project / LEGACY_STATE_RELATIVE
+        old.parent.mkdir(parents=True)
+        new.replace(old)
+        new.parent.rmdir()
+        return old
+
+    def _write_old_only(self, project: Path, status: str) -> Path:
+        """Write the old place without touching a file already at the new one."""
+        old = project / LEGACY_STATE_RELATIVE
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text(json.dumps({
+            "task": "add CSV export to the invoices page", "status": status,
+            "steps": [{"name": "precommit", "status": "done"}],
+        }), encoding="utf-8")
+        return old
+
+    def test_the_old_file_is_moved_and_the_run_is_still_active(self, tmp_path):
+        old = self._write_old(tmp_path)
+
+        state = read_state(tmp_path)
+
+        assert current_step(state) == (3, 5, "verify")
+        assert is_active(tmp_path) is True
+        assert state_path(tmp_path).is_file()
+        assert not old.exists() and not old.parent.exists()
+
+    def test_a_newer_file_at_the_new_place_wins_and_the_old_one_is_left(self, tmp_path):
+        old = self._write_old(tmp_path, status="running")
+        new = _write_state(tmp_path, status="complete")
+        os.utime(old, (1_000_000, 1_000_000))
+        os.utime(new, (2_000_000, 2_000_000))
+
+        assert read_state(tmp_path)["status"] == "complete"
+        assert is_active(tmp_path) is False
+        assert old.is_file()
+
+    def test_an_agent_still_writing_the_old_place_can_finish_its_run(self, tmp_path):
+        """A session that loaded the skill before the rename marks the run complete where it always did."""
+        self._write_old(tmp_path, status="running")
+        assert is_active(tmp_path) is True  # first read moved the file
+        new = state_path(tmp_path)
+        os.utime(new, (1_000_000, 1_000_000))
+
+        self._write_old_only(tmp_path, status="complete")
+
+        assert is_active(tmp_path) is False
+        assert push_requires([], tmp_path) == []
+        assert read_state(tmp_path)["status"] == "complete"
+
+    @pytest.mark.parametrize("junk", ["", "{not json", '{"status": "complete"}'])
+    def test_junk_at_the_new_place_does_not_hide_a_running_old_run(self, tmp_path, junk):
+        self._write_old(tmp_path, status="running")
+        new = state_path(tmp_path)
+        new.parent.mkdir(parents=True)
+        new.write_text(junk, encoding="utf-8")
+        os.utime(new, (4_000_000_000, 4_000_000_000))
+
+        assert is_active(tmp_path) is True
+        assert push_requires([], tmp_path) == ["precommit"]
+
+    def test_junk_at_the_old_place_never_replaces_a_good_new_file(self, tmp_path):
+        new = _write_state(tmp_path, status="running")
+        os.utime(new, (1_000_000, 1_000_000))
+        old = tmp_path / LEGACY_STATE_RELATIVE
+        old.parent.mkdir(parents=True)
+        old.write_text("{not json", encoding="utf-8")
+
+        assert is_active(tmp_path) is True
+        assert old.read_text(encoding="utf-8") == "{not json"
+
+    def test_a_symlink_at_the_old_place_is_not_moved(self, tmp_path):
+        target = _write_state(tmp_path / "elsewhere", status="running")
+        old = tmp_path / LEGACY_STATE_RELATIVE
+        old.parent.mkdir(parents=True)
+        old.symlink_to(target)
+
+        read_state(tmp_path)
+
+        assert old.is_symlink() and target.is_file()
+        assert not state_path(tmp_path).exists()
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any folder")
+    @pytest.mark.parametrize("locked", [".scratch", ".scratch/pilot-assist", ".scratch/autopilot"])
+    def test_a_folder_that_cannot_be_read_is_no_run_and_no_error(self, tmp_path, locked):
+        _write_state(tmp_path, status="running")
+        (tmp_path / LEGACY_STATE_RELATIVE).parent.mkdir(parents=True, exist_ok=True)
+        folder = tmp_path / locked
+        folder.chmod(0o000)
+        try:
+            assert read_state(tmp_path) is None or isinstance(read_state(tmp_path), dict)
+            code, _output = run_route_to_skill(json.dumps({"prompt": "ok go on"}), tmp_path)
+            assert code == 0
+            if locked != ".scratch/autopilot":
+                assert is_active(tmp_path) is False
+        finally:
+            folder.chmod(0o755)
+
+    def test_other_files_in_the_old_folder_are_kept(self, tmp_path):
+        old = self._write_old(tmp_path)
+        (old.parent / "notes.txt").write_text("kept by the user\n", encoding="utf-8")
+
+        read_state(tmp_path)
+
+        assert (old.parent / "notes.txt").read_text(encoding="utf-8") == "kept by the user\n"
+        assert not old.exists()
+
+    def test_an_old_file_that_cannot_be_moved_is_still_read(self, tmp_path, monkeypatch):
+        self._write_old(tmp_path)
+
+        def refuse(self, target):
+            raise PermissionError("read-only folder")
+
+        monkeypatch.setattr(Path, "replace", refuse)
+
+        assert current_step(read_state(tmp_path)) == (3, 5, "verify")
+
+    def test_the_resumed_run_is_told_the_new_name_and_place(self, tmp_path):
+        self._write_old(tmp_path)
+
+        text = resume_context(read_state(tmp_path))
+
+        assert "/pilot-assist" in text and str(STATE_RELATIVE) in text
+        assert "autopilot" not in text.lower()
+
+    def test_push_still_needs_precommit_for_a_run_started_under_the_old_name(self, tmp_path):
+        self._write_old(tmp_path)
+
+        assert push_requires([], tmp_path) == ["precommit"]
+
+
+class TestTheOldNameIsGone:
+    """`/pilot-assist` replaces `/autopilot` outright: no alias, no leftover mention."""
+
+    ALLOWED = frozenset({"hooks/pilot_assist_state.py", "tests/test_pilot_assist.py"})  # the migration and its tests
+
+    def test_no_tracked_file_mentions_the_old_name(self):
+        import subprocess
+
+        listed = subprocess.run(
+            ["git", "grep", "-l", "-i", "autopilot"], cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+        ).stdout.split()
+
+        assert sorted(set(listed) - self.ALLOWED) == []
+
+    def test_the_old_skill_folder_and_module_do_not_exist(self):
+        assert not (ROOT / "skills" / "autopilot").exists()
+        assert not (ROOT / "hooks" / "autopilot_state.py").exists()
+
+    def test_the_skill_folder_matches_the_name_it_declares(self):
+        head = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text(encoding="utf-8").splitlines()[:3]
+        assert "name: pilot-assist" in head
 
 
 class TestRoutingHook:
@@ -105,13 +264,13 @@ class TestRoutingHook:
         _write_state(tmp_path)
         code, output = run_route_to_skill(json.dumps({"prompt": "ok go on"}), tmp_path)
         assert code == 0
-        assert self._ctx(output).startswith("AUTOPILOT ACTIVE")
+        assert self._ctx(output).startswith("PILOT-ASSIST ACTIVE")
 
     def test_build_prompt_while_active_resumes_before_routing(self, tmp_path):
         _write_state(tmp_path)
         _, output = run_route_to_skill(json.dumps({"prompt": "build the export button"}), tmp_path)
         ctx = self._ctx(output)
-        assert ctx.index("AUTOPILOT ACTIVE") < ctx.index("SKILL ROUTING")
+        assert ctx.index("PILOT-ASSIST ACTIVE") < ctx.index("SKILL ROUTING")
 
     def test_slash_prompt_while_active_is_left_alone(self, tmp_path):
         _write_state(tmp_path)
@@ -125,19 +284,19 @@ class TestRoutingHook:
     @pytest.mark.parametrize("prompt", [
         "build a settings page", "fix the crash on login", "refactor the payment module", "quick fix the typo",
     ])
-    def test_code_change_intents_point_at_autopilot(self, tmp_path, prompt):
+    def test_code_change_intents_point_at_pilot_assist(self, tmp_path, prompt):
         _, output = run_route_to_skill(json.dumps({"prompt": prompt}), tmp_path)
-        assert "/autopilot" in self._ctx(output)
+        assert "/pilot-assist" in self._ctx(output)
 
-    def test_explore_intent_does_not_push_autopilot(self, tmp_path):
+    def test_explore_intent_does_not_push_pilot_assist(self, tmp_path):
         _, output = run_route_to_skill(json.dumps({"prompt": "walk me through this repo"}), tmp_path)
-        assert "/autopilot" not in self._ctx(output)
+        assert "/pilot-assist" not in self._ctx(output)
 
 
 class TestEnforceMessage:
-    def test_no_skill_block_names_autopilot_first(self):
+    def test_no_skill_block_names_pilot_assist_first(self):
         first_bullet = next(line for line in NO_SKILL_MESSAGE.splitlines() if line.startswith("- "))
-        assert "/autopilot" in first_bullet
+        assert "/pilot-assist" in first_bullet
 
 
 class TestPushNeedsPrecommit:
@@ -170,7 +329,7 @@ class TestPushNeedsPrecommit:
 
 
 class TestSkillStub:
-    STUB = ROOT / "skills" / "autopilot" / "SKILL.md"
+    STUB = ROOT / "skills" / "pilot-assist" / "SKILL.md"
 
     def _lines(self):
         return [line for line in self.STUB.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -181,7 +340,7 @@ class TestSkillStub:
 
     def test_frontmatter_is_user_invocable(self):
         head = "\n".join(self._lines()[:6])
-        assert "name: autopilot" in head
+        assert "name: pilot-assist" in head
         assert "user-invocable: true" in head
         assert "disable-model-invocation: false" in head
 
@@ -197,6 +356,11 @@ class TestSkillStub:
                        "get_skill", "stamp_skill", "toolkit_pull.py", "atk.py"):
             assert needle in text, needle
 
+    def test_stub_sends_the_agent_to_the_reply_rules(self):
+        text = self.STUB.read_text(encoding="utf-8")
+        assert text.count("shared/reply-style.md") == 2  # once for every message, once for the final report
+        assert text.index("## Talking to the user") < text.index("## Pauses")
+
     def test_stub_states_the_three_promises(self):
         text = self.STUB.read_text(encoding="utf-8")
         assert str(STATE_RELATIVE) in text                      # stays in the loop across sessions
@@ -206,11 +370,11 @@ class TestSkillStub:
 
 class TestCatalog:
     @pytest.mark.parametrize("doc, needle", [
-        ("README.md", "`/autopilot`"),
+        ("README.md", "`/pilot-assist`"),
         ("README.md", "Skills (15)"),
-        ("docs/skills.md", "`/autopilot`"),
-        ("docs/workflow.md", "/autopilot"),
-        ("rules/skills-index.md", "| autopilot |"),
+        ("docs/skills.md", "`/pilot-assist`"),
+        ("docs/workflow.md", "/pilot-assist"),
+        ("rules/skills-index.md", "| pilot-assist |"),
     ])
     def test_listed(self, doc, needle):
         assert needle in (ROOT / doc).read_text(encoding="utf-8"), f"{doc} lacks {needle}"

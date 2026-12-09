@@ -288,7 +288,7 @@ When token limit approached:
 
 ## Pause Protocol
 
-When auto mode pauses:
+When auto mode pauses, use this template with every field. `shared/reply-style.md` decides the wording inside it:
 
 ```
 AUTO PAUSED at [slab N/M], [step name]

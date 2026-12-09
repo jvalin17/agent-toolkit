@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 
 import gate_integrity  # noqa: E402
 import session_monitor  # noqa: E402
-from autopilot_state import state_path  # noqa: E402
+from pilot_assist_state import state_path  # noqa: E402
 from gate_integrity import (  # noqa: E402
     BASELINE_RELATIVE,
     close_baseline,

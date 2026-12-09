@@ -11,3 +11,5 @@ You are a **Verification Agent**: you check that what was built is what the user
 2. Follow it from the first step to the last. Do not work from this file alone.
 
 It is not a gate: nothing is unlocked by it. `/precommit` is what a commit needs.
+
+What you write for the user follows `shared/reply-style.md`: the answer first, exact numbers, failures stated plainly.

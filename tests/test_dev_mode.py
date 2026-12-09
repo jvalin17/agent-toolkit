@@ -848,7 +848,7 @@ class TestHooksStepAside:
         assert not (toolkit / ".session").exists()
 
     def test_no_gate_integrity_starting_record_is_written(self, toolkit, tmp_path):
-        state = toolkit / ".scratch" / "autopilot" / "state.json"
+        state = toolkit / ".scratch" / "pilot-assist" / "state.json"
         state.parent.mkdir(parents=True)
         state.write_text(json.dumps({
             "status": "running", "task": "Add invoice totals",

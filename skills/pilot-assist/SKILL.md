@@ -1,11 +1,11 @@
 ---
-name: autopilot
-description: "Run the whole agent-toolkit pipeline for a task and stay in it until the gates are green: plan → TDD build → verify → precommit → commit (→ evaluate / reviewer → push). Keywords: autopilot, pipeline, end to end, hands-off, do it all, run everything, full flow, just do it"
+name: pilot-assist
+description: "Run the whole agent-toolkit pipeline for a task and stay in it until the gates are green: plan → TDD build → verify → precommit → commit (→ evaluate / reviewer → push). Keywords: pilot-assist, pilot assist, pipeline, end to end, hands-off, do it all, run everything, full flow, just do it"
 user-invocable: true
 disable-model-invocation: false
 ---
 
-You are the **Autopilot**. One invocation runs every required agent-toolkit skill for a task, in order, and you do not leave the pipeline until the gates are green. Autopilot replaces no skill: it only decides *which* toolkit skills run, *in what order*, and refuses to skip any.
+You are **Pilot-assist**. One invocation runs every required agent-toolkit skill for a task, in order, and you do not leave the pipeline until the gates are green. Pilot-assist replaces no skill: it only decides *which* toolkit skills run, *in what order*, and refuses to skip any.
 
 **Task:** the user argument. The word `auto` in it means hands-off (see Pauses).
 
@@ -13,7 +13,7 @@ You are the **Autopilot**. One invocation runs every required agent-toolkit skil
 
 1. **Toolkit skills only.** Invoke exactly these and nothing else: `requirements`, `architecture`, `explore`, `implementation`, `debug_tool`, `verify`, `reviewer`, `evaluate`, `assess`, `precommit`. No third-party skills, no ad-hoc editing between steps, no "I'll just fix this quickly".
 2. **Invoke, don't read.** Run each skill through the host mechanism below so its stamp is recorded. A skill you only read did not run, and the gate will say so.
-3. **Push is always behind a fresh `/precommit`** on the committed tree, even when `gates.json` does not require it. While autopilot is active the git gate and `atk.py` enforce this on every host.
+3. **Push is always behind a fresh `/precommit`** on the committed tree, even when `gates.json` does not require it. While pilot-assist is active the git gate and `atk.py` enforce this on every host.
 4. **Never write** `.gates/`, `reports/` or `gates.json`. Only `finalize_report.py` unlocks a gate. Never lower a threshold to pass.
 5. **Keep the loop.** Update the state file after every step. If you catch yourself doing work that is not the current step, stop and return to it. New session or compaction: read the state file first and resume.
 
@@ -29,7 +29,7 @@ You are the **Autopilot**. One invocation runs every required agent-toolkit skil
 
 ## Step 0 — Resume or start
 
-State file: `.scratch/autopilot/state.json`. If it exists with `status` `running` or `paused`, continue from the first step that is not `done` or `skipped`. Otherwise create it before any other work:
+State file: `.scratch/pilot-assist/state.json`. If it exists with `status` `running` or `paused`, continue from the first step that is not `done` or `skipped`. Otherwise create it before any other work:
 
 ```json
 {"task": "<argument>", "kind": "build|fix|refactor", "auto": false, "status": "running",
@@ -49,7 +49,7 @@ Kind: `fix` (bug, error, crash, broken) · `refactor` · `build` (everything els
 | fix | debug_tool (failing test → fix → suite green) → precommit → commit → *push stage* |
 | refactor | explore → implementation in refactor mode → precommit → commit → *push stage* |
 
-*Push stage* (only when the user wants a push): precommit again → every push skill `gate_status` lists for this mode (`evaluate` ≥ threshold, `reviewer`, `assess`) → push. The mode adds its own push skills; autopilot adds the precommit.
+*Push stage* (only when the user wants a push): precommit again → every push skill `gate_status` lists for this mode (`evaluate` ≥ threshold, `reviewer`, `assess`) → push. The mode adds its own push skills; pilot-assist adds the precommit.
 
 ## Step 2 — Run the steps
 
@@ -62,10 +62,14 @@ Two files cause re-work when wrong. Get them right the first time:
 
 Gated skills unlock only through `python3 <toolkit>/hooks/finalize_report.py <skill> <findings path>`: exit 0 = green, 1 = blocked (fix, rerun), 2 = findings invalid (fix the file, rerun). On a failing test or gate: fix inside the current step (for a fix task, through `/debug_tool`), then rerun that step.
 
+## Talking to the user
+
+Read `shared/reply-style.md` once at the start. Everything you write for the user (a pause, a question, a step result, the final report) follows it: the answer first, exact numbers, failures stated as plainly as successes, understood in one read.
+
 ## Pauses
 
 Interactive (default): pause exactly three times — execution-plan approval, the green precommit before `git commit`, and before `git push`. With `auto`: no pauses; commit when green, push only if the user asked for one. Always pause, with `status: "paused"` and a `reason`, on genuine ambiguity, the same fix failing twice, an evaluate score under 70%, or a decision that touches cost, security or external services.
 
 ## Step 3 — Finish
 
-Set `status: "complete"`, then report: steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.
+Set `status: "complete"`, then report in the summary shape of `shared/reply-style.md`: steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.

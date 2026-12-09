@@ -97,7 +97,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 
 | Skill | Role |
 |-------|------|
-| `/autopilot` | Whole pipeline for one task, stays in it until gates are green |
+| `/pilot-assist` | Whole pipeline for one task, stays in it until gates are green |
 | `/requirements` | Specs (front if missing) |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |

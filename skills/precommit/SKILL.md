@@ -30,3 +30,5 @@ Quick mode (&lt;3 files, no new features): steps 1–4 only. Full mode: pull mod
 | Test patterns | `references/test-quality.md` |
 
 Block on sloppy tests, unaddressed instructions, or failed suite. Never say "fixed" without verification.
+
+What you write for the user follows `shared/reply-style.md`: the answer first, exact numbers, failures stated plainly.

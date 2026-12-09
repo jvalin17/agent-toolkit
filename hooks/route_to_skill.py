@@ -218,11 +218,11 @@ SKILL_CONTEXTS = {
 }
 
 
-# Code-changing intents get a one-line pointer to /autopilot, which runs every
+# Code-changing intents get a one-line pointer to /pilot-assist, which runs every
 # required toolkit skill in order so nothing is skipped and nothing is redone.
-AUTOPILOT_INTENTS = frozenset({"build", "debug_tool", "quick_fix", "refactor"})
-AUTOPILOT_HINT = (
-    "AUTOPILOT: `/autopilot <task>` runs the whole toolkit pipeline for this "
+PILOT_ASSIST_INTENTS = frozenset({"build", "debug_tool", "quick_fix", "refactor"})
+PILOT_ASSIST_HINT = (
+    "PILOT-ASSIST: `/pilot-assist <task>` runs the whole toolkit pipeline for this "
     "(plan → TDD → verify → precommit → commit, push behind a fresh precommit) "
     "and keeps you in it. Prefer it over driving the skills by hand."
 )
@@ -469,12 +469,12 @@ def run_route_to_skill(
     if prompt.lstrip().startswith("/"):
         return 0, ""
 
-    # A running /autopilot pipeline outranks intent routing: put the agent
+    # A running /pilot-assist pipeline outranks intent routing: put the agent
     # back on its current step before anything else.
-    from autopilot_state import read_state, resume_context, ACTIVE_STATUSES
+    from pilot_assist_state import read_state, resume_context, ACTIVE_STATUSES
 
-    autopilot = read_state(project_dir)
-    resume = resume_context(autopilot) if autopilot and autopilot.get("status") in ACTIVE_STATUSES else ""
+    run_state = read_state(project_dir)
+    resume = resume_context(run_state) if run_state and run_state.get("status") in ACTIVE_STATUSES else ""
 
     # Check for direct role invocation first: "use security role", "as DBA check"
     invoked_role = detect_role_invocation(prompt)
@@ -497,7 +497,7 @@ def run_route_to_skill(
     # prompt until it is fixed: not every host runs the session-start hook.
     from mode_resolver import mode_problem
 
-    in_autopilot = bool(resume)
+    in_pilot_assist = bool(resume)
     problem = mode_problem(config)
     if problem:
         resume = problem + " Tell the user." + ("\n\n" + resume if resume else "")
@@ -510,8 +510,8 @@ def run_route_to_skill(
     _track_skill_routed(project_dir, intent)
 
     context = SKILL_CONTEXTS[intent]
-    if intent in AUTOPILOT_INTENTS and not in_autopilot:
-        context = AUTOPILOT_HINT + "\n\n" + context
+    if intent in PILOT_ASSIST_INTENTS and not in_pilot_assist:
+        context = PILOT_ASSIST_HINT + "\n\n" + context
     if resume:
         context = resume + "\n\n" + context
 

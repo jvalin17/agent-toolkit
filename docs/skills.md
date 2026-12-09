@@ -2,11 +2,11 @@
 
 15 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
 
-`/autopilot <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. Append **`auto`** to any skill to chain without stopping: `/requirements auto my-app`. Protocol: [orchestrator.md](../shared/orchestrator.md).
+`/pilot-assist <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. Append **`auto`** to any skill to chain without stopping: `/requirements auto my-app`. Protocol: [orchestrator.md](../shared/orchestrator.md).
 
 | Skill | Purpose |
 |-------|---------|
-| `/autopilot` | Whole pipeline for one task — plan → TDD → verify → precommit → commit; push always behind a fresh precommit; resumes from `.scratch/autopilot/state.json` |
+| `/pilot-assist` | Whole pipeline for one task — plan → TDD → verify → precommit → commit; push always behind a fresh precommit; resumes from `.scratch/pilot-assist/state.json` |
 | `/explore` | Understand a codebase — recon, architecture, conventions, issues |
 | `/requirements` | Interview in rounds over the frontier (facts looked up, decisions yours), then draft and validate requirements |
 | `/architecture` | Design with trade-offs and user journey |

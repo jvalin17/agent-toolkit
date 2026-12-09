@@ -47,3 +47,5 @@ else:
 4. If invalid mode name: list available modes
 
 **Do NOT modify any other file.** Only `gates.json` changes.
+
+What you write for the user follows `shared/reply-style.md`: the answer first, exact numbers, failures stated plainly.

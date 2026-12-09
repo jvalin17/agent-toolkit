@@ -22,7 +22,7 @@ from pathlib import Path
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLKIT_ROOT / "hooks"))
 
-from autopilot_state import push_requires  # noqa: E402
+from pilot_assist_state import push_requires  # noqa: E402
 from gate_hook import check_gate_flags, load_gate_config  # noqa: E402
 from mode_resolver import resolve_mode_from_config  # noqa: E402
 

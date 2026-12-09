@@ -28,7 +28,7 @@ import finalize_checks as fc  # noqa: E402
 import finalize_report as fr  # noqa: E402
 import gate_integrity  # noqa: E402
 import gate_integrity_checks  # noqa: E402
-from autopilot_state import state_path  # noqa: E402
+from pilot_assist_state import state_path  # noqa: E402
 from finalize_checks import CheckResult  # noqa: E402
 from gate.flags import write_flag  # noqa: E402
 from gate_cleanup import run_gate_cleanup  # noqa: E402
