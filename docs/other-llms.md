@@ -2,14 +2,14 @@
 
 Agent Toolkit aims for **Claude-level foolproofness** on every host:
 
-- **Structural hooks** where the host supports them (Cursor, Codex, Grok, Windsurf) — after `install_host_hooks`
-- **`atk` CLI** where hooks are missing (Gemini) or as a belt-and-suspenders backup
+- **Structural hooks** where the host supports them (Cursor, Codex, Grok) — after `install_host_hooks`
+- **`atk` CLI** where hooks are missing (Gemini, Windsurf) or as a belt-and-suspenders backup
 
 Orchestrator detects the host → `hosts/<id>.json` → short bootstrap. Skills are stubs; depth is pulled.
 
 ## What works where
 
-| Capability | Claude Code | Cursor / Codex / Grok | Gemini |
+| Capability | Claude Code | Cursor / Codex / Grok | Gemini / Windsurf |
 |------------|-------------|------------------------|--------|
 | Short rules | Yes | Yes | Yes |
 | Pull skill/module | MCP + Skill | MCP / CLI | MCP / CLI |
@@ -33,7 +33,7 @@ The name must be a real skill (`skills/<name>/SKILL.md`); path separators and `.
 
 ## Foolproof setup
 
-### Cursor / Codex / Grok / Windsurf
+### Cursor / Codex / Grok
 
 ```bash
 # From your project root — writes hooks + short AGENTS.md
@@ -41,11 +41,13 @@ The name must be a real skill (`skills/<name>/SKILL.md`); path separators and `.
 # or: python3 /path/to/agent-toolkit/scripts/install_host_hooks.py --host cursor --project .
 ```
 
-Hosts: `cursor`, `codex-cli`, `grok-build`, `windsurf`.
+Hosts: `cursor`, `codex-cli`, `grok-build`.
 
 Hooks call the same Python as Claude (`gate_hook`, `tdd_enforce`, …) with **stdin normalized** so camelCase / Shell / turn_id payloads still block.
 
-### Gemini (CLI-only)
+### Gemini / Windsurf (CLI-only)
+
+These hosts get no hooks from the toolkit (`hosts/gemini.json` and `hosts/windsurf.json` say `"hooks": "cli_only"`). Nothing stops a plain `git commit`; the gate applies only to commits made through `atk`. Use `--host windsurf` for Windsurf.
 
 ```bash
 /path/to/agent-toolkit/install.sh --host gemini --project .

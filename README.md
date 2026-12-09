@@ -30,8 +30,8 @@ Pipeline: [docs/workflow.md](docs/workflow.md) · Multi-host: [docs/other-llms.m
 ## Quick start
 
 ```bash
-# Any project
-curl -s https://raw.githubusercontent.com/jvalin17/agent-toolkit/main/setup.sh | bash
+# Any project (installs release v0.1.0)
+curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.1.0/setup.sh | bash
 
 # Claude Code (full hooks)
 git clone https://github.com/jvalin17/agent-toolkit.git
@@ -46,12 +46,15 @@ claude plugin install agent-toolkit
 claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m toolkit_mcp
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
 
-# Cursor / Codex / Grok / Windsurf (structural hooks)
+# Cursor / Codex / Grok (structural hooks)
 ./install.sh --host cursor --project /path/to/your-app
 
-# Gemini (CLI gate — use atk for commits)
+# Gemini / Windsurf (no hooks: commits are gated only through atk)
 ./install.sh --host gemini --project /path/to/your-app
 python3 scripts/atk.py --project /path/to/your-app commit -m "message"
+
+# What is installed, what is enforced in a project, what to fix
+python3 scripts/atk.py --project /path/to/your-app doctor
 
 # Demos
 ./demos/run_demos.sh   # see demos/README.md
