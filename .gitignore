@@ -17,6 +17,10 @@ project-state.md
 SEARCH_RESULTS.md
 handoff-history.log
 memory/
+# Pilot-assist design notes stay on the machine, never in git
+requirements/pilot-assist.md
+**/pilot-assist*.md
+pilot-assist-reports/
 
 # Session state — managed by hooks only
 .session/
