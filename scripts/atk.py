@@ -2,6 +2,7 @@
 """atk — foolproof CLI gates for hosts without structural hooks (Phase C).
 
 Usage:
+  python3 scripts/atk.py doctor [--project DIR]   # what is installed, what is enforced here, what to fix
   python3 scripts/atk.py status [--project DIR]
   python3 scripts/atk.py commit -m "msg" [--project DIR]
   python3 scripts/atk.py push [--project DIR] [--] [git push args...]
@@ -57,6 +58,16 @@ def cmd_status(project_dir: Path) -> int:
     return 0
 
 
+def cmd_doctor(project_dir: Path) -> int:
+    """Print the one status report. Exit 1 when it holds a problem."""
+    sys.path.insert(0, str(TOOLKIT_ROOT / "scripts"))
+    import doctor
+
+    sections = doctor.run(project_dir, gate_ready)
+    print(doctor.render(sections))
+    return doctor.exit_code(sections)
+
+
 def cmd_commit(project_dir: Path, message: str, extra: list) -> int:
     ok, missing = gate_ready(project_dir, "commit")
     if not ok:
@@ -102,6 +113,7 @@ def main(argv=None) -> int:
     parser.add_argument("--project", default=".", help="Project directory")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    sub.add_parser("doctor")
     sub.add_parser("status")
 
     p_commit = sub.add_parser("commit")
@@ -117,6 +129,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     project = Path(args.project).resolve()
 
+    if args.cmd == "doctor":
+        return cmd_doctor(project)
     if args.cmd == "status":
         return cmd_status(project)
     if args.cmd == "commit":

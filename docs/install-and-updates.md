@@ -85,11 +85,19 @@ claude plugin update agent-toolkit               # pull the newest commit; resta
 
 Do not add `"version"` to `.claude-plugin/plugin.json` or `marketplace.json`: a pinned string keeps every user on the cached copy until it is bumped, however many commits land (`tests/test_plugin_manifest.py` guards this).
 
-## Check config
+## Check the install and a project
 
 ```bash
-agent-toolkit-setup --status    # in a project with gates.json
+python3 /path/to/agent-toolkit/scripts/atk.py --project . doctor
 ```
+
+One report: the toolkit's version, whether Claude Code has its hooks and skills from one copy, what each other host in the project enforces, the project's mode and gate mode, and whether a commit or push would pass now. Each problem comes with the command that fixes it. It changes nothing and exits 1 when it finds a problem.
+
+`agent-toolkit-setup --status` still lists every setting in `gates.json`.
+
+## Releases
+
+`setup.sh` installs the release named in its `AGENT_TOOLKIT_REF` line, and the README quick start fetches `setup.sh` from that same tag (`tests/test_install_docs_true.py` keeps the two in step). To cut a release: change that line and the README URL to the new tag, merge, then create the tag on the merge commit. `AGENT_TOOLKIT_REF=<tag> bash setup.sh` installs another release.
 
 ## Why two gate copies?
 

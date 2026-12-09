@@ -56,7 +56,8 @@ def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKI
             f"```bash\n"
             f"python3 {toolkit_root}/scripts/atk.py commit -m \"message\"\n"
             f"```\n\n"
-            f"Or: `python3 {toolkit_root}/scripts/atk.py wrap` then use `atk-git`.\n",
+            f"Or pass any git command through it: `python3 {toolkit_root}/scripts/atk.py git -- <git arguments>`.\n"
+            f"To see what is enforced here: `python3 {toolkit_root}/scripts/atk.py doctor`.\n",
             encoding="utf-8",
         )
         written.append(str(marker))
