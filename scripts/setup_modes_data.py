@@ -1,8 +1,17 @@
 """Preset and setting definitions for setup_modes.
 
-Modes: minimal, tdd, planned, guarded, default, standard, safe.
-See hooks/mode_resolver.py for the canonical mode definitions.
+The mode names come from hooks/toolkit_names.py; hooks/mode_resolver.py says
+what each mode turns on.
 """
+
+import sys
+from pathlib import Path
+
+_HOOKS = str(Path(__file__).resolve().parents[1] / "hooks")
+if _HOOKS not in sys.path:
+    sys.path.insert(0, _HOOKS)
+
+from toolkit_names import MODE_NAMES  # noqa: E402
 
 SETTINGS = [
     {
@@ -11,7 +20,7 @@ SETTINGS = [
         "description": "Controls which checks are enforced (TDD, plan ordering, precommit, reviewer)",
         "example": "default = TDD + precommit, safe = all checks + reviewer on push",
         "type": "choice",
-        "options": ["minimal", "tdd", "planned", "guarded", "default", "standard", "safe"],
+        "options": list(MODE_NAMES),
     },
     {
         "key": "skill_routing",

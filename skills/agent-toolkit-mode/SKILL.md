@@ -29,7 +29,7 @@ You are a **Mode Switcher**. You change the toolkit's enforcement mode.
 
 ```python
 import sys
-sys.path.insert(0, "<toolkit-hooks-dir>")
+sys.path.insert(0, "<toolkit>/hooks")  # <toolkit> is named in the session start context
 from mode_resolver import set_mode, resolve_mode, MODES
 from pathlib import Path
 

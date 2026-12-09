@@ -15,17 +15,20 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
 
-from setup_modes_data import PRESET_DESCRIPTIONS, PRESETS, SETTINGS
+from setup_modes_data import MODE_NAMES, PRESET_DESCRIPTIONS, PRESETS, SETTINGS
 from setup_modes_io import (
     apply_overrides,
     apply_preset,
     build_full_config,
     format_value,
     refused_commands,
+    set_legacy_gate_mode,
+    UnreadableConfig,
     show_confirmation,
     show_status,
     write_config,
@@ -147,6 +150,8 @@ def parse_args(argv=None):
             "  agent-toolkit-setup --auto on --continue on  # autonomous + restart\n"
             "  agent-toolkit-setup --report-protect off  # allow agent report writes (not recommended)\n"
             "  agent-toolkit-setup --lint-command \"ruff check .\"  # command the lint gate runs\n"
+            "  agent-toolkit-setup --gate-mode signed  # signed gates (teams, CI)\n"
+            "  agent-toolkit-setup --gate-mode legacy  # back to the default gates\n"
             "  agent-toolkit-setup --status            # show current config\n"
         ),
     )
@@ -157,7 +162,7 @@ def parse_args(argv=None):
     presets.add_argument("--guarded", action="store_true", help="Production — eval on push, time-limited")
     presets.add_argument("--lockdown", action="store_true", help="Full review — strict mode, all gates")
 
-    parser.add_argument("--mode", choices=["minimal", "tdd", "planned", "guarded", "default", "standard", "safe"], default=None, help="Enforcement mode")
+    parser.add_argument("--mode", choices=list(MODE_NAMES), default=None, help="Enforcement mode")
     parser.add_argument("--skill-routing", choices=["on", "off"], default=None, help="Auto skill routing")
     parser.add_argument("--auto", choices=["on", "off"], default=None, help="Auto mode (unattended)")
     parser.add_argument("--continue-mode", choices=["on", "off"], default=None, help="Auto-restart sessions")
@@ -169,6 +174,12 @@ def parse_args(argv=None):
 
     parser.add_argument("--test-command", type=str, default=None, help="Command the test gate runs (known test runners only)")
     parser.add_argument("--lint-command", type=str, default=None, help="Command the lint gate runs (known linters only)")
+
+    parser.add_argument("--gate-mode", choices=["legacy", "signed"], default=None,
+                        help="legacy: flags written by the finalize hook (default). signed: signed tokens, for teams and CI")
+    parser.add_argument("--profile", type=str, default=None, help="With --gate-mode signed: the profile to require")
+    parser.add_argument("--upload-github-secret", action="store_true",
+                        help="With --gate-mode signed: share the signing key with GitHub Actions")
 
     parser.add_argument("--status", action="store_true", help="Show current configuration")
     parser.add_argument("--project-dir", type=str, default=".", help="Project directory")
@@ -204,6 +215,25 @@ def args_to_overrides(args) -> dict:
     return overrides
 
 
+def set_gate_mode(args, project_dir: Path) -> int:
+    """Switch between legacy and signed gates."""
+    if args.gate_mode == "legacy":
+        try:
+            config = set_legacy_gate_mode(project_dir)
+        except UnreadableConfig as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        print(f"Gate mode: legacy (mode: {config['mode']})")
+        print("Hooks use the pass flags written by hooks/finalize_report.py. Signed tokens are ignored.")
+        return 0
+    command = ["bash", str(Path(__file__).resolve().parent / "setup-signed-gates.sh")]
+    if args.profile:
+        command += ["--profile", args.profile]
+    if args.upload_github_secret:
+        command.append("--upload-github-secret")
+    return subprocess.run([*command, str(project_dir)], check=False).returncode
+
+
 def main(argv=None) -> int:
     """Entry point."""
     args = parse_args(argv)
@@ -212,6 +242,16 @@ def main(argv=None) -> int:
     if args.status:
         show_status(project_dir)
         return 0
+
+    if (args.profile or args.upload_github_secret) and args.gate_mode != "signed":
+        print("--profile and --upload-github-secret go with --gate-mode signed", file=sys.stderr)
+        return 2
+    if args.gate_mode:
+        others = args_to_overrides(args) or any(getattr(args, name) for name in PRESETS)
+        if others:
+            print("--gate-mode is set on its own: run the other settings as a second command", file=sys.stderr)
+            return 2
+        return set_gate_mode(args, project_dir)
 
     # A command the gate would refuse is never written: nothing changes.
     refused = refused_commands(args_to_overrides(args))
@@ -228,6 +268,9 @@ def main(argv=None) -> int:
                 config = apply_overrides(overrides, project_dir)
             print(f"Applied preset: {preset_name}")
             show_confirmation(config)
+            if config.get("gate_mode") == "signed":
+                print(f"This project uses signed gates: its profile ({config.get('profile', 'standard')}) decides "
+                      "which skills a commit or push needs. The preset's mode applies to the hooks only.")
             return 0
 
     overrides = args_to_overrides(args)

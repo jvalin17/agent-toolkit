@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gate_hook import get_config_value, load_gate_config
 from mode_resolver import resolve_mode_from_config
+from toolkit_names import CODE_CHANGE_SKILLS, PRE_CODE_SKILLS
 
 # Modes where no-skill edits are blocked (not just reminded)
 BLOCK_MODES = {"default", "standard", "safe"}
@@ -54,17 +55,6 @@ TEST_PATTERNS = re.compile(
     r"(^|/)(__tests__|tests?|spec|test_|_test\.|\.test\.|\.spec\.)"
 )
 
-# Skills that authorize code changes
-# "build" is the intent key written by route_to_skill.py for /implementation
-CODE_CHANGE_SKILLS = {
-    "implementation", "build", "debug_tool", "fix", "refactor",
-    "setup", "explore",  # explore is read-only but setup writes configs
-}
-
-# Skills that should run BEFORE code changes
-PRE_CODE_SKILLS = {
-    "requirements", "architecture",
-}
 
 
 def _is_code_file(file_path: str) -> bool:

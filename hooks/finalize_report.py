@@ -74,8 +74,9 @@ from finalize_schema import (  # noqa: E402
 from gate_hook import get_config_value, load_gate_config  # noqa: E402
 from mechanical_scorer import score_codebase  # noqa: E402
 from project_root import resolve_project_root  # noqa: E402
+from toolkit_names import GATED_SKILLS  # noqa: E402
 
-SUPPORTED_SKILLS = {"precommit", "evaluate", "reviewer", "assess"}
+SUPPORTED_SKILLS = set(GATED_SKILLS)
 
 # Re-export private names for tests (tests/test_finalize_report.py)
 _validate_precommit_findings = validate_precommit_findings

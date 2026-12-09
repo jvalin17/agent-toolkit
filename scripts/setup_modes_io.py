@@ -8,6 +8,30 @@ from pathlib import Path
 from setup_modes_data import PRESETS, SETTINGS
 
 COMMAND_FLAGS = {"test_command": "--test-command", "lint_command": "--lint-command"}
+# Settings a preset leaves as the project has them. Everything else is replaced by the
+# preset, so a setting that weakens enforcement does not survive `--lockdown`.
+PRESET_KEEPS = (
+    "gate_mode", "profile", "profiles", "roles", "roles_add", "roles_exclude", "roles_max", "role_context",
+    "test_command", "lint_command",
+)
+
+
+class UnreadableConfig(ValueError):
+    """gates.json exists and cannot be parsed: it is left as it is."""
+
+
+def load_config_strictly(project_dir: Path) -> dict:
+    """The current gates.json, {} when there is none. Raises UnreadableConfig when it cannot be parsed."""
+    gates_path = project_dir / "gates.json"
+    if not gates_path.is_file():
+        return {}
+    try:
+        config = json.loads(gates_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as error:
+        raise UnreadableConfig(f"{gates_path} cannot be read ({error}). Fix or remove it first.") from error
+    if not isinstance(config, dict):
+        raise UnreadableConfig(f"{gates_path} does not hold a settings object. Fix or remove it first.")
+    return config
 
 
 def refused_commands(config: dict) -> list:
@@ -28,6 +52,15 @@ def show_refused_commands(config: dict) -> None:
         print("    The check fails on every run until you set a real command:")
         print(f"    agent-toolkit-setup {COMMAND_FLAGS[key]} \"<command>\"")
         print()
+
+
+def show_mode_problem(config: dict) -> None:
+    from setup_modes_data import MODE_NAMES  # noqa: F401 — puts hooks/ on the path
+    from mode_resolver import mode_problem
+
+    problem = mode_problem(config)
+    if problem:
+        print(f"  WARNING: {problem}\n")
 
 
 def load_current_config(project_dir: Path) -> dict:
@@ -66,13 +99,26 @@ def build_full_config(settings: dict) -> dict:
 
 
 def apply_preset(preset_name: str, project_dir: Path) -> dict:
-    """Apply a named preset to gates.json. Returns the config."""
+    """Apply a named preset to gates.json. Returns the config.
+
+    The project's gate mode, profile, roles and gate commands stay as they are
+    (PRESET_KEEPS). Every other setting is replaced by the preset.
+    """
     config = build_full_config(PRESETS[preset_name])
-    # A preset sets the mode, not what the gate runs: the project's commands stay.
     current = load_current_config(project_dir)
-    for key in COMMAND_FLAGS:
-        if current.get(key):
+    for key in PRESET_KEEPS:
+        if current.get(key) not in (None, "", [], {}):
             config[key] = current[key]
+    write_config(config, project_dir)
+    return config
+
+
+def set_legacy_gate_mode(project_dir: Path) -> dict:
+    """Switch the project to legacy gates. Every other setting is kept."""
+    config = load_config_strictly(project_dir) or build_full_config(PRESETS["balanced"])
+    config["gate_mode"] = "legacy"
+    config.setdefault("mode", "default")
+    config.pop("enforcement", None)  # removed setting: gates always block
     write_config(config, project_dir)
     return config
 
@@ -91,7 +137,7 @@ def format_value(key: str, value) -> str:
     """Format a config value for display."""
     if isinstance(value, bool):
         return "on" if value else "off"
-    if key == "max_session_minutes":
+    if key == "max_session_minutes" and isinstance(value, int):
         return "none" if value == 0 else f"{value}m"
     return str(value)
 
@@ -104,6 +150,9 @@ def show_status(project_dir: Path) -> None:
         return
 
     print(f"\n=== Current Configuration ({project_dir / 'gates.json'}) ===\n")
+    print(f"  {'Gate mode':<22} {config.get('gate_mode', 'legacy')}")
+    if config.get("profile"):
+        print(f"  {'Profile':<22} {config['profile']}")
     for setting in SETTINGS:
         key = setting["key"]
         value = config.get(key, "not set")
@@ -114,6 +163,7 @@ def show_status(project_dir: Path) -> None:
         if config.get(key):
             print(f"  {key:<22} {config[key]}")
     print()
+    show_mode_problem(config)
     show_refused_commands(config)
 
 

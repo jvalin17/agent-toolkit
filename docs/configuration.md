@@ -29,11 +29,14 @@ Demo: `scripts/demo-modes.sh`
 | `gate_protect` | **`true`** | Block agent writes to `.gates/` (G-GATE-1) |
 | `report_protect` | **`true`** | Block agent writes to `reports/` (G-REPORT-1) |
 | `skill_routing` | `true` | Auto-detect intent → skill |
+| `role_context` | `pointer` | What a routed prompt carries about the active roles. `pointer`: their names and where each checklist file is (a few hundred characters). `full`: the role files and the plan's checklists on every routed prompt (about 15,000 characters), for a host that cannot read files on demand |
 | `eval_threshold` | `95` | Minimum evaluate score to pass gate |
 | `canary` | `""` | Greeting word checked on every reply (`"Hey"` to enable) |
 | `test_command` / `lint_command` | auto-detect | Commands finalize re-runs; split on whitespace, never passed to a shell |
 
-Set the gate commands with `agent-toolkit-setup --lint-command "ruff check ."` (or `--test-command`). Only commands the gate accepts are written; anything else is refused and `gates.json` is left as it was. `agent-toolkit-setup --status` and every session start warn when `gates.json` already holds a command the gate refuses, such as an `echo` placeholder from before the allowlist. The setup command is for you to run: an agent that tries is blocked (G-CONFIG-1), except for `--status` and `--help`, which change nothing. A preset (`--guarded` and the others) keeps the commands already set.
+Set the gate commands with `agent-toolkit-setup --lint-command "ruff check ."` (or `--test-command`). Only commands the gate accepts are written; anything else is refused and `gates.json` is left as it was. `agent-toolkit-setup --status` and every session start warn when `gates.json` already holds a command the gate refuses, such as an `echo` placeholder from before the allowlist. The setup command is for you to run: an agent that tries is blocked (G-CONFIG-1), except for `--status` and `--help`, which change nothing. A preset (`--guarded` and the others) keeps the gate commands, the gate mode, the profile and the role settings, and replaces every other setting. `--gate-mode` is given on its own, not together with a preset or another setting.
+
+A `mode` value that is not one of the seven names is not ignored: the toolkit enforces `safe`, the strictest mode, and says so at every session start until the name is fixed. Earlier versions fell back to `default`, so a misspelt `safe` quietly dropped the plan and reviewer checks.
 
 Enforcement is always block. A `gates.json` that exists but cannot be parsed blocks commit and push until it is fixed. Keep **`gate_protect`** and **`report_protect`** at defaults for any project where the agent can commit or push.
 
@@ -52,8 +55,8 @@ Full reference: [gate-unlock.md](../shared/gate-unlock.md)
 ## Signed gates (teams / CI)
 
 ```bash
-scripts/setup-signed-gates.sh
-scripts/set-gate-mode.sh status
+agent-toolkit-setup --gate-mode signed
+agent-toolkit-setup --status
 ```
 
 Details: [gate-unlock.md](../shared/gate-unlock.md)

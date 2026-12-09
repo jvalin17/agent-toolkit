@@ -689,3 +689,60 @@ class TestGateCommandWarnings:
         assert check_gate_commands(tmp_path) == []
         (tmp_path / "gates.json").write_text(json.dumps({"lint_command": "ruff check ."}))
         assert check_gate_commands(tmp_path) == []
+
+
+class TestModeNameWarning:
+    def test_a_misspelt_mode_is_reported_at_session_start(self, tmp_path):
+        from session_init import check_mode_name
+
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "saef"}))
+
+        warnings = check_mode_name(tmp_path)
+
+        assert len(warnings) == 1
+        assert "'saef'" in warnings[0] and "enforcing 'safe'" in warnings[0]
+        assert "tell the user" in warnings[0]
+
+    def test_a_valid_mode_and_a_missing_file_say_nothing(self, tmp_path):
+        from session_init import check_mode_name
+
+        assert check_mode_name(tmp_path) == []
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "standard"}))
+        assert check_mode_name(tmp_path) == []
+
+    def test_the_session_config_carries_the_enforced_mode(self, tmp_path, monkeypatch):
+        from session_init import load_session_config
+
+        monkeypatch.delenv("AGENT_TOOLKIT_MODE", raising=False)
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "saef"}))
+
+        assert load_session_config(tmp_path)["mode"] == "safe"
+
+
+class TestSessionStartCarriesTheSettingsWarnings:
+    def test_a_misspelt_mode_reaches_the_session_start_output(self, tmp_path, monkeypatch, capsys):
+        """Through main(), so the warning cannot be dropped from the wiring unnoticed."""
+        import io
+
+        import session_init
+
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": "saef"}))
+        monkeypatch.delenv("AGENT_TOOLKIT_MODE", raising=False)
+        monkeypatch.setattr(session_init, "get_project_dir", lambda: tmp_path)
+        monkeypatch.setattr(session_init, "get_settings_path", lambda: tmp_path / "settings.json")
+        monkeypatch.setattr(session_init, "run_toolkit_update", lambda: None)
+        monkeypatch.setattr(session_init, "check_double_install", lambda: ["agent-toolkit is installed twice"])
+        monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+
+        assert session_init.main() == 0
+
+        context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+        assert "'saef'" in context and "enforcing 'safe'" in context
+        assert "installed twice" in context
+
+    def test_the_double_install_check_never_raises(self, monkeypatch):
+        import session_init
+
+        monkeypatch.setattr(session_init, "toolkit_root", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+
+        assert session_init.check_double_install() == []

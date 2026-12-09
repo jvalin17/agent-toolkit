@@ -1,117 +1,48 @@
 #!/bin/bash
-# set-gate-mode.sh — Switch gates.json between legacy and signed (human or agent).
+# set-gate-mode.sh — kept for older instructions. It forwards to agent-toolkit-setup,
+# which is the one command that changes gate settings.
 #
-# Usage:
-#   scripts/set-gate-mode.sh legacy              # back to default (block, minimal)
-#   scripts/set-gate-mode.sh signed              # full signed setup (calls setup-signed-gates.sh)
-#   scripts/set-gate-mode.sh status              # print current mode
-#
-# Safe for agents: non-interactive, prints what changed. Human should review gates.json.
+#   set-gate-mode.sh status [project-root]   ->  agent-toolkit-setup --status
+#   set-gate-mode.sh legacy [project-root]   ->  agent-toolkit-setup --gate-mode legacy
+#   set-gate-mode.sh signed [--upload-github-secret] [--profile NAME] [project-root]
+#                                            ->  agent-toolkit-setup --gate-mode signed ...
 
 set -e
 
-TOOLKIT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-MODE="${1:-}"
+SETUP="$(cd "$(dirname "$0")" && pwd)/agent-toolkit-setup"
+WORD="${1:-}"
 shift || true
+case "$WORD" in -h|--help) WORD="help" ;; esac
 
-usage() {
-  cat <<EOF
-Usage:
-  $0 status
-  $0 legacy [project-root]
-  $0 signed [--upload-github-secret] [--profile NAME] [project-root]
-
-Examples (you or your agent can run these from the project repo):
-  $0 status
-  $0 legacy
-  $0 signed
-  $0 signed --upload-github-secret
-
-After switching, review gates.json. Signed mode needs attest + issue_token before git push.
-EOF
-  exit 0
-}
-
+FLAGS=()
 PROJECT_ROOT=""
-EXTRA_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) usage ;;
-    --upload-github-secret|--profile)
-      EXTRA_ARGS+=("$1")
-      if [ "$1" = "--profile" ]; then
-        EXTRA_ARGS+=("${2:?}")
-        shift
-      fi
-      shift
-      ;;
-    *)
-      PROJECT_ROOT="$1"
-      shift
-      ;;
+    --upload-github-secret) FLAGS+=("$1"); shift ;;
+    --profile) FLAGS+=("$1" "${2:?profile name required}"); shift 2 ;;
+    -h|--help) WORD="help"; shift ;;
+    -*) echo "Unknown option: $1" >&2; exit 2 ;;
+    *) PROJECT_ROOT="$1"; shift ;;
   esac
 done
-
-if [ -z "$PROJECT_ROOT" ]; then
-  if git rev-parse --show-toplevel >/dev/null 2>&1; then
-    PROJECT_ROOT="$(git rev-parse --show-toplevel)"
-  else
-    echo "Error: pass project path or run inside a git repo." >&2
+if [ -z "$PROJECT_ROOT" ] && [ "$WORD" != "help" ]; then
+  if ! PROJECT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+    echo "Error: pass the project path or run inside a git repository." >&2
     exit 1
   fi
 fi
-PROJECT_ROOT="$(cd "$PROJECT_ROOT" && pwd)"
-GATES_FILE="$PROJECT_ROOT/gates.json"
 
-show_status() {
-  if [ ! -f "$GATES_FILE" ]; then
-    echo "No gates.json in $PROJECT_ROOT (run ./install.sh first)."
-    exit 0
-  fi
-  if command -v jq >/dev/null 2>&1; then
-    echo "gates.json in $PROJECT_ROOT:"
-    jq '{gate_mode, mode, profile, eval_threshold}' "$GATES_FILE"
-  else
-    cat "$GATES_FILE"
-  fi
-  if [ -f "$PROJECT_ROOT/.gate/gate-token.jwt" ]; then
-    echo "Token file: .gate/gate-token.jwt (present)"
-  fi
-  if [ -d "$PROJECT_ROOT/.gates" ]; then
-    echo "Legacy flags: $(ls "$PROJECT_ROOT/.gates" 2>/dev/null | tr '\n' ' ')"
-  fi
-}
-
-apply_legacy() {
-  if ! command -v jq >/dev/null 2>&1; then
-    echo "Error: jq required. Or edit gates.json manually: gate_mode=legacy" >&2
-    exit 1
-  fi
-  if [ ! -f "$GATES_FILE" ]; then
-    cp "$TOOLKIT_DIR/templates/gates.json" "$GATES_FILE"
-  fi
-  TMP="$(mktemp)"
-  jq '.gate_mode = "legacy" | .mode //= "default" | del(.enforcement)' \
-    "$GATES_FILE" > "$TMP" && mv "$TMP" "$GATES_FILE"
-  echo "Set gate_mode=legacy (mode: $(jq -r .mode "$GATES_FILE"))"
-  echo "Hooks use .gates/*-passed files written by hooks/finalize_report.py."
-  echo "JWT files are ignored until you switch back to signed."
-  show_status
-}
-
-case "$MODE" in
-  status|'')
-    [ -z "$MODE" ] && usage
-    show_status
-    ;;
-  legacy)
-    apply_legacy
-    ;;
-  signed)
-    exec bash "$TOOLKIT_DIR/scripts/setup-signed-gates.sh" "${EXTRA_ARGS[@]}" "$PROJECT_ROOT"
+case "$WORD" in
+  status) exec bash "$SETUP" --status --project-dir "$PROJECT_ROOT" ;;
+  legacy) exec bash "$SETUP" --gate-mode legacy --project-dir "$PROJECT_ROOT" ;;
+  signed) exec bash "$SETUP" --gate-mode signed "${FLAGS[@]}" --project-dir "$PROJECT_ROOT" ;;
+  help)
+    echo "Usage: $0 status|legacy|signed [--upload-github-secret] [--profile NAME] [project-root]"
+    echo "It forwards to agent-toolkit-setup: agent-toolkit-setup --help"
     ;;
   *)
-    echo "Unknown mode: $MODE (use legacy, signed, or status)" >&2
-    usage
+    echo "Usage: $0 status|legacy|signed [--upload-github-secret] [--profile NAME] [project-root]" >&2
+    echo "Or use agent-toolkit-setup directly: agent-toolkit-setup --help" >&2
+    exit 2
     ;;
 esac

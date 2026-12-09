@@ -89,14 +89,14 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 | `/explore` | Codebase map |
 | `/implementation` | TDD build |
 | `/debug_tool` | Hypothesis debug on failure |
-| `/reviewer` | Code/tests/runtime |
-| `/evaluate` | Quality % gate |
+| `/reviewer` | Review at four depths: quick, full, architecture, scored |
+| `/evaluate` | Quality % gate (the scored depth of `/reviewer`) |
 | `/precommit` | Commit gate |
-| `/assess` | Architecture fitness |
+| `/assess` | Architecture fitness (the architecture depth of `/reviewer`) |
 | `/agent-toolkit-mode` | Switch enforcement mode mid-session |
 | `/setup` | Install/deploy scaffolding |
 | `/status` | Dashboard |
-| `/verify` | Output quality check (user judges usefulness) |
+| `/verify` | Output quality check, user judges usefulness (the evidence step of `/precommit`) |
 | `/updater` | Toolkit health |
 
 ### MCP tools (15)

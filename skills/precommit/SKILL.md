@@ -24,6 +24,7 @@ Quick mode (&lt;3 files, no new features): steps 1–4 only. Full mode: pull mod
 | When | Pull |
 |------|------|
 | Checklist detail | `get_module("precommit", "checks")` |
+| Show the change works, user confirms (also `/verify`) | `get_module("precommit", "verify")` |
 | Full step-by-step + a11y/security/git | `get_module("precommit", "workflow")` |
 | Gate rules | `shared/GATE-RULES.md` |
 | Test patterns | `references/test-quality.md` |

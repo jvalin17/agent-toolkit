@@ -505,16 +505,54 @@ def build_orchestration_plan(
     return _attach_host_context(plan)
 
 
+def _compact_step(number: int, step: Dict[str, Any], primary: str) -> str:
+    model = MODEL_MAP.get(step.get("model_tier", "mid"), step.get("model_tier", "sonnet"))
+    if step.get("type") == "skill":
+        line = f"{number}. /{step['skill']} — {step['description']}"
+    else:
+        line = f"{number}. {step['type']} — {step['description']}"
+    notes = []
+    if "roles" in step:
+        notes.append("roles: " + ", ".join(step["roles"]))
+        if step.get("parallel") and len(step["roles"]) > 1:
+            notes.append("one subagent per role, in parallel")
+    elif step.get("type") != "skill":
+        notes.append(f"role: {step.get('role', primary)}")
+    notes.append(model)
+    if step.get("conditional"):
+        notes.append(f"skip if {step['conditional'].replace('_', ' ')}")
+    return f"{line} [{'; '.join(notes)}]"
+
+
+def _compact_plan(plan: Dict[str, Any], roles_dir: Optional[Path]) -> str:
+    """The plan as one line a step. The role checklists are named, not copied in."""
+    if roles_dir is None:
+        roles_dir = Path(__file__).resolve().parent
+    lines = [f"PLAN ({plan['task_type']}, primary role: {plan['primary']}) — follow the steps in order:"]
+    lines += [_compact_step(number, step, plan["primary"]) for number, step in enumerate(plan["steps"], 1)]
+    lines.append(
+        f"Before a build or refactor step, read that role's checklist: {roles_dir}/<role>/role.md. "
+        "A review that judges quality uses opus, never haiku."
+    )
+    return "\n".join(lines)
+
+
 def plan_to_context(
     plan: Dict[str, Any],
     roles_dir: Optional[Path] = None,
+    compact: bool = False,
 ) -> str:
     """Convert an orchestration plan to injectable context text.
 
     This text gets injected into the skill workflow so the LLM
     follows the plan deterministically. Build steps include the
     role's anti-patterns and quality checks as a mandatory pre-flight.
+
+    compact=True gives one line a step and leaves the checklists in the role
+    files: that is the form put on every routed prompt.
     """
+    if compact:
+        return _compact_plan(plan, roles_dir)
     host = plan.get("host") or {}
     pull = plan.get("pull_policy") or {}
     lines = [

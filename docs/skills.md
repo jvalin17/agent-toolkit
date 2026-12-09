@@ -1,6 +1,6 @@
 # Skills reference
 
-15 workflow skills. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
+15 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
 
 `/autopilot <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. Append **`auto`** to any skill to chain without stopping: `/requirements auto my-app`. Protocol: [orchestrator.md](../shared/orchestrator.md).
 
@@ -12,11 +12,11 @@
 | `/architecture` | Design with trade-offs and user journey |
 | `/implementation` | TDD — skeleton → slabs; fix, refactor, demo modes |
 | `/debug_tool` | Hypothesis-driven debugging with reproduction tests |
-| `/assess` | Architecture fitness audit |
-| `/verify` | Output quality check — is it useful, not just correct? |
+| `/assess` | Architecture fitness audit — the architecture depth of `/reviewer`; recorded as `assess` |
+| `/verify` | Output quality check — is it useful, not just correct? The evidence step of `/precommit`, usable on its own |
 | `/precommit` | Pre-commit quality gate (required before commit by default) |
-| `/reviewer` | Deep audit — code, tests, a11y, deps, UI |
-| `/evaluate` | 5-dimension quality score (not lenient) |
+| `/reviewer` | Review at four depths: quick, full (code, tests, a11y, deps, UI), architecture, scored |
+| `/evaluate` | 5-dimension quality score (not lenient) — the scored depth of `/reviewer`; recorded as `evaluate` |
 | `/setup` | Install scripts, Docker, Makefile, README |
 | `/status` | Project dashboard — done, next, blockers |
 | `/updater` | Toolkit health — links, freshness, standards |
@@ -33,7 +33,7 @@ These unlock git operations when combined with `finalize_report.py`:
 | `/reviewer` | `.gates/reviewer-passed` | `findings.high == 0` |
 | `/assess` | `.gates/assess-passed` | `findings.fix_now == 0` |
 
-Skill definitions live in `skills/*/SKILL.md`.
+Skill definitions live in `skills/*/SKILL.md`; longer steps are in `skills/*/modules/`. The gate records a pass by the name of the skill that was run, so `/evaluate` and `/assess` are run under their own names even though their steps live with `/reviewer`.
 
 ## Skill tool errors
 

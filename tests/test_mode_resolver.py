@@ -78,14 +78,42 @@ class TestResolveMode:
         assert m.precommit is True
         assert m.reviewer is True
 
-    def test_unknown_mode_falls_back(self):
+    def test_unknown_mode_is_enforced_as_the_strictest(self):
+        """A misspelt mode must not quietly switch checks off."""
         from mode_resolver import resolve_mode
         m = resolve_mode("nonexistent")
-        # Falls back to default
-        assert m.tdd is True
-        assert m.precommit is True
-        assert m.plan is False
-        assert m.reviewer is False
+        assert (m.tdd, m.plan, m.precommit, m.reviewer) == (True, True, True, True)
+
+    @pytest.mark.parametrize("value", ["Safe", " safe", "", None, 3, ["safe"], {"name": "safe"}])
+    def test_a_value_that_is_not_a_mode_name_is_enforced_as_the_strictest(self, value):
+        from mode_resolver import resolve_mode
+        assert resolve_mode(value).name == "safe"
+
+    def test_a_config_without_a_mode_uses_the_default(self):
+        from mode_resolver import resolve_mode_from_config
+        assert resolve_mode_from_config({}).name == "default"
+
+    def test_a_misspelt_mode_in_the_config_is_enforced_as_safe(self, monkeypatch):
+        from mode_resolver import resolve_mode_from_config
+        monkeypatch.delenv("AGENT_TOOLKIT_MODE", raising=False)
+        assert resolve_mode_from_config({"mode": "minimla"}).name == "safe"
+
+    def test_mode_problem_names_the_bad_value_and_the_valid_ones(self):
+        from mode_resolver import mode_problem
+        message = mode_problem({"mode": "minimla"})
+        assert "'minimla'" in message and "safe" in message
+        assert "minimal, tdd, planned, guarded, default, standard, safe" in message
+
+    @pytest.mark.parametrize("config", [{}, {"mode": "safe"}, {"mode": "minimal"}])
+    def test_mode_problem_is_empty_for_a_valid_or_absent_mode(self, config):
+        from mode_resolver import mode_problem
+        assert mode_problem(config) == ""
+
+    def test_an_unknown_mode_in_the_environment_is_reported(self, monkeypatch, capsys):
+        from mode_resolver import resolve_mode_from_config
+        monkeypatch.setenv("AGENT_TOOLKIT_MODE", "saef")
+        assert resolve_mode_from_config({"mode": "default"}).name == "default"
+        assert "saef" in capsys.readouterr().err
 
     def test_env_var_override(self, monkeypatch):
         from mode_resolver import resolve_mode_from_config

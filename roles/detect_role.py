@@ -345,6 +345,29 @@ def _parse_role_md(role_path: Path) -> str:
     return content.strip()
 
 
+def _role_pointers(active_roles: List[str], roles_dir: Path) -> str:
+    """Name the active roles and say where each one's checklist is.
+
+    This is what goes on every routed prompt. The role files themselves are
+    several thousand characters each, so they are read when the work reaches
+    that role's area, not carried on every prompt.
+    """
+    lines = [
+        f"ACTIVE ROLES: {', '.join(active_roles)}",
+        "Each role has a checklist file with two sections, Anti-Patterns and Quality Checks. "
+        "Read a role's file before you write or review code in its area, and check your work "
+        "against both sections. This is part of every skill, not an extra.",
+    ]
+    for role_name in active_roles:
+        role_path = roles_dir / role_name / "role.md"
+        if role_path.is_file():
+            lines.append(f"  {role_name}: {role_path}")
+    manager_path = roles_dir / "manager.md"
+    if manager_path.is_file():
+        lines.append(f"When roles disagree, or a role disagrees with the user: {manager_path}")
+    return "\n".join(lines)
+
+
 def load_role_context(
     role_names: List[str],
     roles_dir: Optional[Path] = None,
@@ -357,7 +380,8 @@ def load_role_context(
         role_names: List of role names to load
         roles_dir: Path to roles/ directory
         max_roles: Maximum roles to include in context
-        depth (kwarg): "compact" (default) = role.md + knowledge pointers,
+        depth (kwarg): "pointer" = role names + the path of each role.md,
+                       "compact" (default) = role.md + knowledge pointers,
                        "full" = role.md + knowledge content inlined.
                        Use "full" for tools without on-demand file reading
                        (Cursor, Gemini, GPT, Grok, Codex).
@@ -374,8 +398,11 @@ def load_role_context(
     # Cap roles
     active_roles = role_names[:max_roles]
 
-    # depth: "compact" = pointers to knowledge, "full" = inline knowledge content
+    # depth: "pointer" = role names and where their checklists are,
+    # "compact" = role files with pointers to knowledge, "full" = knowledge inlined
     depth = kwargs.get("depth", "compact")
+    if depth == "pointer":
+        return _role_pointers(active_roles, roles_dir)
 
     # Load knowledge indexes (two layers: repos + books)
     knowledge_index = _load_knowledge_index(roles_dir)
