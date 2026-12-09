@@ -879,3 +879,31 @@ class TestReadOnlyListThirdRound:
     ])
     def test_allowed(self, command):
         assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
+
+
+class TestOlderGateScriptsAreTheSetupCommandToo:
+    """set-gate-mode.sh forwards to agent-toolkit-setup; setup-signed-gates.sh rewrites the gate settings."""
+
+    @pytest.mark.parametrize("command", [
+        "bash /opt/agent-toolkit/scripts/set-gate-mode.sh legacy",
+        "/opt/agent-toolkit/scripts/set-gate-mode.sh signed --profile minimal",
+        "scripts/set-gate-mode.sh legacy /home/ana/app",
+        "bash scripts/setup-signed-gates.sh --profile minimal",
+        "cd app && ../agent-toolkit/scripts/setup-signed-gates.sh",
+        "scripts/set-gate-mode.sh status && scripts/set-gate-mode.sh legacy",
+    ])
+    def test_an_agent_cannot_change_gate_settings_through_them(self, command):
+        blocked, message = check_protected_paths(_state(), "Bash", "", command)
+
+        assert blocked is True
+        assert "G-CONFIG-1" in message
+
+    @pytest.mark.parametrize("command", [
+        "scripts/set-gate-mode.sh status",
+        "bash scripts/set-gate-mode.sh --help",
+        "cat scripts/set-gate-mode.sh",
+        "bash -n scripts/setup-signed-gates.sh",
+        "git diff scripts/set-gate-mode.sh",
+    ])
+    def test_reading_them_or_asking_for_the_status_is_allowed(self, command):
+        assert check_protected_paths(_state(), "Bash", "", command)[0] is False

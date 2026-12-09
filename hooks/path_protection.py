@@ -2,7 +2,7 @@
 
 Model: **default deny**. A Bash command that names a protected path is allowed
 only when every segment of it is a known read-only command with no write
-redirect. Anything else (touch, python -c, ln, cp, tee, dd, a redirect) is
+redirect (read_only_command.py makes that call). Anything else (touch, python -c, ln, cp, tee, dd, a redirect) is
 blocked. Edit/Write to protected paths is blocked outright. The Read tool is
 blocked on secret files (signing and flag keys) and on .session/.
 
@@ -18,14 +18,17 @@ from __future__ import annotations
 import re
 import shlex
 import sys
-from bisect import bisect_right
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from git_command import GIT_VALUE_OPTIONS, _segments, _tokens  # noqa: E402
+from git_command import _segments, _tokens  # noqa: E402
+from read_only_command import ASSIGNMENT as ENV_ASSIGNMENT  # noqa: E402
+from read_only_command import FIND_ACTIONS, INTERPRETERS, READ_ONLY_COMMANDS, VERSION_SUFFIX  # noqa: E402
+from read_only_command import is_read_only as _command_is_read_only  # noqa: E402
+from read_only_command import strip_data_heredocs as _strip_data_heredocs  # noqa: E402
 from session_state import SessionState  # noqa: E402
 
 # --- Protected locations --------------------------------------------------------
@@ -119,10 +122,11 @@ READ_ONLY_HINT = (
 # a linter, a test run, git, or the setup command itself asked only for its status.
 # Everything else that names it is refused, because a shell has too many ways to
 # run a program (`bash -c`, `eval`, `timeout`, `if ...; then`, `source`, ...).
-SETUP_CLI_PROGRAMS = ("agent-toolkit-setup", "setup_modes.py")
+# set-gate-mode.sh forwards to it and setup-signed-gates.sh is what it runs for signed gates.
+SETUP_CLI_PROGRAMS = ("agent-toolkit-setup", "setup_modes.py", "set-gate-mode.sh", "setup-signed-gates.sh")
 SETUP_CLI_MODULE = "setup_modes"
-SETUP_CLI_NAME = re.compile(r"agent-toolkit-setup|setup_modes")
-SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--help", "-h"})
+SETUP_CLI_NAME = re.compile(r"agent-toolkit-setup|setup_modes|set-gate-mode|setup-signed-gates")
+SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--help", "-h", "status"})
 SETUP_CLI_FLAG_WITH_VALUE = "--project-dir"
 # Programs that run another program given as an argument.
 COMMAND_WRAPPERS = frozenset({"env", "sudo", "exec", "command", "nohup", "time", "nice", "xargs", "builtin"})
@@ -182,254 +186,6 @@ APPROVE_MESSAGE = (
     "What to do: stop and tell the user what the gate check found. "
     "If they accept it, they run the approve command themselves."
 )
-
-# --- Read-only command allowlist ---------------------------------------------------
-
-READ_ONLY_COMMANDS = {
-    "cat", "ls", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag",
-    "stat", "file", "wc", "find", "diff", "cmp", "md5sum", "shasum", "sha256sum",
-    "test", "[", "[[", "true", "jq", "awk", "cut", "sort", "uniq", "tr", "column",
-    "printf", "echo", "pwd", "realpath", "readlink", "basename", "dirname", "du", "tree",
-    "git",
-}
-# git subcommands that rewrite working-tree files. Everything else (status,
-# diff, log, add, commit, push, ...) reads files or only touches .git/.
-GIT_WRITE_SUBCOMMANDS = {
-    "checkout", "restore", "switch", "rm", "mv", "clean", "reset", "revert", "merge",
-    "rebase", "cherry-pick", "apply", "pull", "stash", "am", "worktree", "sparse-checkout",
-}
-# `cmd > file` or `cmd >> file` writes; `2>/dev/null` and `>/dev/null` do not.
-WRITE_REDIRECT = re.compile(r"(?<![0-9])>{1,2}\s*(?!/dev/null)|[0-9]>{1,2}\s*(?!&?[0-9]|/dev/null)")
-ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-# Programs that execute a heredoc body as code; for anything else the body is data.
-INTERPRETERS = {
-    "bash", "sh", "zsh", "dash", "ksh", "fish", "python", "python3", "pypy", "pypy3", "node", "deno", "bun",
-    "perl", "ruby", "php", "lua", "Rscript", "osascript", "tclsh",
-}
-# What `find` can be told to do to the files it finds, beyond listing them.
-FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
-# An awk program that runs a command or sends its output into one.
-AWK_RUNS_OR_PIPES = re.compile(r"\bsystem\s*\(|\|")
-MAX_SUBSTITUTION_DEPTH = 8
-# Stands in for a heredoc body that is data. No `<` or `>`: it must not read as a redirect.
-HEREDOC_DATA = "heredoc-data"
-# `<<<` is a here-string, not a heredoc.
-HEREDOC_OPENER = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)(\w+)\1")
-# What ends one pipeline and starts the next on a line.
-COMMAND_SEQUENCE = re.compile(r"&&|\|\||;")
-# uniq options that take a value as the next word.
-UNIQ_VALUE_OPTIONS = frozenset({"-f", "-s", "-w"})
-CLOSES_AFTER_HEREDOC = (")", "`", '"', "'")
-# Programs that take the files to change from a heredoc body (a diff), besides interpreters.
-READS_PATHS_FROM_BODY = frozenset({"patch"})
-GIT_READS_PATHS_FROM_BODY = frozenset({"apply", "am"})
-VERSION_SUFFIX = re.compile(r"[\d.]+$")
-# `git config` only reads when told to.
-GIT_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--list", "-l"})
-
-
-def _heredoc_body_acts(before: str, after: str) -> bool:
-    """True when the heredoc's pipeline runs its body, or takes file names from it.
-
-    The pipeline is the command the heredoc is attached to and whatever that
-    is piped into: `cat <<EOF | bash` runs the body as much as `bash <<EOF`
-    does. Earlier and later commands on the line (`pytest && git commit -F -
-    <<EOF`) do not read the body.
-    """
-    pipeline = COMMAND_SEQUENCE.split(before)[-1] + " " + COMMAND_SEQUENCE.split(after)[0]
-    for segment in _segments(pipeline):
-        tokens = _tokens(segment) or segment.split()
-        names = [token.rsplit("/", 1)[-1] for token in tokens]
-        if any(VERSION_SUFFIX.sub("", name) in INTERPRETERS or name in READS_PATHS_FROM_BODY for name in names):
-            return True
-        if "git" in names and GIT_READS_PATHS_FROM_BODY.intersection(tokens):
-            return True
-    return False
-
-
-def _in_quotes(text: str) -> bool:
-    """True when ``text`` ends inside a quoted string. A `$(` starts a command of its own."""
-    text = text[text.rfind("$(") + 2:] if "$(" in text else text
-    return text.count('"') % 2 == 1 or text.count("'") % 2 == 1
-
-
-def _strip_data_heredocs(command: str) -> str:
-    """Drop heredoc bodies that are data (commit messages, file contents).
-
-    A body fed to an interpreter (`bash <<EOF`, `python3 - <<EOF`) stays, because
-    those lines run as commands; so does a diff fed to `patch` or `git apply`,
-    because it names the files that change. The body and its end marker go, and
-    a bracket or quote that closed on the line after the marker is pulled up, so
-    the command still reads as one command. Read line by line: the time taken
-    grows with the length of the command, not faster.
-    """
-    if "<<" not in command:
-        return command
-    lines = command.split("\n")
-    line_numbers: dict = {}
-    for number, line in enumerate(lines):
-        line_numbers.setdefault(line.strip(), []).append(number)
-    kept = []
-    number = 0
-    while number < len(lines):
-        line = lines[number]
-        opener = HEREDOC_OPENER.search(line) if "<<" in line else None
-        end = None
-        if opener and not _in_quotes(line[:opener.start()]):
-            candidates = line_numbers.get(opener.group(2), ())
-            following = bisect_right(candidates, number)
-            end = candidates[following] if following < len(candidates) else None
-        if end is None:
-            kept.append(line)
-            number += 1
-            continue
-        if _heredoc_body_acts(line[:opener.start()], line[opener.end():]):
-            kept.extend(lines[number:end + 1])
-        else:
-            joined = line + " " + HEREDOC_DATA
-            after = lines[end + 1].lstrip() if end + 1 < len(lines) else ""
-            if after.startswith(CLOSES_AFTER_HEREDOC):
-                joined += after
-                end += 1
-            kept.append(joined)
-        number = end + 1
-    return "\n".join(kept)
-
-
-def _git_subcommand(tokens: list) -> tuple:
-    """(subcommand, what follows it), past git's own options such as `-C <dir>` and `-c <setting>`."""
-    index = 1
-    while index < len(tokens):
-        token = tokens[index]
-        if token in GIT_VALUE_OPTIONS:
-            index += 2
-        elif token.startswith("-"):
-            index += 1
-        else:
-            return token, tokens[index + 1:]
-    return "", []
-
-
-def _segment_is_read_only(segment: str) -> bool:
-    if WRITE_REDIRECT.search(segment):
-        return False
-    tokens = _tokens(segment)
-    if tokens is None:
-        return False  # unparseable → fail closed
-    tokens = [t for t in tokens if not ENV_ASSIGNMENT.match(t)]
-    if not tokens:
-        return True
-    cmd = tokens[0].rsplit("/", 1)[-1]
-    if cmd not in READ_ONLY_COMMANDS:
-        return False
-    if cmd == "git":
-        sub, rest = _git_subcommand(tokens)
-        if sub in GIT_WRITE_SUBCOMMANDS or any(t == "--output" or t.startswith("--output=") for t in tokens):
-            return False
-        # `git config name` reads one setting; `git config name value` sets it.
-        named = [t for t in rest if not t.startswith("-")]
-        return sub != "config" or bool(GIT_CONFIG_READS.intersection(rest)) or len(named) <= 1
-    if cmd in ("awk", "sed") and any(t in ("-i", "--in-place") for t in tokens):
-        return False
-    if cmd == "find" and FIND_ACTIONS & set(tokens):
-        return False
-    if cmd == "sort" and any(_is_output_flag(t) for t in tokens[1:]):
-        return False
-    if cmd == "tree" and any(t.startswith("-o") for t in tokens[1:]):
-        return False
-    # `uniq input output` writes its second file.
-    if cmd == "uniq":
-        files, skip = 0, False
-        for token in tokens[1:]:
-            if skip:
-                skip = False
-            elif token in UNIQ_VALUE_OPTIONS:
-                skip = True
-            elif token == "-" or not token.startswith("-"):
-                files += 1
-        if files > 1:
-            return False
-    if cmd == "awk" and any(AWK_RUNS_OR_PIPES.search(t) for t in tokens[1:]):
-        return False
-    return True
-
-
-def _is_output_flag(token: str) -> bool:
-    """`-o`, `-ofile`, a cluster holding it (`-uo`), or `--output`."""
-    if token.startswith("--"):
-        # sort accepts any unambiguous shortening of --output (`--o=file`, `--out file`).
-        return token.startswith("--o")
-    return token.startswith("-") and "o" in token[1:]
-
-
-def _substituted_commands(command: str) -> Optional[list]:
-    """The commands inside `$(...)`, backticks and `<(...)` / `>(...)`, outermost only.
-
-    Text in single quotes and after a `#` that starts a word is not a command
-    (`grep '$(' file`). None when a bracket or backtick is never closed: what
-    would run cannot be read, so the caller treats the command as a write.
-    """
-    found = []
-    position, length = 0, len(command)
-    in_double = False
-    while position < length:
-        char = command[position]
-        if char == "\\":
-            position += 2
-            continue
-        if char == "'" and not in_double:
-            end = command.find("'", position + 1)
-            if end < 0:
-                return None
-            position = end + 1
-            continue
-        if char == '"':
-            in_double = not in_double
-        elif char == "#" and not in_double and (position == 0 or command[position - 1] in " \t\n;&|("):
-            end = command.find("\n", position)
-            position = length if end < 0 else end
-            continue
-        elif char == "`":
-            end = command.find("`", position + 1)
-            if end < 0:
-                return None
-            found.append(command[position + 1:end])
-            position = end + 1
-            continue
-        elif (
-            (char == "$" or (char in "<>" and not in_double))
-            and command.startswith("(", position + 1)
-            and not command.startswith("((", position + 1)
-        ):
-            depth, end = 1, position + 2
-            while end < length and depth:
-                depth += (command[end] == "(") - (command[end] == ")")
-                end += 1
-            if depth:
-                return None
-            found.append(command[position + 2:end - 1])
-            position = end
-            continue
-        position += 1
-    return found
-
-
-def _command_is_read_only(command: str, depth: int = 0) -> bool:
-    """Every segment must be a read-only command; one writer poisons the whole line.
-
-    A command run inside another (`echo $(rm -rf .gates)`) is judged the same
-    way, so reading through a substitution stays allowed and acting through
-    one does not.
-    """
-    if depth > MAX_SUBSTITUTION_DEPTH:
-        return False
-    if not all(_segment_is_read_only(seg) for seg in _segments(command)):
-        return False
-    inner = _substituted_commands(command)
-    if inner is None:
-        return False
-    return all(_command_is_read_only(text, depth + 1) for text in inner)
-
 
 # --- The toolkit's home folder under another spelling ---------------------------------------
 #

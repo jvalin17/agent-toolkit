@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "roles"))
 
 
+@pytest.fixture(autouse=True)
+def _no_dns_lookups(monkeypatch):
+    """The URL guard looks hosts up; tests must not depend on the network."""
+    import url_guard
+
+    monkeypatch.setattr(url_guard, "resolve_host", lambda host: ["93.184.216.34"])
+
+
 # --- Fetch ---
 
 

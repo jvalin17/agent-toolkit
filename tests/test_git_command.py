@@ -85,3 +85,15 @@ class TestNoFalsePositives:
     def test_unbalanced_quotes_fail_closed(self):
         """A line shlex cannot parse still gates when it names git commit."""
         assert detect_git_actions("git commit -m 'unterminated") == {"commit"}
+
+
+class TestGlobalOptionsWithAValue:
+    """An option that takes a value must not hide the subcommand behind that value."""
+
+    @pytest.mark.parametrize("command, expected", [
+        ("git --attr-source HEAD commit -m 'Add retry budget'", {"commit"}),
+        ("git --config-env core.x=HOME push origin main", {"push"}),
+        ("git -C backend --attr-source HEAD~1 commit -am wip", {"commit"}),
+    ])
+    def test_the_gated_action_is_still_seen(self, command, expected):
+        assert detect_git_actions(command) == expected
