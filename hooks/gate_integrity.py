@@ -582,9 +582,9 @@ def approve_current_state(
 
 def ensure_baseline(project_dir: Path) -> None:
     """Record the starting point the first time a hook sees an active run."""
-    from pilot_assist_state import is_active
+    from pilot_assist_state import run_is_going
 
-    if not is_active(project_dir) or run_is_active(project_dir):
+    if not run_is_going(project_dir) or run_is_active(project_dir):
         return
     record_baseline(project_dir)
 

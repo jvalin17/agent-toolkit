@@ -1,0 +1,26 @@
+"""What the hooks recorded for the current /pilot-assist run.
+
+The record lives under .session/, which the agent cannot read or write. This
+function is how a resumed session finds out what was already done.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+
+def run(args: Dict[str, Any], toolkit_root: Optional[Path] = None) -> Dict[str, Any]:
+    root = toolkit_root or Path(__file__).resolve().parent.parent
+    hooks = str(root / "hooks")
+    if hooks not in sys.path:
+        sys.path.insert(0, hooks)
+    import pilot_assist_record
+
+    project = Path(args.get("project_dir") or ".")
+    result = pilot_assist_record.summary(project)
+    if result.get("run") is None:
+        return {"ok": True, "run": None, "hint": "No /pilot-assist run has been recorded in this project."}
+    result["ok"] = True
+    return result

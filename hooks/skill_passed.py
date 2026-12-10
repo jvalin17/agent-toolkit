@@ -91,6 +91,19 @@ def _track_skill_state(project_dir: Path, skill: str) -> None:
         pass
 
 
+def _record_for_pilot_assist(project_dir: Path, skill: str, tool_input: object) -> None:
+    """Open the work record when /pilot-assist is invoked, and note every skill run during a run."""
+    try:
+        import pilot_assist_record as work_record
+
+        if skill == "pilot-assist":
+            task = tool_input.get("args", "") if isinstance(tool_input, dict) else ""
+            work_record.start_run(project_dir, str(task or ""), source="skill")
+        work_record.record_skill(project_dir, skill)
+    except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the hook
+        sys.stderr.write(f"skill_passed: could not write the pilot-assist record: {exc}\n")
+
+
 def run_skill_passed(
     stdin_input: str,
     project_dir: Path,
@@ -112,6 +125,7 @@ def run_skill_passed(
 
     # Write tamper-proof stamp for every skill invocation
     _write_stamp(project_dir, skill)
+    _record_for_pilot_assist(project_dir, skill, tool_input)
 
     # Code-change skills invalidate prior precommit — changes are coming,
     # so any previous precommit pass is stale.

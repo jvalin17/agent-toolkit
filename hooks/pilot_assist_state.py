@@ -84,8 +84,25 @@ def read_state(project_dir: Path) -> Optional[dict]:
 
 
 def is_active(project_dir: Path) -> bool:
+    """True when the agent's own plan says a run is going."""
     state = read_state(project_dir)
     return bool(state) and state.get("status") in ACTIVE_STATUSES
+
+
+def run_is_going(project_dir: Path) -> bool:
+    """True when a run is going by the hooks' record or by the agent's plan.
+
+    The record is opened by the hook that sees /pilot-assist invoked, so an
+    agent that never writes its plan file is still checked.
+    """
+    try:
+        from pilot_assist_record import run_is_open
+
+        if run_is_open(project_dir):
+            return True
+    except Exception:  # noqa: BLE001 — an unreadable record claims nothing; the plan is still asked
+        pass
+    return is_active(project_dir)
 
 
 def current_step(state: dict) -> Tuple[int, int, str]:
@@ -112,6 +129,6 @@ def resume_context(state: dict) -> str:
 def push_requires(base: List[str], project_dir: Path) -> List[str]:
     """Push requirements for this project: the mode's list plus precommit while pilot-assist runs."""
     required = list(base)
-    if is_active(project_dir) and PUSH_EXTRA_SKILL not in required:
+    if run_is_going(project_dir) and PUSH_EXTRA_SKILL not in required:
         required.append(PUSH_EXTRA_SKILL)
     return required

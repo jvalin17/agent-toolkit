@@ -92,6 +92,30 @@ def _clear_signed_gate_files(project_dir: Path) -> None:
             token_file.unlink()
 
 
+def _record_commit(project_dir: Path) -> None:
+    """Add the commit just made to the pilot-assist work record."""
+    import subprocess
+
+    import pilot_assist_record as work_record
+
+    try:
+        done = subprocess.run(
+            ["git", "log", "-1", "--format=%H%x09%s"], cwd=project_dir,
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    commit, _tab, subject = done.stdout.strip().partition("\t")
+    if done.returncode == 0 and commit:
+        work_record.record_commit(project_dir, commit, subject)
+
+
+def _close_work_record(project_dir: Path) -> None:
+    import pilot_assist_record as work_record
+
+    work_record.close_run(project_dir, "a commit went through the gate with nothing found")
+
+
 def _note_gated_commit(project_dir: Path) -> None:
     """During a pilot-assist run: record that this commit came through the gate.
 
@@ -109,10 +133,13 @@ def _note_gated_commit(project_dir: Path) -> None:
         from gate_integrity_checks import detect
 
         made_commits = gate_integrity.record_gate_pass(project_dir)
+        if made_commits:
+            _record_commit(project_dir)
         if not gate_integrity.run_is_active(project_dir):
             return
         if made_commits and not detect(project_dir):
             gate_integrity.close_baseline(project_dir)
+            _close_work_record(project_dir)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")
 

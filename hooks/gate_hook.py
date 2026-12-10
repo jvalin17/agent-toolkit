@@ -409,11 +409,11 @@ def _gate_integrity_message(project_dir: Path) -> str:
 
 
 def _run_claimed(project_dir: Path) -> bool:
-    """True when the agent's own state says a pilot-assist run is going."""
+    """True when the hooks' record or the agent's own plan says a pilot-assist run is going."""
     try:
-        from pilot_assist_state import is_active
+        from pilot_assist_state import run_is_going
 
-        return bool(is_active(project_dir))
+        return bool(run_is_going(project_dir))
     except Exception:  # noqa: BLE001 — an unreadable state file claims nothing
         return False
 

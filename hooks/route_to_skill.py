@@ -449,20 +449,35 @@ def _get_role_advisory(project_dir: Path, config: dict) -> str:
         return ""
 
 
+def _start_pilot_assist_run(prompt: str, project_dir: Path) -> None:
+    """Open the work record when the user's prompt invokes /pilot-assist. Bookkeeping: never blocks."""
+    try:
+        from pilot_assist_record import invoked_task, start_run
+
+        task = invoked_task(prompt)
+        if task is not None:
+            start_run(project_dir, task, source="prompt")
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not stop the prompt
+        sys.stderr.write(f"route_to_skill: could not start the pilot-assist record: {exc}\n")
+
+
 def run_route_to_skill(
     stdin_input: str,
     project_dir: Path,
 ) -> Tuple[int, str]:
     """Detect intent and inject skill routing. Returns (exit_code, output)."""
-    config = load_gate_config(project_dir)
-    if not get_config_value(config, "skill_routing", True):
-        return 0, ""
-
     from hook_io import read_hook_event
 
     prompt = read_hook_event(stdin_input).get("prompt", "")
 
     if not prompt:
+        return 0, ""
+
+    # Before the routing switch: the record starts whether or not routing is on.
+    _start_pilot_assist_run(prompt, project_dir)
+
+    config = load_gate_config(project_dir)
+    if not get_config_value(config, "skill_routing", True):
         return 0, ""
 
     # If user is already invoking a skill, don't interfere

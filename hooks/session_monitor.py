@@ -384,6 +384,23 @@ def _record_seen_file(tool_name: str, file_path: str) -> None:
         sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
 
 
+def _record_work(tool_name: str, file_path: str, command: str) -> None:
+    """During a pilot-assist run, add the edit or the test command to the work record.
+
+    Bookkeeping: a failure is written to stderr and never blocks the tool call.
+    """
+    try:
+        import pilot_assist_record as work_record
+
+        project_dir = Path.cwd()
+        if tool_name in EDIT_TOOLS and file_path:
+            work_record.record_edit(project_dir, file_path)
+        elif tool_name == "Bash" and command and work_record.is_test_command(command):
+            work_record.record_command(project_dir, command)
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
+        sys.stderr.write(f"session_monitor: could not write the pilot-assist record: {exc}\n")
+
+
 def handle_post_tool_use(
     state: SessionState,
     tool_result: str,
@@ -396,6 +413,7 @@ def handle_post_tool_use(
     edit_warning = _track_edit_failure(state, tool_name, tool_result, file_path)
     _track_edited_files(state, tool_name, file_path)
     _record_seen_file(tool_name, file_path)
+    _record_work(tool_name, file_path, command)
     _track_bash_errors(state, tool_name, tool_result)
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
