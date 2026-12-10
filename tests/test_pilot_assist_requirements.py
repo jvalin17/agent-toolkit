@@ -646,6 +646,26 @@ class TestThroughPrecommitFinalize:
         assert "test_totals_keep_two_decimals (a total of 3 is written as 3.00; REQ-2)" in blocking[0]
         assert "What to do: fix the code so the behaviour each named test describes holds" in blocking[0]
 
+    def test_the_exam_is_not_graded_while_something_else_blocks_precommit(self, project, tmp_path, monkeypatch, capsys):
+        import pilot_assist_seal as seal
+
+        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        monkeypatch.setitem(PRECOMMIT_FINDINGS, "rules", {"violations": 1, "items": ["a function over 60 lines"]})
+        start_run(project, TASK)
+        _write_list(project, INVOICE_REQUIREMENTS[:2])
+        _write_tests(project)
+        (project / "invoices.py").write_text(INVOICES_SOURCE.replace(":.2f", ""))
+        self._seal_an_exam(project)
+        capsys.readouterr()
+
+        exit_code, _report = self._finalize(project)
+
+        reasons = json.loads(capsys.readouterr().out)["blocking_reasons"]
+        assert exit_code == 1
+        assert not [reason for reason in reasons if reason.startswith("exam")]
+        assert [reason for reason in reasons if reason.startswith("EXAM (non-blocking): not run this time")]
+        assert seal.read_state(project)["parts"]["export"]["graded_runs"] == 0
+
     def test_with_requirements_and_no_exam_precommit_is_blocked(self, project, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)

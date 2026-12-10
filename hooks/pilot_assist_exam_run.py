@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,14 @@ import pilot_assist_seal as seal
 
 RUN_FOLDER = "run"
 RESULT_NAME = "exam-result.json"
-DEFAULT_TIMEOUT_SECONDS = 600
+DEFAULT_TIMEOUT_SECONDS = 300
+# Settings that change what a test run means, or load code before it starts. The exam
+# is run without them, whatever the command that started precommit set.
+SCRUBBED_VARIABLES = (
+    "PYTEST_CURRENT_TEST", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_DEBUG",
+    "PYTHONOPTIMIZE", "PYTHONSTARTUP", "PYTHONINSPECT", "PYTHONHOME", "PYTHONBREAKPOINT", "PYTHONDEBUG",
+)
+LINE_END = re.compile(r"\r\n|\r|\n")
 MAX_OUTPUT_CHARS = 6000
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
 PROJECT_PYTHONS = (".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe")
@@ -37,7 +45,11 @@ PROJECT_PYTHONS = (".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.
 # Written beside the opened exam. It records one outcome per test and why a file could not be loaded.
 RECORDER = '''
 import json
-import os
+import sys
+
+# The project goes on the path here, after Python has started, so that nothing in
+# it (a sitecustomize.py, a .pth file) is loaded before the exam.
+sys.path[:0] = __PROJECT_PATHS__
 
 _outcomes = {}
 _details = {}
@@ -60,7 +72,7 @@ def pytest_collectreport(report):
 
 
 def pytest_sessionfinish(session):
-    with open(os.environ["ATK_EXAM_RESULT"], "w", encoding="utf-8") as handle:
+    with open(__RESULT_FILE__, "w", encoding="utf-8") as handle:
         json.dump({"outcomes": _outcomes, "details": _details, "unloadable": _unloadable}, handle)
 '''
 
@@ -74,11 +86,13 @@ def case_key(slab: str, case: dict) -> str:
 
 
 def function_name(test_name: str) -> str:
-    """The function a plan's test name ends in: ``TestScore::test_empty[2]`` -> ``test_empty``."""
-    return str(test_name).rsplit("::", 1)[-1].split("[", 1)[0].strip()
+    """The function a plan's test name ends in: ``TestScore::test_empty[a::b]`` -> ``test_empty``."""
+    return str(test_name).split("[", 1)[0].rsplit("::", 1)[-1].strip()
 
 
-def _python_for(project_dir: Path) -> str:
+def _python_for(project_dir: Path, configured: str = "") -> str:
+    if configured:
+        return configured
     for relative in PROJECT_PYTHONS:
         candidate = Path(project_dir) / relative
         if candidate.is_file() and os.access(candidate, os.X_OK):
@@ -86,29 +100,57 @@ def _python_for(project_dir: Path) -> str:
     return sys.executable
 
 
-def _open_into(folder: Path, parts: List[dict]) -> None:
+STARTER = "import sys\n\nimport pytest\n\nsys.exit(pytest.main(sys.argv[1:]))\n"
+STARTER_NAME = "run_exam.py"
+
+
+def _open_into(folder: Path, parts: List[dict], project_dir: Path, result_file: Path) -> None:
     for part in parts:
         for name, source in part["files"].items():
             target = folder / part["slab"] / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
-    (folder / "conftest.py").write_text(RECORDER, encoding="utf-8")
-    (folder / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-
-
-def _environment(project_dir: Path, result_file: Path) -> Dict[str, str]:
-    environment = {key: value for key, value in os.environ.items() if key != "PYTEST_CURRENT_TEST"}
     paths = [str(project_dir)] + [str(project_dir / "src")] * (project_dir / "src").is_dir()
-    if environment.get("PYTHONPATH"):
-        paths.append(environment["PYTHONPATH"])
-    environment["PYTHONPATH"] = os.pathsep.join(paths)
-    environment["ATK_EXAM_RESULT"] = str(result_file)
+    recorder = RECORDER.replace("__PROJECT_PATHS__", repr(paths)).replace("__RESULT_FILE__", repr(str(result_file)))
+    (folder / "conftest.py").write_text(recorder, encoding="utf-8")
+    (folder / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    # Started as a script, not with `-m`: `-m` puts the project folder on the path before Python's own start-up.
+    (folder / STARTER_NAME).write_text(STARTER, encoding="utf-8")
+
+
+def _inside(path: str, folder: Path) -> bool:
+    try:
+        Path(os.path.realpath(path or ".")).relative_to(folder)
+        return True
+    except ValueError:
+        return False
+
+
+def _environment(project_dir: Path) -> Dict[str, str]:
+    environment = {key: value for key, value in os.environ.items() if key not in SCRUBBED_VARIABLES}
+    kept = [entry for entry in environment.get("PYTHONPATH", "").split(os.pathsep) if entry and not _inside(entry, project_dir)]
+    environment.pop("PYTHONPATH", None)
+    if kept:
+        environment["PYTHONPATH"] = os.pathsep.join(kept)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     return environment
 
 
+def clear_leftovers(project_dir: Path, home: Optional[Path] = None) -> None:
+    """Remove any exam left open by a run that was killed before it could tidy up."""
+    base = seal.store_dir(project_dir, home) / RUN_FOLDER
+    if base.is_dir():
+        for leftover in base.iterdir():
+            shutil.rmtree(leftover, ignore_errors=True)
+
+
+def _stop_cleanly(signum, frame):  # noqa: ARG001 — the signature a signal handler has
+    raise SystemExit(143)
+
+
 def run_parts(
     project_dir: Path, parts: List[dict], home: Optional[Path] = None, timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    python: str = "",
 ) -> Tuple[Dict[str, str], Dict[str, str]]:
     """Run these parts of the exam. Returns (outcome per case key, detail per failing case key).
 
@@ -116,19 +158,25 @@ def run_parts(
     never collected proves nothing.
     """
     project_dir = Path(project_dir).resolve()
+    clear_leftovers(project_dir, home)
     base = seal.store_dir(project_dir, home) / RUN_FOLDER
     base.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="exam-", dir=str(base)))
     result_file = folder / RESULT_NAME
+    # A tool that gives up on the command sends SIGTERM; the opened exam must still be removed.
     try:
-        _open_into(folder, parts)
+        previous_handler = signal.signal(signal.SIGTERM, _stop_cleanly)
+    except ValueError:  # not the main thread: nothing to install, the next run clears leftovers
+        previous_handler = None
+    try:
+        _open_into(folder, parts, project_dir, result_file)
         command = [
-            _python_for(project_dir), "-m", "pytest", str(folder), "--rootdir", str(folder),
+            _python_for(project_dir, python), str(folder / STARTER_NAME), str(folder), "--rootdir", str(folder),
             "-c", str(folder / "pytest.ini"), "--import-mode=importlib", "-p", "no:cacheprovider", "-q", "--tb=short",
         ]
         try:
             finished = subprocess.run(
-                command, cwd=str(project_dir), env=_environment(project_dir, result_file),
+                command, cwd=str(project_dir), env=_environment(project_dir),
                 capture_output=True, text=True, timeout=timeout,
             )
         except subprocess.TimeoutExpired:
@@ -144,6 +192,8 @@ def run_parts(
             ) from None
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+        if previous_handler is not None:
+            signal.signal(signal.SIGTERM, previous_handler)
     return _per_case(parts, raw, folder.name)
 
 
@@ -152,7 +202,10 @@ def _startup_error(stderr: str) -> str:
     for line in reversed((stderr or "").splitlines()):
         text = line.strip()
         if "No module named pytest" in text or "No module named 'pytest'" in text:
-            return ": pytest is not installed for the Python that ran it"
+            return (
+                ": pytest is not installed for the Python that ran it. The user can name the project's Python "
+                'with "exam_python" in gates.json'
+            )
         if text.startswith("ERROR: usage:") or text.startswith("pytest: error:"):
             return f": {text[:200]}"
     return ""
@@ -222,12 +275,18 @@ def only_these_tests(source: str, keep: Dict[str, str]) -> str:
 
     ``keep`` maps a test function's name to the comment to put above it.
     Imports, fixtures and helpers stay, so what is left still runs. A test
-    class with none of its tests kept is removed whole.
+    class with none of its tests kept is removed whole, and a comment directly
+    above a removed test goes with it (it may say what the test checks).
     """
     tree = ast.parse(source)
-    lines = source.splitlines()
+    lines = LINE_END.split(source)  # the same lines Python counts; str.splitlines also splits on form feeds
     removals: List[Tuple[int, int]] = []
     comments: List[Tuple[int, str]] = []
+
+    def with_comments_above(first: int) -> int:
+        while first > 1 and lines[first - 2].lstrip().startswith("#"):
+            first -= 1
+        return first
 
     def visit(nodes: list) -> int:
         kept = 0
@@ -238,14 +297,14 @@ def only_these_tests(source: str, keep: Dict[str, str]) -> str:
                     indent = " " * node.col_offset
                     comments.append((_first_line(node), f"{indent}# {keep[node.name]}"))
                 else:
-                    removals.append((_first_line(node), node.end_lineno or node.lineno))
+                    removals.append((with_comments_above(_first_line(node)), node.end_lineno or node.lineno))
             elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
                 before = (len(removals), len(comments))
                 if visit(node.body):
                     kept += 1
                 else:
                     del removals[before[0]:], comments[before[1]:]
-                    removals.append((_first_line(node), node.end_lineno or node.lineno))
+                    removals.append((with_comments_above(_first_line(node)), node.end_lineno or node.lineno))
         return kept
 
     visit(tree.body)
@@ -255,7 +314,19 @@ def only_these_tests(source: str, keep: Dict[str, str]) -> str:
             del lines[start - 1:end]
         else:
             lines.insert(start - 1, text)
-    return re.sub(r"\n{4,}", "\n\n\n", "\n".join(lines)).rstrip() + "\n"
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def tests_outside_the_plan(source: str) -> List[str]:
+    """Test functions pytest or unittest could run that ``tests_in`` does not list.
+
+    A test under an ``if``, inside another function, or in a class not named
+    ``Test...`` would run without a case in the plan, so its failure would be
+    ignored. A draft that holds one is refused.
+    """
+    listed = tests_in(source)
+    found = [node.name for node in ast.walk(ast.parse(source)) if _is_test_function(node)]
+    return sorted({name for name in found if found.count(name) > listed.count(name)})
 
 
 def tests_in(source: str) -> List[str]:

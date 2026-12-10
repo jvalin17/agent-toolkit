@@ -111,6 +111,12 @@ def cmd_exam(project_dir: Path, action: str, slab: str) -> int:
         if action == "retire":
             print(exam.retire(project_dir, slab))
             return 0
+        if action == "clear":
+            print(exam.clear_draft(project_dir))
+            return 0
+        if action == "discard":
+            print(exam.discard(project_dir))
+            return 0
         print(json.dumps(exam.status(project_dir), indent=2))
         return 0
     except SealBroken as exc:
@@ -168,9 +174,9 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     sub.add_parser("status")
 
-    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run; `exam seal|status|retry|retire`")
+    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run; `exam seal|status|clear`, and for the user `exam retry|retire|discard`")
     p_run.add_argument("action", choices=("status", "stop", "exam"))
-    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "seal", "status", "retry", "retire"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "seal", "status", "clear", "retry", "retire", "discard"))
     p_run.add_argument("slab", nargs="?", default="", help="the part to retire")
 
     p_commit = sub.add_parser("commit")

@@ -49,6 +49,8 @@ LEVEL_NAMES, LEVEL_SOURCE = 1, 2
 MAX_GRADED_RUNS = 3
 CONFIG_SWITCH = "pilot_assist_exam"
 CONFIG_TIMEOUT = "exam_timeout_seconds"
+CONFIG_PYTHON = "exam_python"
+NOT_YET_IN_A_RUN = -1
 USER_COMMAND = "atk pilot-assist exam"
 
 
@@ -111,6 +113,12 @@ def _read_test_files(draft: Path) -> Tuple[Dict[str, str], Dict[str, List[str]],
         repeated = sorted({name for name in names if names.count(name) > 1})
         if repeated:
             problems.append(f"{path.name}: test names used twice in the file: {', '.join(repeated)}")
+        outside = runner.tests_outside_the_plan(source)
+        if outside:
+            problems.append(
+                f"{path.name}: tests must be plain functions or methods of a class named Test...; "
+                f"not under an if, inside a function or in another class: {', '.join(outside)}"
+            )
         files[path.name] = source
         tests[path.name] = names
     if total > MAX_DRAFT_BYTES:
@@ -202,16 +210,20 @@ def seal_draft(project_dir: Path, home: Optional[Path] = None) -> Tuple[bool, st
     requirements.sync(project_dir)
     part, problems = validate_draft(project_dir, sorted(requirements.read_kept(project_dir)))
     if part is None:
-        return False, "exam not sealed:\n" + "\n".join(f"- {problem}" for problem in problems)
+        return False, (
+            "exam not sealed:\n" + "\n".join(f"- {problem}" for problem in problems)
+            + f"\nWrite the corrected files again, or start over with `{USER_COMMAND} clear`, which empties the draft."
+        )
+    exam = seal.read_exam(project_dir, home)  # first: it settles a seal that was cut short
     state = seal.read_state(project_dir, home)
-    exam = seal.read_exam(project_dir, home)
     part["slab"] = part["slab"] or f"part-{len(exam['parts']) + 1}"
     if part["slab"] in state["parts"]:
         return False, (
             f"exam not sealed: a part named {part['slab']} is already sealed, and nothing is removed from "
             'the exam. Give this draft another "slab" name in plan.json and seal again.'
         )
-    part["run"] = _run_number(project_dir)
+    # Sealed before the run was opened: it belongs to the run that grades it first.
+    part["run"] = _run_number(project_dir) if work_record.run_is_open(project_dir) else NOT_YET_IN_A_RUN
     part["sealed_at"] = _now()
     exam["parts"].append(part)
     counts = {category: sum(1 for case in part["plan"]["cases"] if case["category"] == category)
@@ -219,6 +231,7 @@ def seal_draft(project_dir: Path, home: Optional[Path] = None) -> Tuple[bool, st
     state["parts"][part["slab"]] = {
         "feature": part["feature"], "run": part["run"], "sealed_at": part["sealed_at"],
         "cases": len(part["plan"]["cases"]), "categories": counts, "level": 0, "graded_runs": 0,
+        "requirements": sorted({case["requirement"] for case in part["plan"]["cases"]}), "handed_cases": [],
         "cleared": False, "cleared_at_level": None, "paused": False, "retired": False, "hints": [],
     }
     state["interface"] = list(dict.fromkeys(state["interface"] + part["plan"]["interface"]))
@@ -236,8 +249,20 @@ def _label(case: dict) -> str:
     return f"{runner.function_name(case['test_name'])} ({case['description']}; {case['requirement']})"
 
 
-def _hand_over(project_dir: Path, part: dict, failing: List[dict]) -> List[str]:
-    """Copy the failing tests of one part into the project's tests. Returns the files written."""
+def clear_draft(project_dir: Path) -> str:
+    """Empty the draft. The author cannot delete a file in it any other way: no command may name the folder."""
+    shutil.rmtree(Path(project_dir) / DRAFT_RELATIVE, ignore_errors=True)
+    return "exam: the draft is empty."
+
+
+def _hand_over(project_dir: Path, part: dict, entry: dict, fresh: List[dict]) -> List[str]:
+    """Copy the failing tests of one part into the project's tests. Returns the files written.
+
+    A test handed over once stays in the file when a later run hands over
+    others, so the file never loses a test the implementer was given.
+    """
+    entry["handed_cases"] = sorted(set(entry.get("handed_cases", [])) | {case["id"] for case in fresh})
+    failing = [case for case in part["plan"]["cases"] if case["id"] in entry["handed_cases"]]
     written: List[str] = []
     slab = re.sub(r"\W", "_", part["slab"])
     for file_name, source in part["files"].items():
@@ -285,7 +310,7 @@ def _grade_part(project_dir: Path, part: dict, entry: dict, outcomes: dict, deta
     counts = f"{len(fresh)} of {len(cases)} failed in part {part['slab']}"
     told = "; ".join(entry["hints"])
     if entry["level"] >= LEVEL_SOURCE:
-        files = _hand_over(project_dir, part, fresh)
+        files = _hand_over(project_dir, part, entry, fresh)
         entry["handed_over"] = files
         result["output"] = "\n\n".join(
             f"### {runner.function_name(case['test_name'])}\n\n```\n{details.get(runner.case_key(part['slab'], case), '')}\n```"
@@ -320,13 +345,15 @@ def _parts_to_run(exam: dict, state: dict, run_number: int) -> List[dict]:
     return chosen
 
 
-def grade(project_dir: Path, home: Optional[Path] = None, timeout: int = runner.DEFAULT_TIMEOUT_SECONDS) -> dict:
+def grade(
+    project_dir: Path, home: Optional[Path] = None, timeout: int = runner.DEFAULT_TIMEOUT_SECONDS, python: str = "",
+) -> dict:
     """Run the exam once and record the result. Returns {"blocking", "notes", "report"}."""
     project_dir = Path(project_dir)
-    state = seal.read_state(project_dir, home)
     exam = seal.read_exam(project_dir, home)
+    state = seal.read_state(project_dir, home)
     parts = _parts_to_run(exam, state, _run_number(project_dir))
-    outcomes, details = runner.run_parts(project_dir, parts, home, timeout)
+    outcomes, details = runner.run_parts(project_dir, parts, home, timeout, python)
     passed_before = set(state["passed_before"])
     results = [
         _grade_part(project_dir, part, state["parts"][part["slab"]], outcomes, details, passed_before)
@@ -402,6 +429,8 @@ def _write_report(project_dir: Path, state: dict, results: List[dict]) -> str:
 def status(project_dir: Path, home: Optional[Path] = None) -> dict:
     """What may be known about the exam at each part's level. Never a test's source."""
     try:
+        runner.clear_leftovers(project_dir, home)
+        seal.read_exam(project_dir, home)
         state = seal.read_state(project_dir, home)
     except seal.SealBroken as exc:
         return {"sealed": False, "problem": str(exc)}
@@ -442,6 +471,13 @@ def retire(project_dir: Path, slab: str, home: Optional[Path] = None) -> str:
     return f"exam: part {slab} is retired. It stays in the sealed file and is no longer run."
 
 
+def discard(project_dir: Path, home: Optional[Path] = None) -> str:
+    """For the user: throw the whole exam away. The way out when its seal is broken or the project was moved."""
+    seal.discard(project_dir, home)
+    work_record.record(project_dir, "exam_discarded")
+    return "exam: the sealed exam, its key and its state are removed. Run /exam to have a new one written."
+
+
 # --- Precommit ------------------------------------------------------------------------------
 
 
@@ -454,44 +490,78 @@ def _config(project_dir: Path) -> dict:
         return {}
 
 
+def _exam_is_owed(project_dir: Path, listed: Dict[str, dict]) -> bool:
+    """True when this run builds a feature: it has requirements, or ran /requirements, or its plan says "build"."""
+    if listed:
+        return True
+    skills = work_record.summary(project_dir).get("skills_run", [])
+    if "requirements" in skills:
+        return True
+    from pilot_assist_state import read_state as read_plan
+
+    plan = read_plan(project_dir) or {}
+    return "implementation" in skills and plan.get("kind") == "build"
+
+
+def _attach_waiting_parts(project_dir: Path, state: dict, run_number: int, home: Optional[Path]) -> None:
+    """A part sealed before the run was opened joins the run that is about to grade it."""
+    waiting = [entry for entry in state["parts"].values() if entry["run"] == NOT_YET_IN_A_RUN and not entry["retired"]]
+    for entry in waiting:
+        entry["run"] = run_number
+    if waiting:
+        seal.write_state(project_dir, state, home)
+
+
 def precommit_reasons(project_dir: Path, ready_so_far: bool, home: Optional[Path] = None) -> Tuple[List[str], List[str]]:
     """(what blocks this precommit, notes that block nothing). Both empty when no run is going."""
     from pilot_assist_state import run_is_going
 
     project_dir = Path(project_dir)
+    runner.clear_leftovers(project_dir, home)
     if not run_is_going(project_dir):
         return [], []
     config = _config(project_dir)
     if config.get(CONFIG_SWITCH) is False:
         return [], [f'EXAM (non-blocking): the exam is switched off for this project ("{CONFIG_SWITCH}": false in gates.json)']
     try:
-        state = seal.read_state(project_dir, home)
         exam = seal.read_exam(project_dir, home)
+        state = seal.read_state(project_dir, home)
     except seal.SealBroken as exc:
         return [f"exam seal broken: {exc}"], []
     run_number = _run_number(project_dir)
-    for_this_run = [
-        slab for slab, entry in state["parts"].items() if entry["run"] == run_number and not entry["retired"]
-    ]
-    if not for_this_run:
-        import pilot_assist_requirements as requirements
+    _attach_waiting_parts(project_dir, state, run_number, home)
+    of_this_run = [slab for slab, entry in state["parts"].items() if entry["run"] == run_number]
+    for_this_run = [slab for slab in of_this_run if not state["parts"][slab]["retired"]]
+    import pilot_assist_requirements as requirements
 
-        if requirements.read_kept(project_dir):
+    listed = {key: row for key, row in requirements.read_kept(project_dir).items() if not row.get("removed")}
+    if not of_this_run:
+        if _exam_is_owed(project_dir, listed):
             return [
-                "exam missing: this pilot-assist run has a requirement list and no sealed exam, so nothing "
+                "exam missing: this pilot-assist run builds a feature and has no sealed exam, so nothing "
                 "independent has tested the work"
             ], []
         if not _parts_to_run(exam, state, run_number):
             return [], []
+    if for_this_run:
+        examined = {key for slab in for_this_run for key in state["parts"][slab].get("requirements", [])}
+        unexamined = sorted(set(listed) - examined)
+        if unexamined:
+            return [
+                f"exam incomplete: no exam case for {len(unexamined)} of {len(listed)} requirements — "
+                + "; ".join(f"{key} ({listed[key].get('text', '')})" for key in unexamined)
+            ], []
     paused = [slab for slab in for_this_run if state["parts"][slab]["paused"]]
     if paused:
         told = "; ".join(hint for slab in paused for hint in state["parts"][slab]["hints"])
         return [f"exam paused: part {', '.join(paused)} failed {MAX_GRADED_RUNS} graded runs and was not run again — {told}"], []
+    if not _parts_to_run(exam, state, run_number):
+        return [], []
     if not ready_so_far:
         return [], ["EXAM (non-blocking): not run this time, because other reasons already block; it is graded once they are fixed"]
     try:
         timeout = int(config.get(CONFIG_TIMEOUT) or runner.DEFAULT_TIMEOUT_SECONDS)
-        result = grade(project_dir, home, timeout)
+        result = grade(project_dir, home, timeout, str(config.get(CONFIG_PYTHON) or ""))
     except runner.ExamNotRun as exc:
         return [f"exam could not run: {exc}. No graded run was used"], []
     return result["blocking"], result["notes"]

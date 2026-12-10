@@ -35,9 +35,10 @@ Give the author this brief and nothing from your own work on the feature:
 >               "description": "a refund of 10.005 comes back as 10.01"}]}
 >   ```
 >   Every test has exactly one case and every case one test. `requirement` is an ID from `.scratch/pilot-assist/requirements.json`. `interface` lists every name the tests import or call; it is the only part of the exam the builder is shown, so make it complete. `description` says what behaviour must hold, in words the builder can act on without seeing the test.
+> - Every requirement on the list needs at least one case, in this part or one already sealed for this run; precommit blocks and names any that has none. Tests are plain functions or methods of a class named `Test...`.
 > - Every part needs at least one case in each category: **reaches** (the result shows up where the user sees it, not only inside), **sound** (defined relationships hold: more of X scores higher, same input gives the same output), **safe** (what existed before is not damaged), **unhappy** (bad input and failures are handled, not crashed on or silently passed).
 >
-> Then run `python3 <toolkit>/scripts/atk.py pilot-assist exam seal`. It checks the draft, reports mistakes by file and line, seals it and removes the draft. Fix what it reports and seal again. Reply with the seal command's last line and nothing about the tests.
+> Then run `python3 <toolkit>/scripts/atk.py pilot-assist exam seal`. It checks the draft, reports mistakes by file and line, seals it and removes the draft. Fix what it reports by writing the file again and seal again; `atk.py pilot-assist exam clear` empties the draft if a wrong file is in it. Reply with the seal command's last line and nothing about the tests.
 
 ## Step 2 — Confirm and carry on
 
@@ -54,11 +55,11 @@ Precommit grades the exam last, once tests, lint and the requirement comparison 
 | 2 | the failing tests themselves, copied to `tests/exam_revealed/` (they are the project's tests from then on) |
 | 3 | nothing more: the exam is paused and the user decides |
 
-A test that passed before and fails now is a regression: its name is always shown and it does not use up a graded run. The report is written to `pilot-assist-reports/`.
+A test that passed before and fails now is a regression: its name is always shown and it does not use up a graded run. The report is written to `pilot-assist-reports/`. The exam runs with the project's `.venv` Python when there is one; the user can name another with `"exam_python"` in `gates.json`.
 
 ## Never
 
 - Read, list, copy or search `.scratch/pilot-assist/exam-draft/`, `.session/pilot-assist/exam.sealed` or anything under `~/.agent-toolkit/exams/`.
-- Run `atk pilot-assist exam retry` or `retire`. Those are the user's decisions.
+- Run `atk pilot-assist stop`, or `atk pilot-assist exam retry`, `retire` or `discard`. Those are the user's decisions.
 - Weaken or delete a handed-over test to get green. Remove one only when a test of yours already proves the same thing.
 - Seal a second, easier part to replace a failing one. Nothing is removed from the exam.

@@ -129,13 +129,17 @@ def decrypt(key: bytes, sealed: bytes) -> bytes:
 # --- State: kept beside the key, never in the project ---------------------------
 
 
+def read_state_empty() -> dict:
+    return {"digest": "", "parts": {}, "passed_before": [], "interface": [], "history": []}
+
+
 def read_state(project_dir: Path, home: Optional[Path] = None) -> dict:
     """The exam's state; an empty one when no exam was ever sealed for this project."""
     path = store_dir(project_dir, home) / STATE_NAME
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"digest": "", "parts": {}, "passed_before": [], "interface": [], "history": []}
+        return read_state_empty()
     except (OSError, ValueError) as exc:
         raise SealBroken(f"the exam's state could not be read ({exc})") from exc
     if not isinstance(state, dict) or not isinstance(state.get("parts"), dict):
@@ -169,12 +173,18 @@ def read_exam(project_dir: Path, home: Optional[Path] = None) -> dict:
     try:
         sealed = path.read_bytes()
     except FileNotFoundError:
+        if "pending_digest" in state and not state["digest"]:
+            # The very first seal was cut short before its file was written: there is no exam yet.
+            write_state(project_dir, read_state_empty(), home)
+            return {"parts": []}
         raise SealBroken(f"the sealed exam is gone from {SEALED_RELATIVE}") from None
     except OSError as exc:
         raise SealBroken(f"the sealed exam could not be read ({exc})") from exc
     if len(sealed) > MAX_SEALED_BYTES:
         raise SealBroken("the sealed exam is larger than this toolkit writes")
-    if hashlib.sha256(sealed).hexdigest() != state["digest"]:
+    found = hashlib.sha256(sealed).hexdigest()
+    # While a part is being sealed the state names both files: the one there was and the one to come.
+    if found not in (state["digest"], state.get("pending_digest")):
         raise SealBroken("the sealed exam is not the file that was last sealed (replaced or rolled back)")
     plain = decrypt(load_key(project_dir, home), sealed)
     try:
@@ -183,17 +193,43 @@ def read_exam(project_dir: Path, home: Optional[Path] = None) -> dict:
         raise SealBroken(f"the sealed exam opened but does not hold an exam ({exc})") from exc
     if not isinstance(exam, dict) or not isinstance(exam.get("parts"), list):
         raise SealBroken("the sealed exam opened but does not hold an exam")
+    if "pending_digest" in state:
+        _finish_interrupted_seal(project_dir, state, exam, found, home)
     return exam
 
 
+def _finish_interrupted_seal(project_dir: Path, state: dict, exam: dict, found: str, home: Optional[Path]) -> None:
+    """A seal was cut short between its two writes: make the state agree with the file that is there."""
+    in_file = {part.get("slab") for part in exam["parts"]}
+    state["parts"] = {slab: entry for slab, entry in state["parts"].items() if slab in in_file}
+    state["digest"] = found
+    del state["pending_digest"]
+    write_state(project_dir, state, home)
+
+
 def write_exam(project_dir: Path, exam: dict, state: dict, home: Optional[Path] = None) -> None:
-    """Seal ``exam`` and write the state that names the new file, in that order."""
+    """Seal ``exam`` and write the state that names the new file.
+
+    Three writes: the state naming both the old and the new file, the file,
+    then the state naming only the new one. Cut short anywhere, the next read
+    finds a file the state names and settles on it (``_finish_interrupted_seal``).
+    """
     key = load_key(project_dir, home, create=True)
     sealed = encrypt(key, json.dumps(exam, sort_keys=True).encode("utf-8"))
+    state["pending_digest"] = hashlib.sha256(sealed).hexdigest()
+    write_state(project_dir, state, home)
     path = Path(project_dir) / SEALED_RELATIVE
     path.parent.mkdir(parents=True, exist_ok=True)
     draft = path.with_name(path.name + ".new")
     draft.write_bytes(sealed)
     os.replace(draft, path)
-    state["digest"] = hashlib.sha256(sealed).hexdigest()
+    state["digest"] = state.pop("pending_digest")
     write_state(project_dir, state, home)
+
+
+def discard(project_dir: Path, home: Optional[Path] = None) -> None:
+    """For the user: remove the sealed exam, its key and its state. The way out of a broken seal."""
+    import shutil
+
+    (Path(project_dir) / SEALED_RELATIVE).unlink(missing_ok=True)
+    shutil.rmtree(store_dir(project_dir, home), ignore_errors=True)
