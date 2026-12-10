@@ -180,6 +180,19 @@ def _requirement_reasons(project_dir: Path, tests_passed: bool) -> tuple:
     return checked_at_precommit(project_dir, tests_passed)
 
 
+def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: bool) -> tuple:
+    """In a pilot-assist run: the requirement comparison, then the sealed exam.
+
+    The exam is graded last and only when nothing else blocks, because each
+    failed grading shows the agent more of it.
+    """
+    from pilot_assist_exam import checked_at_precommit
+
+    blocking, notes = _requirement_reasons(project_dir, tests_passed)
+    exam_blocking, exam_notes = checked_at_precommit(project_dir, ready_so_far and tests_passed and not blocking)
+    return blocking + exam_blocking, notes + exam_notes
+
+
 def _maybe_spot_check(
     changed_files: list[str],
     mode_name: str,

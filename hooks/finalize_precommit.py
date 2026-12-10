@@ -469,7 +469,7 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
 
     ready = _apply_execution_plan_check(project_dir, ready, reasons)
     integrity_reasons, repaired = _gate_integrity_reasons(project_dir)
-    untested_requirements, compared = checks._requirement_reasons(project_dir, test.passed)
+    untested_requirements, compared = checks._pilot_assist_reasons(project_dir, test.passed, ready and not integrity_reasons)
     ready = ready and not integrity_reasons and not untested_requirements
     reasons.extend(integrity_reasons + repaired + untested_requirements + compared)
 

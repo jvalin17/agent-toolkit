@@ -95,10 +95,35 @@ def _note_commit_for_pilot_assist(project_dir: Path) -> None:
         print(f"atk: could not write the pilot-assist record: {exc}", file=sys.stderr)
 
 
-def cmd_pilot_assist(project_dir: Path, action: str) -> int:
+def cmd_exam(project_dir: Path, action: str, slab: str) -> int:
+    """The sealed exam: seal a draft, show what may be known, and the user's two decisions."""
+    import pilot_assist_exam as exam
+    from pilot_assist_seal import SealBroken
+
+    try:
+        if action == "seal":
+            sealed, message = exam.seal_draft(project_dir)
+            print(message)
+            return 0 if sealed else 1
+        if action == "retry":
+            print(exam.retry(project_dir))
+            return 0
+        if action == "retire":
+            print(exam.retire(project_dir, slab))
+            return 0
+        print(json.dumps(exam.status(project_dir), indent=2))
+        return 0
+    except SealBroken as exc:
+        print(f"exam seal broken: {exc}. Stop and tell the user.", file=sys.stderr)
+        return 1
+
+
+def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", slab: str = "") -> int:
     """For the user: end the open /pilot-assist run where no hook sees what they type."""
     import pilot_assist_record as work_record
 
+    if action == "exam":
+        return cmd_exam(project_dir, exam_action or "status", slab)
     if action == "stop":
         ended = work_record.close_run(project_dir, "the user ended it")
         print("pilot-assist: the run is ended." if ended else "pilot-assist: no run is open.")
@@ -143,8 +168,10 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     sub.add_parser("status")
 
-    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run")
-    p_run.add_argument("action", choices=("status", "stop"))
+    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run; `exam seal|status|retry|retire`")
+    p_run.add_argument("action", choices=("status", "stop", "exam"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "seal", "status", "retry", "retire"))
+    p_run.add_argument("slab", nargs="?", default="", help="the part to retire")
 
     p_commit = sub.add_parser("commit")
     p_commit.add_argument("-m", "--message", required=True)
@@ -164,7 +191,7 @@ def main(argv=None) -> int:
     if args.cmd == "status":
         return cmd_status(project)
     if args.cmd == "pilot-assist":
-        return cmd_pilot_assist(project, args.action)
+        return cmd_pilot_assist(project, args.action, args.exam_action, args.slab)
     if args.cmd == "commit":
         return cmd_commit(project, args.message, args.extra)
     if args.cmd == "push":

@@ -157,8 +157,9 @@ SECRET_FILE_PATTERNS = (
     re.compile(r"(^|/)private\.pem$"),
     re.compile(r"(^|/)flag\.key$"),
     re.compile(r"(^|/)gate-token\.jwt$"),
+    re.compile(r"(^|/)exam\.key$"),
 )
-SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt")
+SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt|exam\.key")
 SECRET_MESSAGE = (
     "G-GATE-1: {name} is secret gate material: the agent may not read, copy or write it. "
     "What to do: leave it alone and carry on without it. Gates are unlocked by running "
@@ -185,6 +186,25 @@ APPROVE_MESSAGE = (
     "G-GATE-2: only the user may approve a gate check finding. "
     "What to do: stop and tell the user what the gate check found. "
     "If they accept it, they run the approve command themselves."
+)
+
+# The pilot-assist exam (hooks/pilot_assist_exam.py). Its draft is written by a
+# separate agent and must not be read back by the one that builds the feature:
+# any agent may write there, none may read it, and no shell command may name it.
+# Granting a paused exam another run, or retiring a part of it, is the user's decision.
+EXAM_DRAFT_PATH = re.compile(r"(^|/)\.scratch/pilot-assist/exam-draft(/|$)")
+EXAM_DRAFT_BASH_REF = re.compile(r"exam-draft")
+EXAM_DRAFT_MESSAGE = (
+    "The exam draft is closed to reading: the agent that builds the feature must not see the exam. "
+    "What to do: if you are writing the exam, write each file whole with the Write tool and seal it with "
+    "`atk pilot-assist exam seal`, which reports any mistake by file and line. Otherwise leave the folder alone; "
+    "`atk pilot-assist exam status` shows what may be known."
+)
+EXAM_USER_COMMAND = re.compile(r"\batk(\.py)?['\"]?\s+(?:--project\s+\S+\s+)?pilot-assist\s+exam\s+(retry|retire)\b")
+EXAM_USER_MESSAGE = (
+    "Only the user may grant a paused exam another run or retire a part of it. "
+    "What to do: stop and tell the user what the exam reported and what you tried. "
+    "If they agree, they run the command themselves."
 )
 
 # --- The toolkit's home folder under another spelling ---------------------------------------
@@ -486,6 +506,8 @@ def _check_edit_tool(file_path: str, state: SessionState) -> Optional[str]:
 def _check_read_tool(file_path: str, state: SessionState) -> Optional[str]:
     if _is_secret_file(file_path):
         return SECRET_MESSAGE.format(name=file_path.rsplit("/", 1)[-1])
+    if EXAM_DRAFT_PATH.search(file_path):
+        return EXAM_DRAFT_MESSAGE
     for spec in PROTECTED_PATHS:
         if spec["read_tool"] == "deny" and _rule_enabled(spec["rule"], state):
             if _path_matches(file_path, spec["marker"], spec["suffix"]):
@@ -499,6 +521,10 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
         return APPROVE_MESSAGE
     if SECRET_BASH_REF.search(command):
         return SECRET_MESSAGE.format(name="the gate key material")
+    if EXAM_USER_COMMAND.search(command):
+        return EXAM_USER_MESSAGE
+    if EXAM_DRAFT_BASH_REF.search(command):
+        return EXAM_DRAFT_MESSAGE
     read_only = _command_is_read_only(command)
     for spec in PROTECTED_PATHS:
         if not _rule_enabled(spec["rule"], state):

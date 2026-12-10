@@ -1,6 +1,6 @@
 # Skills reference
 
-15 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
+16 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
 
 `/pilot-assist <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. Append **`auto`** to any skill to chain without stopping: `/requirements auto my-app`. Protocol: [orchestrator.md](../shared/orchestrator.md).
 
@@ -10,6 +10,7 @@
 | `/explore` | Understand a codebase — recon, architecture, conventions, issues |
 | `/requirements` | Interview in rounds over the frontier (facts looked up, decisions yours), then draft and validate requirements |
 | `/architecture` | Design with trade-offs and user journey |
+| `/exam` | Sealed exam for a `/pilot-assist` build — a separate agent writes tests from the requirements, the builder cannot read them, precommit grades them and shows more after each failed run |
 | `/implementation` | TDD — skeleton → slabs; fix, refactor, demo modes |
 | `/debug_tool` | Hypothesis-driven debugging with reproduction tests |
 | `/assess` | Architecture fitness audit — the architecture depth of `/reviewer`; recorded as `assess` |

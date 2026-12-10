@@ -59,7 +59,7 @@ class TestEverySkillReachesIt:
     def test_every_skill_stub_reaches_the_rules(self):
         """Directly, or through the quick guardrails that point at them."""
         stubs = sorted((ROOT / "skills").glob("*/SKILL.md"))
-        assert len(stubs) == 15
+        assert len(stubs) == 16
         unreached = [
             stub.parent.name for stub in stubs
             if "shared/reply-style.md" not in stub.read_text(encoding="utf-8")

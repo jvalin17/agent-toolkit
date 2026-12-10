@@ -11,12 +11,13 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 
 ## Hard rules
 
-1. **Toolkit skills only.** Invoke exactly these and nothing else: `requirements`, `architecture`, `explore`, `implementation`, `debug_tool`, `verify`, `reviewer`, `evaluate`, `assess`, `precommit`. No third-party skills, no ad-hoc editing between steps, no "I'll just fix this quickly".
+1. **Toolkit skills only.** Invoke exactly these and nothing else: `requirements`, `architecture`, `explore`, `exam`, `implementation`, `debug_tool`, `verify`, `reviewer`, `evaluate`, `assess`, `precommit`. No third-party skills, no ad-hoc editing between steps, no "I'll just fix this quickly".
 2. **Invoke, don't read.** Run each skill through the host mechanism below so its stamp is recorded. A skill you only read did not run, and the gate will say so.
 3. **Push is always behind a fresh `/precommit`** on the committed tree, even when `gates.json` does not require it. While pilot-assist is active the git gate and `atk.py` enforce this on every host.
 4. **Never write** `.gates/`, `reports/` or `gates.json`. Only `finalize_report.py` unlocks a gate. Never lower a threshold to pass.
 5. **Keep the plan current.** Update the state file after every step. The hooks keep their own record of what was done (skills run, files edited, test runs, commits) and you cannot write it. Jumping ahead of the plan (a later step run early, or source edited before the code step) is recorded and shown at precommit; only the strictest mode (`safe`) sends you back to the step. Going back to fix something is not leaving the order. New session or compaction: run `run_function("pilot_assist_status", {"project_dir": "."})` and read the state file, then resume.
 6. **Every requirement needs a test that carries its ID.** Precommit blocks on any requirement without one (see Requirement list).
+7. **A `build` task is graded by a sealed exam you never read.** `/exam` has a separate agent write it before the code. Precommit blocks without one and grades it last (see Sealed exam).
 
 ## Host table
 
@@ -52,13 +53,19 @@ For a `build` task, and whenever `/requirements` ran, once the requirements are 
 
 IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
+## Sealed exam
+
+For a `build` task run `/exam` once the requirement list is written and before any code. A separate agent with the most capable model writes tests from the requirements and seals them; you see only the case counts and the `interface` the tests call (`atk.py pilot-assist exam status`). Do not read the draft or the sealed file.
+
+Precommit grades the exam last, when everything else is green. A failed grading shows more each time: first the failing tests' names and descriptions, then the failing tests themselves in `tests/exam_revealed/`, and after the third the exam is paused and only the user can grant another run. So check your work against every requirement before each `/precommit`. A `fix` task has no exam.
+
 ## Step 1 — Classify and plan the gates
 
 Kind: `fix` (bug, error, crash, broken) · `refactor` · `build` (everything else). Then run `run_function("gate_status", {"project_dir": ".", "skill": "precommit"})` and read `mode` in `gates.json`: together they say what commit and push need (`shared/gate-unlock.md`). Write the full step list into the state file before touching code:
 
 | Kind | Steps |
 |------|-------|
-| build | requirements (skip if `requirements/<slug>.md` already covers it) → architecture (same rule) → explore (existing repo only) → implementation (execution plan → approval → TDD slabs) → verify → precommit → commit → *push stage* |
+| build | requirements (skip if `requirements/<slug>.md` already covers it) → architecture (same rule) → explore (existing repo only) → exam (sealed, written by a separate agent) → implementation (execution plan → approval → TDD slabs) → verify → precommit → commit → *push stage* |
 | fix | debug_tool (failing test → fix → suite green) → precommit → commit → *push stage* |
 | refactor | explore → implementation in refactor mode → precommit → commit → *push stage* |
 

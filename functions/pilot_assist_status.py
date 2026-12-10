@@ -31,5 +31,8 @@ def run(args: Dict[str, Any], toolkit_root: Optional[Path] = None) -> Dict[str, 
         "taken_off_the_list": compared["removed"],
         "problem": compared["problem"],
     }
+    import pilot_assist_exam
+
+    result["exam"] = pilot_assist_exam.status(project)
     result["ok"] = True
     return result

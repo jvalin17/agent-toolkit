@@ -6,6 +6,7 @@
 | requirements | Gather and scope requirements |
 | architecture | Design with trade-offs |
 | explore | Map codebase and conventions |
+| exam | Sealed tests written by a separate agent, graded at precommit |
 | implementation | Build with TDD (stub + modules) |
 | debug_tool | Hypothesis-driven debugging |
 | reviewer | Code / test / runtime review |

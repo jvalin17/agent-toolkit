@@ -46,6 +46,34 @@ PRECOMMIT_FINDINGS = {
     "app_verification": {"status": "done", "notes": "smoke OK"},
     "summary": "All clear.",
 }
+INVOICES_SOURCE = '''def export_csv(rows):
+    lines = ["id,total"] + [f"{row['id']},{row['total']:.2f}" for row in rows]
+    return "\\n".join(lines)
+'''
+EXAM_FOR_THE_EXPORT = '''import pytest
+import invoices
+
+ROWS = [{"id": 7, "total": 12.5}, {"id": 8, "total": 3}]
+
+
+def test_one_row_per_invoice():
+    assert invoices.export_csv(ROWS).splitlines() == ["id,total", "7,12.50", "8,3.00"]
+
+
+def test_totals_keep_two_decimals():
+    assert invoices.export_csv([{"id": 8, "total": 3}]).endswith("8,3.00")
+
+
+def test_the_invoices_are_not_changed():
+    rows = [{"id": 7, "total": 12.5}]
+    invoices.export_csv(rows)
+    assert rows == [{"id": 7, "total": 12.5}]
+
+
+def test_an_invoice_without_a_total_is_refused():
+    with pytest.raises(KeyError):
+        invoices.export_csv([{"id": 9}])
+'''
 TESTS_FOR_ONE_AND_TWO = '''import invoices
 
 
@@ -561,10 +589,35 @@ class TestThroughPrecommitFinalize:
         assert "1 of 3 — REQ-12 (An empty list exports a file with only the header row)" in blocking[0]
         assert "What to do: for each requirement named, write a test that proves it and put its id inside that test" in blocking[0]
 
-    def test_when_every_requirement_has_a_test_precommit_passes_and_the_report_lists_them(self, project):
+    def _seal_an_exam(self, project: Path) -> None:
+        import pilot_assist_exam as exam
+
+        draft = project / exam.DRAFT_RELATIVE
+        draft.mkdir(parents=True)
+        (draft / "test_export.py").write_text(EXAM_FOR_THE_EXPORT)
+        cases = [
+            ("EX-1", "REQ-1", "reaches", "test_one_row_per_invoice", "each invoice is one row under the header"),
+            ("EX-2", "REQ-2", "sound", "test_totals_keep_two_decimals", "a total of 3 is written as 3.00"),
+            ("EX-3", "REQ-1", "safe", "test_the_invoices_are_not_changed", "exporting leaves the invoices as they were"),
+            ("EX-4", "REQ-1", "unhappy", "test_an_invoice_without_a_total_is_refused", "a missing total raises KeyError"),
+        ]
+        (draft / "plan.json").write_text(json.dumps({
+            "feature": "invoice-export", "slab": "export", "interface": ["invoices.export_csv(rows) -> str"],
+            "cases": [
+                {"id": i, "requirement": r, "category": c, "test_file": "test_export.py", "test_name": n, "description": d}
+                for i, r, c, n, d in cases
+            ],
+        }))
+        sealed, message = exam.seal_draft(project)
+        assert sealed, message
+
+    def test_when_every_requirement_has_a_test_and_the_exam_passes_precommit_passes(self, project, tmp_path, monkeypatch):
+        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
         _write_tests(project)
+        (project / "invoices.py").write_text(INVOICES_SOURCE)
+        self._seal_an_exam(project)
 
         exit_code, report = self._finalize(project)
 
@@ -572,6 +625,40 @@ class TestThroughPrecommitFinalize:
         assert (project / ".gates" / "precommit-passed").exists()
         assert "## Notes (not blocking)" in report
         assert "2 of 2 have a test — REQ-1 → tests/test_invoices.py::test_export_writes_one_row_per_invoice" in report
+        assert "EXAM (non-blocking): 4 of 4 passed — export cleared at level 0" in report
+
+    def test_a_failing_exam_blocks_precommit_and_names_what_failed(self, project, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        start_run(project, TASK)
+        _write_list(project, INVOICE_REQUIREMENTS[:2])
+        _write_tests(project)
+        (project / "invoices.py").write_text(INVOICES_SOURCE.replace(":.2f", ""))
+        self._seal_an_exam(project)
+        capsys.readouterr()
+
+        exit_code, _report = self._finalize(project)
+
+        answer = json.loads(capsys.readouterr().out)
+        blocking = [reason for reason in answer["blocking_reasons"] if reason.startswith("exam: ")]
+        assert exit_code == 1 and not (project / ".gates" / "precommit-passed").exists()
+        assert len(blocking) == 1
+        assert "2 of 4 failed in part export (failed graded run 1 of 3)" in blocking[0]
+        assert "test_totals_keep_two_decimals (a total of 3 is written as 3.00; REQ-2)" in blocking[0]
+        assert "What to do: fix the code so the behaviour each named test describes holds" in blocking[0]
+
+    def test_with_requirements_and_no_exam_precommit_is_blocked(self, project, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        start_run(project, TASK)
+        _write_list(project, INVOICE_REQUIREMENTS[:2])
+        _write_tests(project)
+        capsys.readouterr()
+
+        exit_code, _report = self._finalize(project)
+
+        answer = json.loads(capsys.readouterr().out)
+        assert exit_code == 1
+        assert [reason[:13] for reason in answer["blocking_reasons"] if "non-blocking" not in reason] == ["exam missing:"]
+        assert "What to do: run /exam" in answer["blocking_reasons"][0]
 
 
 class TestTheStatusFunctionShowsTheComparison:
