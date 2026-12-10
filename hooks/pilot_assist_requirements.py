@@ -31,19 +31,37 @@ import pilot_assist_record as work_record
 
 AGENT_LIST_RELATIVE = Path(".scratch") / "pilot-assist" / "requirements.json"
 KEPT_LIST_RELATIVE = work_record.KEPT_REQUIREMENTS_RELATIVE
-REQUIREMENT_ID = re.compile(r"^[A-Z][A-Z0-9]{1,11}-[A-Z0-9][A-Za-z0-9]{0,11}$")
+# One fixed shape, so a string that happens to look like an ID ("UTF-8") can never be one.
+REQUIREMENT_ID = re.compile(r"REQ-[A-Z]{0,3}\d{1,4}")
 MAX_REQUIREMENTS = 300
 MAX_TEXT_CHARS = 300
 MAX_TEST_FILE_BYTES = 1_000_000
 GIT_TIMEOUT_SECONDS = 10
-SKIPPED_DIRS = frozenset({
-    ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".tox", ".session", ".gates",
-    ".scratch", "reports",
-})
+# Never searched, whatever git says: the toolkit's own folders and installed packages.
+SKIPPED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".session", ".gates", ".scratch", "reports"})
 PYTHON_TEST = re.compile(r"^(\s*)(?:async\s+)?def\s+(test\w*)\s*\(")
+PYTHON_TEST_CLASS = re.compile(r"^(\s*)class\s+(Test\w*)\b")
 PYTHON_DEF_OR_CLASS = re.compile(r"^(\s*)(?:(?:async\s+)?def|class)\s+\w+")
-# How far above a test a marker or comment may sit and still belong to it.
-LINES_ABOVE_A_TEST = 4
+PYTHON_TEST_FILE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$")
+# How far above a test a comment or decorator may start and still belong to it.
+LINES_ABOVE_A_TEST = 12
+# Where a test starts in the other languages, by file ending. A tag counts on
+# that line, in the comment lines just above it, or after it (inside the test).
+TEST_STARTS = {
+    (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"): re.compile(r"(?<![\w.])(?:it|test)(?:\.\w+)*\s*\("),
+    (".go",): re.compile(r"^\s*func\s+Test\w*\s*\("),
+    (".rs",): re.compile(r"#\[(?:\w+::)?test\b|^\s*(?:async\s+)?fn\s+test\w*"),
+    (".java", ".kt", ".scala"): re.compile(r"@(?:Test|ParameterizedTest)\b"),
+    (".cs",): re.compile(r"\[(?:Fact|Theory|Test|TestMethod)\b"),
+    (".rb",): re.compile(r"^\s*(?:it|specify|test)\s+['\"]|^\s*def\s+test_\w+"),
+    (".php",): re.compile(r"function\s+test\w*\s*\(|@test\b"),
+    (".swift",): re.compile(r"func\s+test\w*\s*\("),
+}
+# Test file names of the other languages that ``strict_mode.is_test_file`` does not know.
+OTHER_TEST_FILE = re.compile(
+    r"(?:_test\.(?:go|rb|rs)|_spec\.rb|\.(?:test|spec)\.[cm]?[jt]sx?|Tests?\.(?:java|kt|scala|cs|php|swift))$|(?:^|/)spec/"
+)
+COMMENT_STARTS = ("//", "#", "/*", "*", "--", "@", "[")
 
 
 def _now() -> str:
@@ -73,10 +91,10 @@ def read_agent_list(project_dir: Path) -> Tuple[Optional[Dict[str, str]], str, s
     for position, row in enumerate(rows, start=1):
         identifier = row.get("id") if isinstance(row, dict) else None
         text = row.get("text") if isinstance(row, dict) else None
-        if not isinstance(identifier, str) or not REQUIREMENT_ID.match(identifier):
+        if not isinstance(identifier, str) or not REQUIREMENT_ID.fullmatch(identifier):
             return None, "", (
                 f"{AGENT_LIST_RELATIVE}: requirement {position} has no usable id "
-                '(capital letters, a dash, then letters or digits, such as "REQ-1")'
+                '(REQ- then a number, such as "REQ-1" or "REQ-12")'
             )
         if not isinstance(text, str) or not text.strip():
             return None, "", f"{AGENT_LIST_RELATIVE}: requirement {identifier} has no text"
@@ -145,65 +163,98 @@ def sync(project_dir: Path) -> Tuple[Dict[str, dict], str]:
     return kept, ""
 
 
-def _candidate_files(project_dir: Path) -> List[str]:
-    """Project files, relative, that git tracks or would track. Falls back to walking the folder."""
+def _git_files(project_dir: Path, *options: str) -> Optional[List[str]]:
     try:
         done = subprocess.run(
-            ["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=project_dir,
+            ["git", "ls-files", "-z", *options], cwd=project_dir,
             capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, check=False,
         )
-        if done.returncode == 0:
-            return [name for name in done.stdout.split("\0") if name]
     except (OSError, subprocess.SubprocessError):
-        pass
+        return None
+    return [name for name in done.stdout.split("\0") if name] if done.returncode == 0 else None
+
+
+def _candidate_files(project_dir: Path) -> Tuple[List[str], List[str]]:
+    """(files git tracks or would track, those among them not yet added to git). Walks the folder without git."""
+    tracked = _git_files(project_dir)
+    untracked = _git_files(project_dir, "-o", "--exclude-standard")
+    if tracked is not None and untracked is not None:
+        return tracked + untracked, untracked
     found = []
     for folder, dirs, files in os.walk(project_dir):
         dirs[:] = [name for name in dirs if name not in SKIPPED_DIRS]
         for name in files:
             found.append((Path(folder) / name).relative_to(project_dir).as_posix())
-    return found
+    return found, []
+
+
+def _test_start(name: str) -> "Optional[re.Pattern[str]]":
+    for endings, pattern in TEST_STARTS.items():
+        if name.endswith(endings):
+            return pattern
+    return None
+
+
+def is_test_code(name: str) -> bool:
+    """True for a file the test runner would run: test code, not a note or data file kept beside the tests."""
+    from strict_mode import is_test_file
+
+    if SKIPPED_DIRS.intersection(Path(name).parts):
+        return False
+    if name.endswith(".py"):
+        return bool(PYTHON_TEST_FILE.search(name))  # the names pytest and unittest collect
+    return _test_start(name) is not None and bool(is_test_file("/" + name) or OTHER_TEST_FILE.search(name))
 
 
 def test_files(project_dir: Path) -> List[str]:
-    from strict_mode import is_test_file
-
-    return sorted(
-        name for name in _candidate_files(project_dir)
-        if is_test_file("/" + name) and not SKIPPED_DIRS.intersection(Path(name).parts)
-    )
+    return sorted(name for name in _candidate_files(project_dir)[0] if is_test_code(name))
 
 
 def _python_test_at(lines: List[str], index: int) -> str:
-    """The test function a tag on this line belongs to; "" when it belongs to none.
+    """The test a tag on this line belongs to; "" when it belongs to none.
 
-    Inside a test's body, or on a comment or decorator just above one. A tag in
-    a module docstring or a helper covers nothing: one line could otherwise
-    claim every requirement.
+    Inside a test's body (also in a helper defined inside the test), inside a
+    ``Test…`` class, or in the comment and decorator lines directly above a
+    test or test class. A tag in a module docstring, a constant or a helper
+    outside any test covers nothing: one line could otherwise claim every
+    requirement.
     """
+    # A comment or decorator directly above a test belongs to that test, before anything that encloses it.
+    if lines[index].lstrip().startswith(("#", "@")):
+        depth = 0
+        for below in range(index, min(index + 1 + LINES_ABOVE_A_TEST, len(lines))):
+            line = lines[below]
+            if below > index and depth <= 0:
+                test = PYTHON_TEST.match(line) or PYTHON_TEST_CLASS.match(line)
+                if test:
+                    return test.group(2)
+                if not line.lstrip().startswith(("#", "@")):
+                    break  # a blank line or code ends the block above the test
+            depth += line.count("(") + line.count("[") - line.count(")") - line.count("]")  # a decorator over several lines
     indent = len(lines[index]) - len(lines[index].lstrip())
     for above in range(index, -1, -1):
         match = PYTHON_DEF_OR_CLASS.match(lines[above])
-        if not match:
-            continue
-        if above != index and len(match.group(1)) >= indent:
-            continue  # a sibling or something nested deeper: keep looking for what encloses the tag
-        test = PYTHON_TEST.match(lines[above])
+        if not match or (above != index and len(match.group(1)) >= indent):
+            continue  # not a definition, or a sibling: keep looking for what encloses the tag
+        test = PYTHON_TEST.match(lines[above]) or PYTHON_TEST_CLASS.match(lines[above])
         if test:
             return test.group(2)
-        break
-    if not lines[index].lstrip().startswith(("#", "@")):
-        return ""  # only a comment or a decorator can belong to the test below it
-    for below in range(index + 1, min(index + 1 + LINES_ABOVE_A_TEST, len(lines))):
-        test = PYTHON_TEST.match(lines[below])
-        if test:
-            return test.group(2)
-        if not lines[below].lstrip().startswith(("#", "@")):
-            break  # a blank line or code ends the block above the test
+        indent = len(match.group(1))  # a helper or a plain class: look at what encloses that
+        if indent == 0:
+            break
     return ""
 
 
-def _tag(identifier: str) -> "re.Pattern[str]":
-    return re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(identifier) + r"(?![A-Za-z0-9_-])")
+def _other_test_at(lines: List[str], index: int, starts: "re.Pattern[str]") -> bool:
+    """True when the tag on this line is at a test: on its first line, just above it, or after it has started."""
+    if any(starts.search(lines[above]) for above in range(index, -1, -1)):
+        return True
+    for below in range(index + 1, min(index + 1 + LINES_ABOVE_A_TEST, len(lines))):
+        if starts.search(lines[below]):
+            return True
+        if not lines[below].lstrip().startswith(COMMENT_STARTS):
+            break
+    return False
 
 
 def find_tests(project_dir: Path, identifiers: List[str]) -> Dict[str, List[str]]:
@@ -211,30 +262,42 @@ def find_tests(project_dir: Path, identifiers: List[str]) -> Dict[str, List[str]
     found: Dict[str, List[str]] = {identifier: [] for identifier in identifiers}
     if not identifiers:
         return found
-    tags = {identifier: _tag(identifier) for identifier in identifiers}
+    # One pattern for every ID: the cost of a line does not grow with the length of the list.
+    tags = re.compile(
+        r"(?<![A-Za-z0-9_-])(" + "|".join(re.escape(identifier) for identifier in sorted(identifiers, key=len, reverse=True))
+        + r")(?![A-Za-z0-9_-])"
+    )
     for name in test_files(project_dir):
         path = Path(project_dir) / name
         try:
             if path.stat().st_size > MAX_TEST_FILE_BYTES:
                 continue
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        is_python = name.endswith(".py")
+        if "REQ-" not in text:
+            continue
+        lines = text.splitlines()
+        starts = None if name.endswith(".py") else _test_start(name)
         for index, line in enumerate(lines):
-            if "-" not in line:
+            if "REQ-" not in line:
                 continue
-            for identifier, tag in tags.items():
-                if not tag.search(line):
-                    continue
-                if is_python:
+            for identifier in set(tags.findall(line)):
+                if starts is None:
                     test = _python_test_at(lines, index)
                     where = f"{name}::{test}" if test else ""
                 else:
-                    where = f"{name}:{index + 1}"
+                    where = f"{name}:{index + 1}" if _other_test_at(lines, index, starts) else ""
                 if where and where not in found[identifier]:
                     found[identifier].append(where)
     return found
+
+
+def not_in_git(project_dir: Path, places: List[str]) -> List[str]:
+    """Among the files these tests are in, those git does not track yet: they would be left out of the commit."""
+    untracked = set(_candidate_files(project_dir)[1])
+    files = sorted({place.split("::")[0] if "::" in place else place.rsplit(":", 1)[0] for place in places})
+    return [name for name in files if name in untracked]
 
 
 def compare(project_dir: Path) -> dict:
@@ -281,6 +344,12 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
     if result["covered"]:
         names = "; ".join(f"{key} → {', '.join(where[:3])}" for key, where in result["covered"].items())
         notes.append(f"REQUIREMENTS (non-blocking): {len(result['covered'])} of {listed} have a test — {names}")
+    waiting = not_in_git(project_dir, [place for places in result["covered"].values() for place in places])
+    if waiting:
+        notes.append(
+            "REQUIREMENTS (non-blocking): these test files are not in git yet, add them to the commit — "
+            + ", ".join(waiting)
+        )
     if result["removed"]:
         names = "; ".join(f"{key} ({text})" for key, text in result["removed"].items())
         notes.append(f"REQUIREMENTS (non-blocking): taken off the list during the run, tell the user — {names}")

@@ -169,23 +169,37 @@ def planned_step(project_dir: Path) -> str:
     return current_step(state)[2]
 
 
-def out_of_order(project_dir: Path, skill: str = "", edited_file: str = "") -> Optional[Tuple[str, str]]:
-    """(what was done, the planned step) when this skill run or source edit is not the planned step.
+def _steps_ahead(project_dir: Path) -> List[str]:
+    """Names of the planned steps that come after the current one."""
+    state = read_state(project_dir)
+    if not state or state.get("status") not in ACTIVE_STATUSES:
+        return []
+    names = [str(step.get("name", "")) if isinstance(step, dict) else "" for step in state["steps"]]
+    return names[current_step(state)[0]:]
 
-    None when it is in order, when there is no plan to compare with, or when
-    the file is not source code. Test files count as source: writing tests is
-    the implementation step's work.
+
+def out_of_order(project_dir: Path, skill: str = "", edited_file: str = "") -> Optional[Tuple[str, str]]:
+    """(what was done, the planned step) when the agent has jumped ahead of its plan. None otherwise.
+
+    Two things count. A skill that is a later step of the plan, run while an
+    earlier step is not done. And a source edit made before the plan has
+    reached its code step. Going back is not leaving the order: re-running an
+    earlier step, a helper skill the plan does not list, or fixing code at the
+    verify or precommit step is ordinary work.
     """
     step = planned_step(project_dir)
     if not step:
         return None
+    ahead = _steps_ahead(project_dir)
     if skill:
-        if skill == step or skill in NOT_A_STEP:
+        if skill == step or skill in NOT_A_STEP or skill not in ahead:
             return None
         return f"ran /{skill}", step
     if edited_file:
         parts = Path(edited_file).parts
-        if step in CODE_STEPS or edited_file.endswith(NOT_SOURCE_SUFFIXES) or NOT_SOURCE_FOLDERS.intersection(parts):
+        if step in CODE_STEPS or not CODE_STEPS.intersection(ahead):
+            return None
+        if edited_file.endswith(NOT_SOURCE_SUFFIXES) or NOT_SOURCE_FOLDERS.intersection(parts):
             return None
         return f"edited {edited_file}", step
     return None

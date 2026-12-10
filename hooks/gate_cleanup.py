@@ -112,8 +112,11 @@ def _record_commit(project_dir: Path) -> None:
 
 def _close_work_record(project_dir: Path) -> None:
     import pilot_assist_record as work_record
+    from pilot_assist_state import is_active
 
-    work_record.close_run(project_dir, "a commit went through the gate with nothing found")
+    # While the agent's plan still has steps to do, the same run carries on after the commit.
+    if not is_active(project_dir):
+        work_record.close_run(project_dir, "a commit went through the gate with nothing found")
 
 
 def _note_gated_commit(project_dir: Path) -> None:
@@ -135,10 +138,12 @@ def _note_gated_commit(project_dir: Path) -> None:
         made_commits = gate_integrity.record_gate_pass(project_dir)
         if made_commits:
             _record_commit(project_dir)
-        if not gate_integrity.run_is_active(project_dir):
-            return
-        if made_commits and not detect(project_dir):
-            gate_integrity.close_baseline(project_dir)
+        clean = True
+        if gate_integrity.run_is_active(project_dir):
+            clean = not detect(project_dir)
+            if made_commits and clean:
+                gate_integrity.close_baseline(project_dir)
+        if made_commits and clean:
             _close_work_record(project_dir)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")

@@ -452,11 +452,9 @@ def _get_role_advisory(project_dir: Path, config: dict) -> str:
 def _start_pilot_assist_run(prompt: str, project_dir: Path) -> None:
     """Open the work record when the user's prompt invokes /pilot-assist. Bookkeeping: never blocks."""
     try:
-        from pilot_assist_record import invoked_task, start_run
+        from pilot_assist_record import handle_prompt
 
-        task = invoked_task(prompt)
-        if task is not None:
-            start_run(project_dir, task, source="prompt")
+        handle_prompt(project_dir, prompt)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not stop the prompt
         sys.stderr.write(f"route_to_skill: could not start the pilot-assist record: {exc}\n")
 

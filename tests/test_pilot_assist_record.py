@@ -17,6 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 import gate_integrity
 import pilot_assist_record as work_record
@@ -25,7 +26,7 @@ from gate_cleanup import run_gate_cleanup
 from gate_hook import _required_skills_for_action, load_gate_config
 from path_protection import check_protected_paths
 from pilot_assist_record import (
-    RECORD_RELATIVE, RUN_RELATIVE, close_run, invoked_task, is_test_command, read_record, record_edit,
+    PREVIOUS_RECORD_RELATIVE, RECORD_RELATIVE, RUN_RELATIVE, close_run, invoked_task, is_test_command, read_record, record_edit,
     run_is_open, start_run, summary,
 )
 from pilot_assist_state import run_is_going, state_path
@@ -138,16 +139,85 @@ class TestTheRunIsStartedByAHook:
         assert run_is_open(project) is False
         assert not (project / RECORD_RELATIVE).exists()
 
-    def test_invoking_it_again_keeps_the_run_and_notes_a_new_task(self, project):
+    @pytest.mark.parametrize("source", ["skill", "stamp", "plan"])
+    def test_the_agent_invoking_it_again_keeps_the_run_and_notes_the_new_task(self, project, source):
         start_run(project, TASK)
         record_edit(project, str(project / "src" / "invoices.py"))
 
-        start_run(project, TASK)
-        start_run(project, "also export to Excel", source="prompt")
+        start_run(project, TASK, source=source)
+        start_run(project, "", source=source)
+        start_run(project, "also export to Excel", source=source)
 
         assert _events(project) == ["run_started", "edit", "invoked_again"]
         assert read_record(project)[-1]["task"] == "also export to Excel"
         assert summary(project)["run"]["task"] == TASK
+
+    def test_the_user_typing_a_new_task_ends_the_old_run_and_starts_a_new_one(self, project):
+        """Found in review: a new task typed over an open run used to keep the old task and its list."""
+        run_route_to_skill(_prompt(f"/pilot-assist {TASK}"), project)
+        record_edit(project, str(project / "src" / "invoices.py"))
+
+        run_route_to_skill(_prompt("/pilot-assist add an Excel export"), project)
+
+        assert summary(project)["run"]["task"] == "add an Excel export"
+        assert _events(project) == ["run_started"]
+        assert read_record(project)[0]["run"] == 2
+        previous = [json.loads(line)["event"] for line in (project / PREVIOUS_RECORD_RELATIVE).read_text().splitlines()]
+        assert previous == ["run_started", "edit", "run_closed"]
+
+    def test_the_user_typing_the_same_task_again_keeps_the_run(self, project):
+        run_route_to_skill(_prompt(f"/pilot-assist {TASK}"), project)
+        record_edit(project, str(project / "src" / "invoices.py"))
+
+        run_route_to_skill(_prompt(f"/pilot-assist {TASK}"), project)
+
+        assert _events(project) == ["run_started", "edit"]
+
+    @pytest.mark.parametrize("word", ["stop", "Stop", "end"])
+    def test_the_user_can_end_the_run_by_typing_stop(self, project, word):
+        run_route_to_skill(_prompt(f"/pilot-assist {TASK}"), project)
+
+        run_route_to_skill(_prompt(f"/pilot-assist {word}"), project)
+
+        assert run_is_open(project) is False
+        assert read_record(project)[-1]["reason"] == "the user ended it"
+
+    def test_typing_stop_with_no_run_open_starts_nothing(self, project):
+        run_route_to_skill(_prompt("/pilot-assist stop"), project)
+
+        assert not (project / RUN_RELATIVE).exists()
+
+    def test_a_run_nothing_was_written_to_for_a_week_is_closed_when_next_looked_at(self, project):
+        """Found in review: an abandoned run stayed open for good, so every later push needed precommit."""
+        start_run(project, TASK)
+        long_ago = time.time() - 8 * 24 * 3600
+        os.utime(project / RECORD_RELATIVE, (long_ago, long_ago))
+
+        assert run_is_open(project) is False
+        assert run_is_going(project) is False
+        assert read_record(project)[-1]["reason"] == "nothing was recorded for a week"
+        assert record_edit(project, "src/invoices.py") is False
+
+    def test_a_run_written_to_six_days_ago_is_still_open(self, project):
+        start_run(project, TASK)
+        recent = time.time() - 6 * 24 * 3600
+        os.utime(project / RECORD_RELATIVE, (recent, recent))
+
+        assert run_is_open(project) is True
+
+    def test_a_new_run_starts_with_an_empty_record_however_big_the_last_one_was(self, project, monkeypatch):
+        """Found in review: past the size limit a new run could not be written and the old run was read instead."""
+        start_run(project, TASK)
+        monkeypatch.setattr(work_record, "MAX_RECORD_BYTES", 150)
+        for _ in range(5):
+            record_edit(project, "src/invoices.py")
+        close_run(project, "done")
+
+        assert start_run(project, "add an Excel export", source="prompt") is True
+
+        assert _events(project) == ["run_started"]
+        assert summary(project)["run"]["task"] == "add an Excel export"
+        assert summary(project)["source_files_edited"] == []
 
     def test_a_run_opened_by_a_hook_counts_as_going_for_the_gates(self, project):
         config = load_gate_config(project)
@@ -219,12 +289,31 @@ class TestWhatTheHooksWriteDown:
         ("pytest", True), ("python3 -m pytest tests/ -q", True), ("go test ./...", True), ("cargo test --all", True),
         ("npm test", True), ("yarn test", True), ("make test", True), ("./run-checks.sh", False),
         ("cat pytest.ini", False), ("pip install pytest-cov", False), ("echo latest", False), ("git log --grep=jest-config", False),
+        # found in review: missed
+        (".venv/bin/pytest -q", True), ("./gradlew test", True), ("mvn clean test", True), ("python manage.py test billing", True),
+        ("CI=1 npx jest --ci", True), ("cd web && npm run test:unit", True), ("poetry run pytest", True),
+        # found in review: wrongly counted
+        ("pip install pytest", False), ("grep -rn pytest .", False), ("git commit -m 'fix jest config'", False),
+        ("npm run build", False), ("python3 scripts/report.py", False), ("go build ./...", False),
     ])
     def test_which_commands_count_as_a_test_run(self, command, expected):
         assert is_test_command(command) is expected
 
-    def test_the_projects_own_test_command_counts(self):
-        assert is_test_command("./run-checks.sh --fast", configured="./run-checks.sh") is True
+    def test_the_projects_own_test_command_is_recorded_as_a_test_run(self, project):
+        config = json.loads((project / "gates.json").read_text())
+        (project / "gates.json").write_text(json.dumps({**config, "test_command": "./run-checks.sh"}))
+        start_run(project, TASK)
+
+        handle_post_tool_use(_state(), "ok", tool_name="Bash", command="./run-checks.sh --fast")
+
+        assert [entry["command"] for entry in read_record(project) if entry["event"] == "test_run"] == ["./run-checks.sh --fast"]
+
+    def test_a_test_command_of_true_does_not_make_every_command_a_test_run(self, project):
+        start_run(project, TASK)
+
+        handle_post_tool_use(_state(), "ok", tool_name="Bash", command="echo true && ls")
+
+        assert summary(project)["test_commands_run"] == 0
 
 
 class TestCommitsAndTheEndOfARun:
@@ -248,18 +337,43 @@ class TestCommitsAndTheEndOfARun:
         assert _events(project)[-2:] == ["commit", "run_closed"]
         assert run_is_going(project) is False
 
-    def test_work_after_the_commit_is_recorded_again_when_the_agents_plan_says_it_carries_on(self, project):
-        start_run(project, TASK)
-        close_run(project, "a commit went through the gate with nothing found")
+    def _plan(self, project: Path, status: str = "running") -> None:
         plan = state_path(project)
-        plan.parent.mkdir(parents=True)
-        plan.write_text(json.dumps({"task": TASK, "status": "running", "steps": [{"name": "verify", "status": "pending"}]}))
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        plan.write_text(json.dumps({"task": TASK, "status": status, "steps": [{"name": "verify", "status": "pending"}]}))
+
+    def test_a_gated_commit_does_not_close_the_run_while_the_agents_plan_has_steps_left(self, project):
+        """Found in review: an early commit closed the run, and the work after it was no longer compared."""
+        start_run(project, TASK)
+        self._plan(project)
+        gate_integrity.ensure_baseline(project)
+        record_edit(project, "src/invoices.py")
+
+        commit = self._gated_commit(project, "WIP: skeleton")
+        record_edit(project, "src/totals.py")
+
+        result = summary(project)
+        assert result["run"]["status"] == "open"
+        assert result["commits"] == [f"{commit[:7]} WIP: skeleton"]
+        assert result["source_files_edited"] == ["src/invoices.py", "src/totals.py"]  # work before the commit is kept
+        assert _events(project).count("run_started") == 1
+
+    def test_the_run_closes_at_the_commit_once_the_plan_is_complete(self, project):
+        start_run(project, TASK)
+        self._plan(project, status="complete")
+        gate_integrity.ensure_baseline(project)
+
+        self._gated_commit(project, "Export invoices as CSV")
+
+        assert summary(project)["run"]["status"] == "closed"
+
+    def test_a_plan_the_agent_wrote_opens_a_run_when_no_hook_saw_the_invocation(self, project):
+        self._plan(project)
 
         assert record_edit(project, "src/invoices.py") is True
 
         entries = read_record(project)
-        assert [(entry["event"], entry.get("source")) for entry in entries] == [("run_started", "carried_on"), ("edit", None)]
-        assert entries[0]["run"] == 2
+        assert [(entry["event"], entry.get("source")) for entry in entries] == [("run_started", "plan"), ("edit", None)]
 
     def test_work_after_the_commit_is_not_recorded_when_nothing_says_the_run_carries_on(self, project):
         start_run(project, TASK)
@@ -267,6 +381,44 @@ class TestCommitsAndTheEndOfARun:
 
         assert record_edit(project, "src/invoices.py") is False
         assert _events(project) == ["run_started", "run_closed"]
+
+
+class TestToolsWithoutHooks:
+    def test_a_commit_through_the_command_line_gate_is_recorded_and_ends_the_run(self, project):
+        import atk
+
+        start_run(project, TASK)
+        (project / "src" / "invoices.py").write_text("def export_csv(rows):\n    return 'id,total'\n")
+        _git(project, "add", "-A")
+        _git(project, *GIT_IDENTITY, "commit", "-q", "-m", "Export invoices as CSV")
+
+        atk._note_commit_for_pilot_assist(project)
+
+        result = summary(project)
+        assert result["commits"] == [f"{_git(project, 'rev-parse', 'HEAD')[:7]} Export invoices as CSV"]
+        assert result["run"]["status"] == "closed"
+
+    def test_the_user_can_end_the_run_from_the_command_line(self, project, capsys):
+        import atk
+
+        start_run(project, TASK)
+
+        assert atk.main(["--project", str(project), "pilot-assist", "stop"]) == 0
+        assert atk.main(["--project", str(project), "pilot-assist", "stop"]) == 0
+
+        assert capsys.readouterr().out.splitlines() == ["pilot-assist: the run is ended.", "pilot-assist: no run is open."]
+        assert run_is_open(project) is False
+
+    def test_in_developer_mode_a_stamp_call_records_nothing(self, project, monkeypatch):
+        """Found in review: the stamp call had no developer-mode check and opened a run in the toolkit's own repo."""
+        import skill_pull
+
+        monkeypatch.setenv("AGENT_TOOLKIT_DEV", "1")
+        monkeypatch.setattr("dev_mode.is_on", lambda hook_file, environ=None, cwd=None: True)
+
+        skill_pull._record_for_pilot_assist(project, "pilot-assist")
+
+        assert not (project / ".session").exists()
 
 
 class TestTheAgentReadsItAndCannotWriteIt:

@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -77,7 +78,33 @@ def cmd_commit(project_dir: Path, message: str, extra: list) -> int:
         )
         return 1
     args = ["git", "commit", "-m", message] + extra
-    return subprocess.call(args, cwd=str(project_dir))
+    code = subprocess.call(args, cwd=str(project_dir))
+    if code == 0:
+        _note_commit_for_pilot_assist(project_dir)
+    return code
+
+
+def _note_commit_for_pilot_assist(project_dir: Path) -> None:
+    """On a tool with no hooks this command is where a commit is seen: record it, and end the run as a hook would."""
+    try:
+        import gate_cleanup
+
+        gate_cleanup._record_commit(project_dir)
+        gate_cleanup._close_work_record(project_dir)
+    except Exception as exc:  # noqa: BLE001 — bookkeeping must not fail a commit that was made
+        print(f"atk: could not write the pilot-assist record: {exc}", file=sys.stderr)
+
+
+def cmd_pilot_assist(project_dir: Path, action: str) -> int:
+    """For the user: end the open /pilot-assist run where no hook sees what they type."""
+    import pilot_assist_record as work_record
+
+    if action == "stop":
+        ended = work_record.close_run(project_dir, "the user ended it")
+        print("pilot-assist: the run is ended." if ended else "pilot-assist: no run is open.")
+        return 0
+    print(json.dumps(work_record.summary(project_dir), indent=2))
+    return 0
 
 
 def cmd_push(project_dir: Path, extra: list) -> int:
@@ -116,6 +143,9 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     sub.add_parser("status")
 
+    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run")
+    p_run.add_argument("action", choices=("status", "stop"))
+
     p_commit = sub.add_parser("commit")
     p_commit.add_argument("-m", "--message", required=True)
     p_commit.add_argument("extra", nargs="*", default=[])
@@ -133,6 +163,8 @@ def main(argv=None) -> int:
         return cmd_doctor(project)
     if args.cmd == "status":
         return cmd_status(project)
+    if args.cmd == "pilot-assist":
+        return cmd_pilot_assist(project, args.action)
     if args.cmd == "commit":
         return cmd_commit(project, args.message, args.extra)
     if args.cmd == "push":

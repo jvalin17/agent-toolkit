@@ -33,11 +33,42 @@ MAX_FIELD_CHARS = 300
 
 # `/pilot-assist <task>` as the user types it, with or without the plugin prefix.
 INVOCATION = re.compile(r"^\s*/(?:agent-toolkit:)?pilot-assist(?![\w-])[ \t]*(.*)", re.DOTALL)
-TEST_COMMAND = re.compile(
-    r"(?<![\w./-])(?:pytest|py\.test|unittest|jest|vitest|mocha|rspec|phpunit|tox|nox"
-    r"|(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test|go\s+test|cargo\s+test|mvn\s+\S*test|gradle\w*\s+\S*test"
-    r"|dotnet\s+test|make\s+test)(?![\w.-])"
-)
+STOP_WORDS = frozenset({"stop", "end", "abandon"})
+# A run nothing has been written to for this long is over: it is closed the next time it is looked at.
+STALE_AFTER_SECONDS = 7 * 24 * 3600
+PREVIOUS_RECORD_RELATIVE = RECORD_DIR / "work.previous.jsonl"
+
+TEST_PROGRAMS = frozenset({"pytest", "py.test", "jest", "vitest", "mocha", "rspec", "phpunit", "tox", "nox"})
+PACKAGE_RUNNERS = frozenset({"npm", "yarn", "pnpm", "bun"})
+RUNS_A_PROGRAM = frozenset({"npx", "bunx", "poetry", "pipenv", "uv", "hatch", "pdm", "bundle", "run", "exec", "time", "env"})
+PYTHON = re.compile(r"^(?:python|pypy)[\d.]*$")
+ENV_ASSIGNMENT = re.compile(r"^\w+=")
+COMMAND_SEPARATOR = re.compile(r"&&|\|\||[;|\n]")
+
+
+def _is_test_segment(segment: str) -> bool:
+    words = [word.strip("'\"") for word in segment.split()]
+    while words and (ENV_ASSIGNMENT.match(words[0]) or words[0].rsplit("/", 1)[-1] in RUNS_A_PROGRAM):
+        words = words[1:]
+    if not words:
+        return False
+    program, rest = words[0].rsplit("/", 1)[-1], words[1:]
+    plain = [word for word in rest if not word.startswith("-")]
+    if program in TEST_PROGRAMS:
+        return True
+    if PYTHON.match(program):
+        if "-m" in rest:
+            module = rest[rest.index("-m") + 1] if rest.index("-m") + 1 < len(rest) else ""
+            return module in ("pytest", "unittest", "tox", "nox")
+        return len(plain) >= 2 and plain[0].endswith("manage.py") and plain[1] == "test"
+    if program in PACKAGE_RUNNERS:
+        script = plain[1] if plain[:1] == ["run"] and len(plain) > 1 else (plain[0] if plain else "")
+        return script == "test" or script.startswith("test:")
+    if program in ("go", "cargo", "dotnet", "make", "swift", "mix", "rake", "sbt"):
+        return bool(plain) and plain[0] in ("test", "spec")
+    if program in ("mvn", "mvnw", "gradle", "gradlew"):
+        return any(word in ("test", "verify", "check") or word.endswith(":test") for word in plain)
+    return False
 
 
 def _now() -> str:
@@ -56,10 +87,15 @@ def invoked_task(prompt: str) -> Optional[str]:
 
 
 def is_test_command(command: str, configured: str = "") -> bool:
+    """True when the command runs tests: decided by the program run, not by a word in the line.
+
+    ``configured`` is the project's own test command from gates.json.
+    """
     command = command or ""
-    if configured and configured.strip() and configured.strip() in command:
+    configured = (configured or "").strip()
+    if configured and configured not in ("true", ":") and configured in command:
         return True
-    return bool(TEST_COMMAND.search(command))
+    return any(_is_test_segment(segment) for segment in COMMAND_SEPARATOR.split(command))
 
 
 def _read_run(project_dir: Path) -> Optional[dict]:
@@ -70,16 +106,33 @@ def _read_run(project_dir: Path) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
+def _last_activity(project_dir: Path, run: dict) -> float:
+    try:
+        return (Path(project_dir) / RECORD_RELATIVE).stat().st_mtime
+    except OSError:
+        pass
+    try:
+        return time.mktime(time.strptime(str(run.get("started_at", "")), "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+    except ValueError:
+        return 0.0
+
+
 def run_is_open(project_dir: Path) -> bool:
+    """True while a run is open. A run nothing was written to for a week is closed here and is not open."""
     run = _read_run(project_dir)
-    return bool(run) and run.get("status") == STATUS_OPEN
+    if not run or run.get("status") != STATUS_OPEN:
+        return False
+    if time.time() - _last_activity(project_dir, run) > STALE_AFTER_SECONDS:
+        close_run(project_dir, "nothing was recorded for a week")
+        return False
+    return True
 
 
 def _append(project_dir: Path, entry: dict) -> bool:
     path = Path(project_dir) / RECORD_RELATIVE
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_file() and path.stat().st_size > MAX_RECORD_BYTES:
+        if entry.get("event") != "run_closed" and path.is_file() and path.stat().st_size > MAX_RECORD_BYTES:
             return False
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
@@ -98,32 +151,56 @@ def _write_run(project_dir: Path, run: dict) -> bool:
         return False
 
 
+def _begin_new_record(project_dir: Path) -> None:
+    """A new run starts with an empty requirement list and an empty record; the last record is kept beside it."""
+    for relative in (KEPT_REQUIREMENTS_RELATIVE,):
+        try:
+            (Path(project_dir) / relative).unlink()
+        except OSError:
+            pass
+    try:
+        (Path(project_dir) / RECORD_RELATIVE).replace(Path(project_dir) / PREVIOUS_RECORD_RELATIVE)
+    except OSError:
+        pass
+
+
 def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool:
     """Open a run, or note that /pilot-assist was invoked again while one is open.
 
     ``source`` says which hook saw it: the user's prompt, the Skill tool, a
-    stamp from a tool without a Skill hook, or a run carried on after a commit.
+    stamp from a tool without a Skill hook, or the agent's own plan. Only the
+    user's prompt can replace an open run with a new one: the agent invoking
+    the skill again must not be a way to empty the requirement list.
     Returns True when the record was written.
     """
     try:
         task = _clip(task)
         run = _read_run(project_dir)
-        if run and run.get("status") == STATUS_OPEN:
-            if task and task != run.get("task"):
+        if run and run.get("status") == STATUS_OPEN and run_is_open(project_dir):
+            if not task or task == run.get("task"):
+                return True
+            if source != "prompt":
                 return _append(project_dir, {"at": _now(), "event": "invoked_again", "task": task, "source": source})
-            return True
+            close_run(project_dir, "the user started a new task")
+            run = _read_run(project_dir)
         number = int((run or {}).get("number", 0)) + 1
-        if source != "carried_on":
-            # A new invocation is a new piece of work: it starts with an empty requirement list.
-            try:
-                (Path(project_dir) / KEPT_REQUIREMENTS_RELATIVE).unlink()
-            except OSError:
-                pass
+        _begin_new_record(project_dir)
         if not _write_run(project_dir, {"status": STATUS_OPEN, "task": task, "started_at": _now(), "number": number}):
             return False
         return _append(project_dir, {"at": _now(), "event": "run_started", "task": task, "source": source, "run": number})
     except Exception:  # noqa: BLE001 — recording must never break the hook that calls it
         return False
+
+
+def handle_prompt(project_dir: Path, prompt: str) -> None:
+    """What the user typed: `/pilot-assist <task>` opens a run, `/pilot-assist stop` ends the open one."""
+    task = invoked_task(prompt)
+    if task is None:
+        return
+    if task.lower() in STOP_WORDS:
+        close_run(project_dir, "the user ended it")
+    else:
+        start_run(project_dir, task, source="prompt")
 
 
 def close_run(project_dir: Path, reason: str) -> bool:
@@ -138,20 +215,20 @@ def close_run(project_dir: Path, reason: str) -> bool:
         return False
 
 
-def _carry_on(project_dir: Path) -> bool:
-    """Reopen the record when the agent's own plan says its run is still going after a commit closed it."""
+def _open_from_plan(project_dir: Path) -> bool:
+    """Open a run when the agent's own plan says one is going and no hook saw it start."""
     from pilot_assist_state import is_active, read_state
 
     if not is_active(project_dir):
         return False
     state = read_state(project_dir) or {}
-    return start_run(project_dir, str(state.get("task", "")), source="carried_on")
+    return start_run(project_dir, str(state.get("task", "")), source="plan")
 
 
 def record(project_dir: Path, event: str, **fields: object) -> bool:
     """Append one line to the record of the open run. False when there is no run, or it could not be written."""
     try:
-        if not run_is_open(project_dir) and not _carry_on(project_dir):
+        if not run_is_open(project_dir) and not _open_from_plan(project_dir):
             return False
         entry: Dict[str, object] = {"at": _now(), "event": event}
         for key, value in fields.items():
@@ -181,9 +258,18 @@ def record_skill(project_dir: Path, skill: str, source: str = "hook") -> bool:
     return record(project_dir, "skill", name=skill, source=source)
 
 
-def record_command(project_dir: Path, command: str, configured_test_command: str = "") -> bool:
+def record_command(project_dir: Path, command: str) -> bool:
     """Note a test command the agent ran. Its result is not known here: precommit runs the suite itself."""
-    if not is_test_command(command, configured_test_command):
+    if not run_is_open(project_dir):
+        return False
+    configured = ""
+    try:
+        from gate_hook import load_gate_config
+
+        configured = str((load_gate_config(project_dir) or {}).get("test_command") or "")
+    except Exception:  # noqa: BLE001 — without the setting the known test programs are still recognised
+        pass
+    if not is_test_command(command, configured):
         return False
     return record(project_dir, "test_run", command=command)
 

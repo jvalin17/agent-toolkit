@@ -87,10 +87,12 @@ def _write_list(project: Path, rows=None, feature: str = "invoice-export") -> Pa
     return path
 
 
-def _write_tests(project: Path, body: str = TESTS_FOR_ONE_AND_TWO, name: str = "tests/test_invoices.py") -> None:
+def _write_tests(project: Path, body: str = TESTS_FOR_ONE_AND_TWO, name: str = "tests/test_invoices.py", add: bool = True) -> None:
     path = project / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body)
+    if add and (project / ".git").exists():
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True, capture_output=True)
 
 
 class TestTheAgentsList:
@@ -112,6 +114,10 @@ class TestTheAgentsList:
         ('{"requirements": [{"id": "req-1", "text": "lower case"}]}', "requirement 1 has no usable id"),
         ('{"requirements": [{"id": "REQ-1", "text": "ok"}, {"text": "no id"}]}', "requirement 2 has no usable id"),
         ('{"requirements": [{"id": "REQ-1/../x", "text": "path"}]}', "requirement 1 has no usable id"),
+        ('{"requirements": [{"id": "UTF-8", "text": "a word that is already in the tests"}]}', "requirement 1 has no usable id"),
+        ('{"requirements": [{"id": "SHA-256", "text": "same"}]}', "requirement 1 has no usable id"),
+        ('{"requirements": [{"id": "REQ-1\\n", "text": "trailing newline"}]}', "requirement 1 has no usable id"),
+        ('{"requirements": [{"id": "REQ-", "text": "no number"}]}', "requirement 1 has no usable id"),
         ('{"requirements": [{"id": "REQ-1", "text": "  "}]}', "requirement REQ-1 has no text"),
         ('{"requirements": [{"id": "REQ-1", "text": "a"}, {"id": "REQ-1", "text": "b"}]}', "the id REQ-1 is used twice"),
     ])
@@ -224,15 +230,29 @@ class TestTheHooksOwnCopy:
 
         assert not (project / KEPT_LIST_RELATIVE).exists()
 
-    def test_a_run_carried_on_after_a_commit_keeps_the_copy(self, project):
+    @pytest.mark.parametrize("source", ["skill", "stamp", "plan"])
+    def test_the_agent_invoking_the_skill_again_with_another_task_does_not_empty_the_copy(self, project, source):
+        """Found in review: only the user's own prompt may replace a run, or re-invoking would wipe the list."""
         start_run(project, TASK)
         _write_list(project)
         sync(project)
-        close_run(project, "a commit went through the gate with nothing found")
 
-        start_run(project, TASK, source="carried_on")
+        start_run(project, "something else entirely", source=source)
+        _write_list(project, [{"id": "REQ-1", "text": "Export the invoices on screen as a CSV file"}])
 
-        assert sorted(read_kept(project)) == ["REQ-1", "REQ-12", "REQ-2"]
+        assert sorted(compare(project)["removed"]) == ["REQ-12", "REQ-2"]
+
+    def test_the_users_prompt_with_a_new_task_starts_a_new_list(self, project):
+        start_run(project, TASK)
+        _write_list(project)
+        sync(project)
+
+        start_run(project, "add an Excel export", source="prompt")
+        _write_list(project, [{"id": "REQ-1", "text": "Export the invoices as an Excel file"}])
+        result = compare(project)
+
+        assert result["removed"] == {} and result["changed"] == {}
+        assert result["uncovered"] == {"REQ-1": "Export the invoices as an Excel file"}
 
 
 class TestWhichTestsCarryAnId:
@@ -282,6 +302,62 @@ class TestWhichTestsCarryAnId:
             "REQ-2": ["tests/test_invoices.py::test_decimals"],
         }
 
+    @pytest.mark.parametrize("body, where", [
+        ("# REQ-1\nclass TestExport:\n    def test_header(self):\n        assert 'id'.isalpha()\n", "TestExport"),
+        ("import pytest\n\n\n# REQ-1\n@pytest.mark.parametrize(\n    'total',\n    [3, 4],\n)\ndef test_decimals(total):\n    assert total > 2\n", "test_decimals"),
+        ("def test_export():\n    def rows():\n        return ['REQ-1']\n    assert rows()\n", "test_export"),
+        ("class TestExport:\n    'REQ-1.'\n\n    def test_header(self):\n        assert 'id'.isalpha()\n", "TestExport"),
+    ])
+    def test_honest_places_for_a_tag_are_accepted(self, project, body, where):
+        """Found in review: above a test class, above a decorator over several lines, in a helper inside the test."""
+        _write_tests(project, body)
+
+        assert find_tests(project, ["REQ-1"]) == {"REQ-1": [f"tests/test_invoices.py::{where}"]}
+
+    @pytest.mark.parametrize("name, body", [
+        ("tests/notes.md", "REQ-1 REQ-2 REQ-12\n"),
+        ("test_ids.txt", "REQ-1\n"),
+        ("tests/data/requirements.json", '{"covers": "REQ-1"}\n'),
+        ("tests/helpers.py", "def test_x():\n    pass  # REQ-1\n"),
+        ("tests/conftest.py", "def test_fixture_like():\n    # REQ-1\n    return 1\n"),
+    ])
+    def test_a_file_the_test_runner_does_not_run_covers_nothing(self, project, name, body):
+        """Found in review: a note or data file beside the tests used to cover every requirement."""
+        _write_tests(project, body, name=name)
+
+        assert find_tests(project, ["REQ-1"]) == {"REQ-1": []}
+
+    def test_a_header_comment_in_another_language_covers_nothing(self, project):
+        _write_tests(project, "// Covers REQ-1 and REQ-2\nimport { exportCsv } from './export'\n\nit('exports', () => {\n  expect(1).toBe(1)\n})\n",
+                     name="web/export.test.ts")
+
+        assert find_tests(project, ["REQ-1", "REQ-2"]) == {"REQ-1": [], "REQ-2": []}
+
+    @pytest.mark.parametrize("name, body, line", [
+        ("web/export.test.ts", "// REQ-1\nit('exports one row per invoice', () => {\n  expect(1).toBe(1)\n})\n", 1),
+        ("web/export.test.ts", "test.each([1, 2])('rounds %s', (n) => {\n  // REQ-1\n  expect(n).toBeGreaterThan(0)\n})\n", 2),
+        ("pkg/export_test.go", "package export\n\n// REQ-1\nfunc TestExport(t *testing.T) {\n}\n", 3),
+        ("src/test/ExportTest.java", "class ExportTest {\n  // REQ-1\n  @Test\n  void exports() {}\n}\n", 2),
+        ("spec/export_test.rb", "describe 'export' do\n  it 'writes a header' do # REQ-1\n  end\nend\n", 2),
+    ])
+    def test_a_tag_at_a_test_in_another_language_counts(self, project, name, body, line):
+        _write_tests(project, body, name=name)
+
+        assert find_tests(project, ["REQ-1"]) == {"REQ-1": [f"{name}:{line}"]}
+
+    def test_tests_under_a_folder_named_build_are_searched(self, project):
+        _write_tests(project, "def test_a():\n    # REQ-1\n    assert 1\n", name="build/tests/test_pipeline.py")
+
+        assert find_tests(project, ["REQ-1"]) == {"REQ-1": ["build/tests/test_pipeline.py::test_a"]}
+
+    def test_three_hundred_ids_are_each_matched_to_their_own_test(self, project):
+        identifiers = [f"REQ-{number}" for number in range(1, 301)]
+        _write_tests(project, "".join(f"def test_{n}():\n    # REQ-{n}\n    assert {n}\n\n\n" for n in range(1, 301)))
+
+        found = find_tests(project, identifiers)
+
+        assert all(found[f"REQ-{n}"] == [f"tests/test_invoices.py::test_{n}"] for n in range(1, 301))
+
     def test_a_tag_in_a_source_file_is_not_a_test(self, project):
         (project / "src" / "invoices.py").write_text("def test_like_name():\n    # REQ-1\n    return 1\n")
 
@@ -294,8 +370,10 @@ class TestWhichTestsCarryAnId:
         assert find_tests(project, ["REQ-1"]) == {"REQ-1": ["web/export.test.ts:2"]}
 
     def test_files_git_ignores_and_vendored_folders_are_not_searched(self, project):
+        (project / ".gitignore").write_text(".session/\n.gates/\n.scratch/\nreports/\ngenerated/\n")
         _write_tests(project, "def test_a():\n    # REQ-1\n    assert 1\n", name="node_modules/pkg/tests/test_a.py")
         _write_tests(project, "def test_b():\n    # REQ-1\n    assert 1\n", name="reports/tests/test_b.py")
+        _write_tests(project, "def test_c():\n    # REQ-1\n    assert 1\n", name="generated/tests/test_c.py")
 
         assert find_tests(project, ["REQ-1"]) == {"REQ-1": []}
 
@@ -339,6 +417,20 @@ class TestTheComparisonAtPrecommit:
         assert notes[0].startswith("REQUIREMENTS (non-blocking): 3 of 3 have a test")
         compared = [entry for entry in read_record(project) if entry["event"] == "requirements_compared"]
         assert (compared[-1]["covered"], compared[-1]["uncovered"], compared[-1]["removed"]) == (3, 0, 0)
+
+    def test_a_tagged_test_file_that_is_not_in_git_is_pointed_out(self, project):
+        """Found in review: a tagged test never added to git satisfied the comparison and missed the commit."""
+        start_run(project, TASK)
+        _write_list(project, INVOICE_REQUIREMENTS[:2])
+        _write_tests(project, add=False)
+
+        blocking, notes = precommit_reasons(project)
+
+        assert blocking == []
+        assert notes[1] == (
+            "REQUIREMENTS (non-blocking): these test files are not in git yet, add them to the commit — "
+            "tests/test_invoices.py"
+        )
 
     def test_taking_the_untested_requirement_off_the_list_passes_but_is_shown(self, project):
         start_run(project, TASK)

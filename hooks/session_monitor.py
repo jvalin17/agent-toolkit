@@ -400,9 +400,10 @@ def _record_work(tool_name: str, file_path: str, command: str) -> str:
             if not work_record.record_edit(project_dir, file_path):
                 return ""
             found = out_of_order(project_dir, edited_file=work_record.relative_path(project_dir, file_path))
+            # Told once: the same thing done again right after is neither recorded nor repeated.
             if found and work_record.record_out_of_order(project_dir, *found) and sends_agent_back(project_dir):
                 return back_on_step_message(*found)
-        elif tool_name == "Bash" and command and work_record.is_test_command(command):
+        elif tool_name == "Bash" and command:
             work_record.record_command(project_dir, command)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
         sys.stderr.write(f"session_monitor: could not write the pilot-assist record: {exc}\n")

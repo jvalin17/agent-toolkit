@@ -15,7 +15,7 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 2. **Invoke, don't read.** Run each skill through the host mechanism below so its stamp is recorded. A skill you only read did not run, and the gate will say so.
 3. **Push is always behind a fresh `/precommit`** on the committed tree, even when `gates.json` does not require it. While pilot-assist is active the git gate and `atk.py` enforce this on every host.
 4. **Never write** `.gates/`, `reports/` or `gates.json`. Only `finalize_report.py` unlocks a gate. Never lower a threshold to pass.
-5. **Keep the plan current.** Update the state file after every step. The hooks keep their own record of what was done (skills run, files edited, test runs, commits) and you cannot write it. Leaving the planned order is recorded and shown at precommit; only the strictest mode (`safe`) sends you back to the step. New session or compaction: run `run_function("pilot_assist_status", {"project_dir": "."})` and read the state file, then resume.
+5. **Keep the plan current.** Update the state file after every step. The hooks keep their own record of what was done (skills run, files edited, test runs, commits) and you cannot write it. Jumping ahead of the plan (a later step run early, or source edited before the code step) is recorded and shown at precommit; only the strictest mode (`safe`) sends you back to the step. Going back to fix something is not leaving the order. New session or compaction: run `run_function("pilot_assist_status", {"project_dir": "."})` and read the state file, then resume.
 6. **Every requirement needs a test that carries its ID.** Precommit blocks on any requirement without one (see Requirement list).
 
 ## Host table
@@ -25,6 +25,8 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 | Claude Code | `Skill` tool: `/implementation <slug>` | automatic (hook) | `git commit` / `git push` (hook-gated) |
 | Cursor, Windsurf, Codex / GPT, Grok | `get_skill("<name>")` via MCP, or `python3 <toolkit>/scripts/toolkit_pull.py get_skill <name>`; then follow it | `stamp_skill("<name>", project_dir)` or `toolkit_pull.py stamp_skill <name>` | `git commit` / `git push` once `run_function("gate_status")` is ready |
 | Gemini | same as above | same | `python3 <toolkit>/scripts/atk.py commit -m "…"` / `atk.py push` |
+
+On the hosts below Claude Code no hook sees edits or test runs, so the record there holds only skills (through `stamp_skill`) and commits made through `atk.py`; the requirement comparison at precommit works on every host. The user ends a run early with `/pilot-assist stop` (Gemini: `atk.py pilot-assist stop`).
 
 `<toolkit>` is the agent-toolkit checkout (or the project's `.agent-toolkit/`). The same stub, modules and finalize script run on every host; only the transport differs.
 
@@ -42,13 +44,13 @@ Step `status`: `pending` → `done`, or `skipped` with a `reason`. Set `status: 
 
 ## Requirement list
 
-For a `build` task, once the requirements are settled write `.scratch/pilot-assist/requirements.json`, one entry per requirement of `requirements/<slug>.md`:
+For a `build` task, and whenever `/requirements` ran, once the requirements are settled write `.scratch/pilot-assist/requirements.json`, one entry per requirement of `requirements/<slug>.md`:
 
 ```json
 {"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "Export the invoices on screen as a CSV file"}]}
 ```
 
-In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or on the line above it. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
+IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
 ## Step 1 — Classify and plan the gates
 

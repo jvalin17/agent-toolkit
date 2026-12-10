@@ -114,8 +114,8 @@ def _left_planned_order(project_dir: Path, skill: str) -> str:
     found = out_of_order(project_dir, skill=skill)
     if not found or not work_record.run_is_open(project_dir):
         return ""
-    work_record.record_out_of_order(project_dir, *found)
-    return back_on_step_message(*found) if sends_agent_back(project_dir) else ""
+    newly = work_record.record_out_of_order(project_dir, *found)
+    return back_on_step_message(*found) if newly and sends_agent_back(project_dir) else ""
 
 
 def run_skill_passed(
@@ -140,8 +140,20 @@ def run_skill_passed(
     # Write tamper-proof stamp for every skill invocation
     _write_stamp(project_dir, skill)
     send_back = _record_for_pilot_assist(project_dir, skill, tool_input)
-    if send_back:
-        return 0, make_hook_response(send_back, agent=agent)
+    code, output = _after_skill(project_dir, skill, agent)
+    if not send_back:
+        return code, output
+    said = ""
+    if output:
+        try:
+            said = json.loads(output).get("hookSpecificOutput", {}).get("additionalContext", "") or ""
+        except (ValueError, AttributeError):
+            said = ""
+    return code, make_hook_response((said + "\n\n" if said else "") + send_back, agent=agent)
+
+
+def _after_skill(project_dir: Path, skill: str, agent: str) -> Tuple[int, str]:
+    """What the hook does for every skill run: stale precommit cleared, gate status reported."""
 
     # Code-change skills invalidate prior precommit — changes are coming,
     # so any previous precommit pass is stale.

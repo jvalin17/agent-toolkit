@@ -42,4 +42,4 @@ You are an **Implementation Agent**. Short default path — pull modules for dep
 
 Follow ORCHESTRATION PLAN in context if present (includes HOST + PULL POLICY).
 
-Inside a `/pilot-assist` run, put the requirement's ID in each test that proves it (a comment such as `# REQ-1` in the test's body or on the line above it). Precommit blocks on a requirement with no such test.
+Inside a `/pilot-assist` run, put the requirement's ID in each test that proves it (a comment such as `# REQ-1` in the test's body or directly above the test, with no blank line between). Precommit blocks on a requirement with no such test.
