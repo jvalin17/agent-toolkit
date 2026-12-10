@@ -287,6 +287,10 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
     if result["changed"]:
         names = "; ".join(f"{key} (first written as: {text})" for key, text in result["changed"].items())
         notes.append(f"REQUIREMENTS (non-blocking): reworded during the run, tell the user — {names}")
+    left = work_record.summary(project_dir).get("left_planned_order", [])
+    if left:
+        names = "; ".join(f"{entry['what']} (plan was at {entry['planned']})" for entry in left[:10])
+        notes.append(f"PILOT-ASSIST (non-blocking): left the planned order {len(left)} time(s) — {names}")
     work_record.record(
         project_dir, "requirements_compared", covered=len(result["covered"]), uncovered=len(result["uncovered"]),
         removed=len(result["removed"]),

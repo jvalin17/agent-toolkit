@@ -384,21 +384,29 @@ def _record_seen_file(tool_name: str, file_path: str) -> None:
         sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
 
 
-def _record_work(tool_name: str, file_path: str, command: str) -> None:
+def _record_work(tool_name: str, file_path: str, command: str) -> str:
     """During a pilot-assist run, add the edit or the test command to the work record.
 
-    Bookkeeping: a failure is written to stderr and never blocks the tool call.
+    A source edit made while the plan is at another step is recorded as leaving
+    the planned order; in the strictest mode the text that sends the agent back
+    is returned. Bookkeeping: a failure is written to stderr and never blocks.
     """
     try:
         import pilot_assist_record as work_record
+        from pilot_assist_state import back_on_step_message, out_of_order, sends_agent_back
 
         project_dir = Path.cwd()
         if tool_name in EDIT_TOOLS and file_path:
-            work_record.record_edit(project_dir, file_path)
+            if not work_record.record_edit(project_dir, file_path):
+                return ""
+            found = out_of_order(project_dir, edited_file=work_record.relative_path(project_dir, file_path))
+            if found and work_record.record_out_of_order(project_dir, *found) and sends_agent_back(project_dir):
+                return back_on_step_message(*found)
         elif tool_name == "Bash" and command and work_record.is_test_command(command):
             work_record.record_command(project_dir, command)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
         sys.stderr.write(f"session_monitor: could not write the pilot-assist record: {exc}\n")
+    return ""
 
 
 def handle_post_tool_use(
@@ -413,11 +421,11 @@ def handle_post_tool_use(
     edit_warning = _track_edit_failure(state, tool_name, tool_result, file_path)
     _track_edited_files(state, tool_name, file_path)
     _record_seen_file(tool_name, file_path)
-    _record_work(tool_name, file_path, command)
+    send_back = _record_work(tool_name, file_path, command)
     _track_bash_errors(state, tool_name, tool_result)
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
-    return state, edit_warning
+    return state, edit_warning or send_back or None
 
 
 def handle_post_compact(state: SessionState) -> tuple:

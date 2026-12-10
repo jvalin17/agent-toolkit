@@ -70,6 +70,8 @@ Based on Phase 1-2 answers, classify:
 
 NOW you may draft. Write to `requirements/<slug>.md` using `references/template.md`.
 
+Give every requirement an ID (`REQ-1`, `REQ-2`, …) in the document. Inside a `/pilot-assist` run, also write them to `.scratch/pilot-assist/requirements.json` as `{"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "…"}]}`: precommit compares that list with the tests.
+
 Every requirement must trace back to a user answer. Do NOT invent requirements the user didn't ask for. If you think something is missing, ASK — don't assume.
 
 For every feature that generates/displays/processes data, include the concrete example from Phase 2. Not "show locality data" but:

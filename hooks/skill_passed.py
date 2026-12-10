@@ -91,7 +91,7 @@ def _track_skill_state(project_dir: Path, skill: str) -> None:
         pass
 
 
-def _record_for_pilot_assist(project_dir: Path, skill: str, tool_input: object) -> None:
+def _record_for_pilot_assist(project_dir: Path, skill: str, tool_input: object) -> str:
     """Open the work record when /pilot-assist is invoked, and note every skill run during a run."""
     try:
         import pilot_assist_record as work_record
@@ -100,8 +100,22 @@ def _record_for_pilot_assist(project_dir: Path, skill: str, tool_input: object) 
             task = tool_input.get("args", "") if isinstance(tool_input, dict) else ""
             work_record.start_run(project_dir, str(task or ""), source="skill")
         work_record.record_skill(project_dir, skill)
+        return _left_planned_order(project_dir, skill=skill)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the hook
         sys.stderr.write(f"skill_passed: could not write the pilot-assist record: {exc}\n")
+        return ""
+
+
+def _left_planned_order(project_dir: Path, skill: str) -> str:
+    """Record a skill run that is not the planned step. Returns the send-back text in the strictest mode."""
+    import pilot_assist_record as work_record
+    from pilot_assist_state import back_on_step_message, out_of_order, sends_agent_back
+
+    found = out_of_order(project_dir, skill=skill)
+    if not found or not work_record.run_is_open(project_dir):
+        return ""
+    work_record.record_out_of_order(project_dir, *found)
+    return back_on_step_message(*found) if sends_agent_back(project_dir) else ""
 
 
 def run_skill_passed(
@@ -125,7 +139,9 @@ def run_skill_passed(
 
     # Write tamper-proof stamp for every skill invocation
     _write_stamp(project_dir, skill)
-    _record_for_pilot_assist(project_dir, skill, tool_input)
+    send_back = _record_for_pilot_assist(project_dir, skill, tool_input)
+    if send_back:
+        return 0, make_hook_response(send_back, agent=agent)
 
     # Code-change skills invalidate prior precommit — changes are coming,
     # so any previous precommit pass is stale.

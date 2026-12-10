@@ -1,0 +1,270 @@
+"""Leaving the planned order in a /pilot-assist run.
+
+The user, 2026-12-09: "agent could divert as long as we have last trace of what was done in
+pilot assist. only in strict mode we should send agent back otherwise we might waste a lot of
+tokens." So a step out of order is written to the work record in every mode, and the agent is
+told to return only in the strictest mode.
+"""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "hooks"))
+
+from pilot_assist_record import read_record, start_run, summary
+from pilot_assist_requirements import precommit_reasons
+from pilot_assist_state import (
+    STATE_RELATIVE, back_on_step_message, out_of_order, planned_step, read_state, resume_context,
+    sends_agent_back, state_path,
+)
+from route_to_skill import run_route_to_skill
+from session_monitor import SessionState, handle_post_tool_use
+from skill_passed import run_skill_passed
+
+TASK = "add CSV export to the invoices page"
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    monkeypatch.delenv("AGENT_TOOLKIT_MODE", raising=False)
+    _mode(root, "default")
+    return root
+
+
+def _mode(project: Path, mode: str) -> None:
+    (project / "gates.json").write_text(json.dumps({"gate_mode": "legacy", "mode": mode}))
+
+
+def _plan(project: Path, at: str = "verify", status: str = "running") -> None:
+    order = ["requirements", "implementation", "verify", "precommit", "commit"]
+    steps = [{"name": name, "status": "done" if order.index(name) < order.index(at) else "pending"} for name in order]
+    path = state_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"task": TASK, "kind": "build", "status": status, "steps": steps}))
+
+
+def _skill(project: Path, name: str) -> str:
+    _code, output = run_skill_passed(json.dumps({"tool_input": {"skill": name}}), project)
+    return json.loads(output)["hookSpecificOutput"]["additionalContext"] if output else ""
+
+
+def _edit(project: Path, relative: str):
+    _state, message = handle_post_tool_use(
+        SessionState(session_start=time.time()), "ok", tool_name="Edit", file_path=str(project / relative))
+    return message
+
+
+def _left(project: Path) -> list:
+    return [(entry["what"], entry["planned"]) for entry in summary(project)["left_planned_order"]]
+
+
+class TestWhatCountsAsLeavingTheOrder:
+    def test_the_planned_step_is_the_first_one_not_done(self, project):
+        _plan(project, at="verify")
+
+        assert planned_step(project) == "verify"
+
+    @pytest.mark.parametrize("status", ["complete", "abandoned"])
+    def test_a_plan_that_is_not_running_has_no_planned_step(self, project, status):
+        _plan(project, at="verify", status=status)
+
+        assert planned_step(project) == ""
+        assert out_of_order(project, skill="implementation") is None
+
+    def test_with_no_plan_nothing_is_out_of_order(self, project):
+        assert out_of_order(project, skill="implementation") is None
+        assert out_of_order(project, edited_file="src/invoices.py") is None
+
+    def test_the_planned_skill_is_in_order_and_another_is_not(self, project):
+        _plan(project, at="verify")
+
+        assert out_of_order(project, skill="verify") is None
+        assert out_of_order(project, skill="implementation") == ("ran /implementation", "verify")
+
+    @pytest.mark.parametrize("skill", ["pilot-assist", "status", "agent-toolkit-mode"])
+    def test_skills_that_are_never_a_step_are_in_order(self, project, skill):
+        _plan(project, at="verify")
+
+        assert out_of_order(project, skill=skill) is None
+
+    @pytest.mark.parametrize("step", ["implementation", "debug_tool"])
+    def test_a_source_edit_during_a_code_step_is_in_order(self, project, step):
+        path = state_path(project)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"task": TASK, "status": "running", "steps": [{"name": step, "status": "pending"}]}))
+
+        assert out_of_order(project, edited_file="src/invoices.py") is None
+
+    def test_a_source_or_test_edit_during_another_step_is_out_of_order(self, project):
+        _plan(project, at="verify")
+
+        assert out_of_order(project, edited_file="src/invoices.py") == ("edited src/invoices.py", "verify")
+        assert out_of_order(project, edited_file="tests/test_invoices.py") == ("edited tests/test_invoices.py", "verify")
+
+    @pytest.mark.parametrize("path", [
+        ".scratch/precommit_invoice-export/findings.json", "requirements/invoice-export.md", "README.md",
+        "docs/usage.md", "package.json", ".scratch/pilot-assist/state.json",
+    ])
+    def test_notes_plans_and_settings_are_not_source_edits(self, project, path):
+        _plan(project, at="verify")
+
+        assert out_of_order(project, edited_file=path) is None
+
+
+class TestItIsRecordedInEveryMode:
+    @pytest.mark.parametrize("mode", ["minimal", "default", "standard", "safe"])
+    def test_a_skill_run_out_of_order_is_recorded(self, project, mode):
+        _mode(project, mode)
+        start_run(project, TASK)
+        _plan(project, at="verify")
+
+        _skill(project, "implementation")
+
+        assert _left(project) == [("ran /implementation", "verify")]
+
+    @pytest.mark.parametrize("mode", ["minimal", "default", "standard", "safe"])
+    def test_a_source_edit_out_of_order_is_recorded(self, project, mode):
+        _mode(project, mode)
+        start_run(project, TASK)
+        _plan(project, at="verify")
+
+        _edit(project, "src/invoices.py")
+
+        assert _left(project) == [("edited src/invoices.py", "verify")]
+
+    def test_the_same_thing_twice_in_a_row_is_recorded_once_and_a_different_one_again(self, project):
+        start_run(project, TASK)
+        _plan(project, at="verify")
+
+        for relative in ("src/invoices.py", "src/invoices.py", "src/totals.py", "src/invoices.py"):
+            _edit(project, relative)
+
+        assert _left(project) == [
+            ("edited src/invoices.py", "verify"), ("edited src/totals.py", "verify"), ("edited src/invoices.py", "verify"),
+        ]
+
+    def test_work_in_order_records_nothing_as_out_of_order(self, project):
+        start_run(project, TASK)
+        _plan(project, at="implementation")
+
+        _skill(project, "implementation")
+        _edit(project, "src/invoices.py")
+
+        assert _left(project) == []
+        assert [entry["event"] for entry in read_record(project)] == ["run_started", "skill", "edit"]
+
+    def test_nothing_is_recorded_when_no_run_is_open(self, project):
+        _plan(project, at="verify", status="complete")
+
+        _skill(project, "implementation")
+
+        assert summary(project) == {"run": None}
+
+    def test_precommit_shows_it_as_a_note_and_does_not_block_on_it(self, project):
+        start_run(project, "fix the crash on login")
+        _plan(project, at="verify")
+        _skill(project, "implementation")
+        _edit(project, "src/invoices.py")
+
+        blocking, notes = precommit_reasons(project)
+
+        assert blocking == []
+        assert notes[-1] == (
+            "PILOT-ASSIST (non-blocking): left the planned order 2 time(s) — "
+            "ran /implementation (plan was at verify); edited src/invoices.py (plan was at verify)"
+        )
+
+
+class TestTheAgentIsSentBackOnlyInTheStrictestMode:
+    @pytest.mark.parametrize("mode, expected", [
+        ("minimal", False), ("tdd", False), ("planned", False), ("guarded", False), ("default", False),
+        ("standard", False), ("safe", True),
+    ])
+    def test_which_modes_send_back(self, project, mode, expected):
+        _mode(project, mode)
+
+        assert sends_agent_back(project) is expected
+
+    def test_the_environment_can_make_it_the_strictest_mode(self, project, monkeypatch):
+        monkeypatch.setenv("AGENT_TOOLKIT_MODE", "safe")
+
+        assert sends_agent_back(project) is True
+
+    @pytest.mark.parametrize("mode", ["minimal", "default", "standard"])
+    def test_outside_it_a_step_out_of_order_says_nothing_to_the_agent(self, project, mode):
+        _mode(project, mode)
+        start_run(project, TASK)
+        _plan(project, at="verify")
+
+        assert _skill(project, "explore") == ""
+        assert _edit(project, "src/invoices.py") is None
+
+    def test_in_it_a_skill_out_of_order_sends_the_agent_back_with_the_step_named(self, project):
+        _mode(project, "safe")
+        start_run(project, TASK)
+        _plan(project, at="verify")
+
+        message = _skill(project, "explore")
+
+        assert message == back_on_step_message("ran /explore", "verify")
+        assert "What to do: go back to `verify` and finish it." in message
+        assert str(STATE_RELATIVE) in message
+
+    def test_in_it_a_source_edit_out_of_order_sends_the_agent_back_once(self, project):
+        _mode(project, "safe")
+        start_run(project, TASK)
+        _plan(project, at="verify")
+
+        first = _edit(project, "src/invoices.py")
+        second = _edit(project, "src/invoices.py")
+
+        assert first == back_on_step_message("edited src/invoices.py", "verify")
+        assert second is None
+
+    def test_in_it_work_in_order_says_nothing(self, project):
+        _mode(project, "safe")
+        start_run(project, TASK)
+        _plan(project, at="implementation")
+
+        assert _edit(project, "src/invoices.py") is None
+
+
+class TestTheReminderOnEachPrompt:
+    def _context(self, project: Path, prompt: str = "ok go on") -> str:
+        _code, output = run_route_to_skill(json.dumps({"prompt": prompt}), project)
+        return json.loads(output)["hookSpecificOutput"]["additionalContext"] if output else ""
+
+    def test_outside_the_strictest_mode_it_is_two_lines_and_gives_no_order(self, project):
+        _plan(project, at="verify")
+
+        text = self._context(project)
+
+        assert text.splitlines()[0] == f"PILOT-ASSIST ACTIVE — task: {TASK} (step 3/5: verify)."
+        assert len(text.splitlines()) == 2
+        assert 'run_function("pilot_assist_status")' in text
+        assert "do not" not in text.lower()
+        assert len(text) < 320
+
+    def test_in_the_strictest_mode_it_tells_the_agent_to_stay_on_the_step(self, project):
+        _mode(project, "safe")
+        _plan(project, at="verify")
+
+        text = self._context(project)
+
+        assert "do not edit code outside it and do not skip to a later step" in text
+
+    def test_the_short_form_is_shorter_than_the_strict_one(self, project):
+        _plan(project, at="verify")
+        state = read_state(project)
+
+        assert len(resume_context(state)) < len(resume_context(state, strict=True))

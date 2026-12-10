@@ -486,10 +486,13 @@ def run_route_to_skill(
 
     # A running /pilot-assist pipeline outranks intent routing: put the agent
     # back on its current step before anything else.
-    from pilot_assist_state import read_state, resume_context, ACTIVE_STATUSES
+    from pilot_assist_state import ACTIVE_STATUSES, read_state, resume_context, sends_agent_back
 
     run_state = read_state(project_dir)
-    resume = resume_context(run_state) if run_state and run_state.get("status") in ACTIVE_STATUSES else ""
+    resume = (
+        resume_context(run_state, strict=sends_agent_back(project_dir))
+        if run_state and run_state.get("status") in ACTIVE_STATUSES else ""
+    )
 
     # Check for direct role invocation first: "use security role", "as DBA check"
     invoked_role = detect_role_invocation(prompt)

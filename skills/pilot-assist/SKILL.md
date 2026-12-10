@@ -15,7 +15,8 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 2. **Invoke, don't read.** Run each skill through the host mechanism below so its stamp is recorded. A skill you only read did not run, and the gate will say so.
 3. **Push is always behind a fresh `/precommit`** on the committed tree, even when `gates.json` does not require it. While pilot-assist is active the git gate and `atk.py` enforce this on every host.
 4. **Never write** `.gates/`, `reports/` or `gates.json`. Only `finalize_report.py` unlocks a gate. Never lower a threshold to pass.
-5. **Keep the loop.** Update the state file after every step. If you catch yourself doing work that is not the current step, stop and return to it. New session or compaction: read the state file first and resume.
+5. **Keep the plan current.** Update the state file after every step. The hooks keep their own record of what was done (skills run, files edited, test runs, commits) and you cannot write it. Leaving the planned order is recorded and shown at precommit; only the strictest mode (`safe`) sends you back to the step. New session or compaction: run `run_function("pilot_assist_status", {"project_dir": "."})` and read the state file, then resume.
+6. **Every requirement needs a test that carries its ID.** Precommit blocks on any requirement without one (see Requirement list).
 
 ## Host table
 
@@ -29,7 +30,7 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 
 ## Step 0 — Resume or start
 
-State file: `.scratch/pilot-assist/state.json`. If it exists with `status` `running` or `paused`, continue from the first step that is not `done` or `skipped`. Otherwise create it before any other work:
+State file (your plan): `.scratch/pilot-assist/state.json`. If it exists with `status` `running` or `paused`, continue from the first step that is not `done` or `skipped`. Otherwise create it before any other work:
 
 ```json
 {"task": "<argument>", "kind": "build|fix|refactor", "auto": false, "status": "running",
@@ -38,6 +39,16 @@ State file: `.scratch/pilot-assist/state.json`. If it exists with `status` `runn
 ```
 
 Step `status`: `pending` → `done`, or `skipped` with a `reason`. Set `status: "paused"` with a `reason` whenever you stop for the user, and `status: "complete"` at the end.
+
+## Requirement list
+
+For a `build` task, once the requirements are settled write `.scratch/pilot-assist/requirements.json`, one entry per requirement of `requirements/<slug>.md`:
+
+```json
+{"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "Export the invoices on screen as a CSV file"}]}
+```
+
+In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or on the line above it. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
 ## Step 1 — Classify and plan the gates
 
@@ -72,4 +83,4 @@ Interactive (default): pause exactly three times — execution-plan approval, th
 
 ## Step 3 — Finish
 
-Set `status: "complete"`, then report in the summary shape of `shared/reply-style.md`: steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.
+Set `status: "complete"`, then report in the summary shape of `shared/reply-style.md`: requirements with their tests (and any taken off the list or left out of the planned order), steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.

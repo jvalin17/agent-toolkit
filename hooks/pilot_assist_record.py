@@ -161,7 +161,7 @@ def record(project_dir: Path, event: str, **fields: object) -> bool:
         return False
 
 
-def _relative(project_dir: Path, file_path: str) -> str:
+def relative_path(project_dir: Path, file_path: str) -> str:
     try:
         return Path(file_path).resolve().relative_to(Path(project_dir).resolve()).as_posix()
     except (OSError, ValueError):
@@ -173,7 +173,7 @@ def record_edit(project_dir: Path, file_path: str) -> bool:
         return False
     from strict_mode import is_test_file
 
-    relative = _relative(project_dir, file_path)
+    relative = relative_path(project_dir, file_path)
     return record(project_dir, "edit", file=relative, test=bool(is_test_file("/" + relative)))
 
 
@@ -186,6 +186,18 @@ def record_command(project_dir: Path, command: str, configured_test_command: str
     if not is_test_command(command, configured_test_command):
         return False
     return record(project_dir, "test_run", command=command)
+
+
+def record_out_of_order(project_dir: Path, what: str, planned: str) -> bool:
+    """Note that the agent left the planned order. The same thing twice in a row is written once."""
+    try:
+        deviations = [entry for entry in read_record(project_dir) if entry["event"] == "deviation"]
+    except Exception:  # noqa: BLE001
+        deviations = []
+    what = _clip(what)
+    if deviations and (deviations[-1].get("what"), deviations[-1].get("planned")) == (what, planned):
+        return False
+    return record(project_dir, "deviation", what=what, planned=planned)
 
 
 def record_commit(project_dir: Path, commit: str, subject: str = "") -> bool:

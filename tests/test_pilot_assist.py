@@ -384,3 +384,36 @@ class TestCatalog:
         assert "**15 skills**" in readme
         assert "(19 / 15 / 9)" in readme
         assert "14 skills" not in readme and "Skills (14)" not in readme
+
+
+class TestStubDescribesTheRecordAndTheRequirementList:
+    STUB = ROOT / "skills" / "pilot-assist" / "SKILL.md"
+
+    def test_the_stub_says_how_to_read_the_record_and_that_it_cannot_be_written(self):
+        text = self.STUB.read_text(encoding="utf-8")
+        assert 'run_function("pilot_assist_status", {"project_dir": "."})' in text
+        assert "you cannot write it" in text
+
+    def test_the_stub_says_only_the_strictest_mode_sends_the_agent_back(self):
+        text = self.STUB.read_text(encoding="utf-8")
+        assert "only the strictest mode (`safe`) sends you back to the step" in text
+        assert "stop and return to it" not in text
+
+    def test_the_stubs_example_list_is_one_the_hooks_accept(self, tmp_path):
+        from pilot_assist_requirements import AGENT_LIST_RELATIVE, read_agent_list
+
+        text = self.STUB.read_text(encoding="utf-8")
+        example = next(line for line in text.splitlines() if line.startswith('{"feature"'))
+        path = tmp_path / AGENT_LIST_RELATIVE
+        path.parent.mkdir(parents=True)
+        path.write_text(example, encoding="utf-8")
+
+        listed, feature, problem = read_agent_list(tmp_path)
+
+        assert (listed, feature, problem) == ({"REQ-1": "Export the invoices on screen as a CSV file"}, "<slug>", "")
+        assert str(AGENT_LIST_RELATIVE) in text
+
+    @pytest.mark.parametrize("skill", ["requirements", "implementation"])
+    def test_the_skills_that_write_requirements_and_tests_know_about_the_ids(self, skill):
+        text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+        assert "REQ-1" in text and "/pilot-assist" in text

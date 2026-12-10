@@ -114,15 +114,88 @@ def current_step(state: dict) -> Tuple[int, int, str]:
     return len(steps), len(steps), str(steps[-1].get("name", "?")) if isinstance(steps[-1], dict) else "?"
 
 
-def resume_context(state: dict) -> str:
+def sends_agent_back(project_dir: Path) -> bool:
+    """True in the strictest mode only: there an agent that leaves the planned order is told to return.
+
+    In every other mode leaving the order is recorded and nothing more, because
+    sending the agent back costs a turn each time (the user, 2026-12-09).
+    """
+    try:
+        from gate_hook import load_gate_config
+        from mode_resolver import resolve_mode_from_config
+        from toolkit_names import STRICTEST_MODE
+
+        return resolve_mode_from_config(load_gate_config(project_dir) or {}).name == STRICTEST_MODE
+    except Exception:  # noqa: BLE001 — a mode that cannot be read sends nobody back; the gates still decide
+        return False
+
+
+def resume_context(state: dict, strict: bool = False) -> str:
+    """What the agent is told on a prompt while its run is going.
+
+    One line outside the strictest mode: where the plan stands and how to read
+    the record. In the strictest mode it is an instruction to stay on the step.
+    """
     index, total, name = current_step(state)
     reason = state.get("reason")
     paused = f" Paused because: {reason}." if state.get("status") == "paused" and reason else ""
+    head = f"PILOT-ASSIST ACTIVE — task: {state.get('task', '?')} (step {index}/{total}: {name}).{paused}"
+    if not strict:
+        return (
+            f"{head}\nThe hooks record what is done in this /pilot-assist run; "
+            f'`run_function("pilot_assist_status")` shows it. Keep {STATE_RELATIVE} up to date.'
+        )
     return (
-        f"PILOT-ASSIST ACTIVE — task: {state.get('task', '?')} (step {index}/{total}: {name}).{paused}\n"
+        f"{head}\n"
         f"Continue the /pilot-assist pipeline from this step; do not edit code outside it and do not "
         f"skip to a later step. When the step is done, mark it in {STATE_RELATIVE} and move on. "
         f"If the user is changing the task, update the state file first."
+    )
+
+
+# Steps in which editing source code is the planned work.
+CODE_STEPS = frozenset({"implementation", "debug_tool"})
+# Skills that run inside other steps or at any time, and are never a step out of order.
+NOT_A_STEP = frozenset({"pilot-assist", "agent-toolkit-mode", "status"})
+NOT_SOURCE_SUFFIXES = (".md", ".txt", ".json", ".yml", ".yaml", ".toml", ".lock", ".ini", ".cfg")
+NOT_SOURCE_FOLDERS = frozenset({".scratch", ".session", ".gates", "reports", "requirements", "architecture", "docs"})
+
+
+def planned_step(project_dir: Path) -> str:
+    """The step the agent's own plan is at; "" when there is no plan or it is not running."""
+    state = read_state(project_dir)
+    if not state or state.get("status") not in ACTIVE_STATUSES:
+        return ""
+    return current_step(state)[2]
+
+
+def out_of_order(project_dir: Path, skill: str = "", edited_file: str = "") -> Optional[Tuple[str, str]]:
+    """(what was done, the planned step) when this skill run or source edit is not the planned step.
+
+    None when it is in order, when there is no plan to compare with, or when
+    the file is not source code. Test files count as source: writing tests is
+    the implementation step's work.
+    """
+    step = planned_step(project_dir)
+    if not step:
+        return None
+    if skill:
+        if skill == step or skill in NOT_A_STEP:
+            return None
+        return f"ran /{skill}", step
+    if edited_file:
+        parts = Path(edited_file).parts
+        if step in CODE_STEPS or edited_file.endswith(NOT_SOURCE_SUFFIXES) or NOT_SOURCE_FOLDERS.intersection(parts):
+            return None
+        return f"edited {edited_file}", step
+    return None
+
+
+def back_on_step_message(what: str, step: str) -> str:
+    return (
+        f"PILOT-ASSIST (strictest mode): you {what} while the plan is at the step `{step}`. "
+        f"What to do: go back to `{step}` and finish it. If the user changed the task, update "
+        f"{STATE_RELATIVE} first so the plan matches."
     )
 
 
