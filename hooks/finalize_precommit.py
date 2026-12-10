@@ -469,8 +469,9 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
 
     ready = _apply_execution_plan_check(project_dir, ready, reasons)
     integrity_reasons, repaired = _gate_integrity_reasons(project_dir)
-    ready = ready and not integrity_reasons
-    reasons.extend(integrity_reasons + repaired)
+    untested_requirements, compared = checks._requirement_reasons(project_dir, test.passed)
+    ready = ready and not integrity_reasons and not untested_requirements
+    reasons.extend(integrity_reasons + repaired + untested_requirements + compared)
 
     session_audit = checks._check_session_audit()
     report_id = uuid.uuid4().hex[:8]

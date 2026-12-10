@@ -25,6 +25,7 @@ from typing import Dict, List, Optional
 RECORD_DIR = Path(".session") / "pilot-assist"
 RECORD_RELATIVE = RECORD_DIR / "work.jsonl"
 RUN_RELATIVE = RECORD_DIR / "run.json"
+KEPT_REQUIREMENTS_RELATIVE = RECORD_DIR / "requirements.json"
 STATUS_OPEN = "open"
 STATUS_CLOSED = "closed"
 MAX_RECORD_BYTES = 4_000_000
@@ -112,6 +113,12 @@ def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool
                 return _append(project_dir, {"at": _now(), "event": "invoked_again", "task": task, "source": source})
             return True
         number = int((run or {}).get("number", 0)) + 1
+        if source != "carried_on":
+            # A new invocation is a new piece of work: it starts with an empty requirement list.
+            try:
+                (Path(project_dir) / KEPT_REQUIREMENTS_RELATIVE).unlink()
+            except OSError:
+                pass
         if not _write_run(project_dir, {"status": STATUS_OPEN, "task": task, "started_at": _now(), "number": number}):
             return False
         return _append(project_dir, {"at": _now(), "event": "run_started", "task": task, "source": source, "run": number})

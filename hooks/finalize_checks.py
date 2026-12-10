@@ -173,6 +173,13 @@ def _spot_check_files(file_paths: list[str]) -> list[str]:
     return warnings
 
 
+def _requirement_reasons(project_dir: Path, tests_passed: bool) -> tuple:
+    """In a pilot-assist run: requirements with no test (blocking) and what the comparison found (notes)."""
+    from pilot_assist_requirements import checked_at_precommit
+
+    return checked_at_precommit(project_dir, tests_passed)
+
+
 def _maybe_spot_check(
     changed_files: list[str],
     mode_name: str,

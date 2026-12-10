@@ -22,5 +22,14 @@ def run(args: Dict[str, Any], toolkit_root: Optional[Path] = None) -> Dict[str, 
     result = pilot_assist_record.summary(project)
     if result.get("run") is None:
         return {"ok": True, "run": None, "hint": "No /pilot-assist run has been recorded in this project."}
+    import pilot_assist_requirements
+
+    compared = pilot_assist_requirements.compare(project)
+    result["requirements"] = {
+        "with_a_test": compared["covered"],
+        "without_a_test": compared["uncovered"],
+        "taken_off_the_list": compared["removed"],
+        "problem": compared["problem"],
+    }
     result["ok"] = True
     return result
