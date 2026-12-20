@@ -96,7 +96,7 @@ def _note_commit_for_pilot_assist(project_dir: Path) -> None:
 
 
 def cmd_exam(project_dir: Path, action: str, slab: str) -> int:
-    """The sealed exam: seal a draft, show what may be known, and the user's two decisions."""
+    """The sealed exam: seal a draft, show what may be known, and the user's two decisions (retire, discard)."""
     import pilot_assist_exam as exam
     from pilot_assist_seal import SealBroken
 
@@ -105,9 +105,6 @@ def cmd_exam(project_dir: Path, action: str, slab: str) -> int:
             sealed, message = exam.seal_draft(project_dir)
             print(message)
             return 0 if sealed else 1
-        if action == "retry":
-            print(exam.retry(project_dir))
-            return 0
         if action == "retire":
             print(exam.retire(project_dir, slab))
             return 0
@@ -174,9 +171,9 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     sub.add_parser("status")
 
-    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run; `exam seal|status|clear`, and for the user `exam retry|retire|discard`")
+    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run; `exam seal|status|clear`, and for the user `exam retire|discard`")
     p_run.add_argument("action", choices=("status", "stop", "exam"))
-    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "seal", "status", "clear", "retry", "retire", "discard"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "seal", "status", "clear", "retire", "discard"))
     p_run.add_argument("slab", nargs="?", default="", help="the part to retire")
 
     p_commit = sub.add_parser("commit")

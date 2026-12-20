@@ -101,7 +101,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 | `/requirements` | Specs (front if missing) |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
-| `/exam` | Sealed exam for a pilot-assist build: written by a separate agent, graded at precommit |
+| `/exam` | Optional sealed end-to-end exam for a pilot-assist build: written by a separate agent, run at precommit |
 | `/implementation` | TDD build |
 | `/debug_tool` | Hypothesis debug on failure |
 | `/reviewer` | Review at four depths: quick, full, architecture, scored |

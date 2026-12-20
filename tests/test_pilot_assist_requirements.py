@@ -595,17 +595,21 @@ class TestThroughPrecommitFinalize:
         draft = project / exam.DRAFT_RELATIVE
         draft.mkdir(parents=True)
         (draft / "test_export.py").write_text(EXAM_FOR_THE_EXPORT)
+        (project / exam.CHOICE_RELATIVE).write_text(json.dumps({"wanted": True, "workflows": [
+            {"id": "WF-1", "name": "Export the invoices and open the file"},
+            {"id": "WF-2", "name": "Export an invoice that has no total"},
+        ]}))
         cases = [
-            ("EX-1", "REQ-1", "reaches", "test_one_row_per_invoice", "each invoice is one row under the header"),
-            ("EX-2", "REQ-2", "sound", "test_totals_keep_two_decimals", "a total of 3 is written as 3.00"),
-            ("EX-3", "REQ-1", "safe", "test_the_invoices_are_not_changed", "exporting leaves the invoices as they were"),
-            ("EX-4", "REQ-1", "unhappy", "test_an_invoice_without_a_total_is_refused", "a missing total raises KeyError"),
+            ("EX-1", "WF-1", "test_one_row_per_invoice", "each invoice is one row under the header"),
+            ("EX-2", "WF-1", "test_totals_keep_two_decimals", "a total of 3 is written as 3.00"),
+            ("EX-3", "WF-1", "test_the_invoices_are_not_changed", "exporting leaves the invoices as they were"),
+            ("EX-4", "WF-2", "test_an_invoice_without_a_total_is_refused", "a missing total raises KeyError"),
         ]
         (draft / "plan.json").write_text(json.dumps({
             "feature": "invoice-export", "slab": "export", "interface": ["invoices.export_csv(rows) -> str"],
             "cases": [
-                {"id": i, "requirement": r, "category": c, "test_file": "test_export.py", "test_name": n, "description": d}
-                for i, r, c, n, d in cases
+                {"id": i, "workflow": w, "test_file": "test_export.py", "test_name": n, "description": d}
+                for i, w, n, d in cases
             ],
         }))
         sealed, message = exam.seal_draft(project)
@@ -625,7 +629,7 @@ class TestThroughPrecommitFinalize:
         assert (project / ".gates" / "precommit-passed").exists()
         assert "## Notes (not blocking)" in report
         assert "2 of 2 have a test — REQ-1 → tests/test_invoices.py::test_export_writes_one_row_per_invoice" in report
-        assert "EXAM (non-blocking): 4 of 4 passed — export cleared at level 0" in report
+        assert "EXAM (non-blocking): 2 of 2 workflows passed; report: pilot-assist-reports/" in report
 
     def test_a_failing_exam_blocks_precommit_and_names_what_failed(self, project, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
@@ -642,11 +646,11 @@ class TestThroughPrecommitFinalize:
         blocking = [reason for reason in answer["blocking_reasons"] if reason.startswith("exam: ")]
         assert exit_code == 1 and not (project / ".gates" / "precommit-passed").exists()
         assert len(blocking) == 1
-        assert "2 of 4 failed in part export (failed graded run 1 of 3)" in blocking[0]
-        assert "test_totals_keep_two_decimals (a total of 3 is written as 3.00; REQ-2)" in blocking[0]
-        assert "What to do: fix the code so the behaviour each named test describes holds" in blocking[0]
+        assert "1 of 2 workflows failed in part export — WF-1 Export the invoices and open the file (" in blocking[0]
+        assert "test_" not in blocking[0].split("What to do:")[0]
+        assert "What to do: each workflow named failed end to end" in blocking[0]
 
-    def test_the_exam_is_not_graded_while_something_else_blocks_precommit(self, project, tmp_path, monkeypatch, capsys):
+    def test_the_exam_is_not_run_while_something_else_blocks_precommit(self, project, tmp_path, monkeypatch, capsys):
         import pilot_assist_seal as seal
 
         monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
@@ -664,9 +668,9 @@ class TestThroughPrecommitFinalize:
         assert exit_code == 1
         assert not [reason for reason in reasons if reason.startswith("exam")]
         assert [reason for reason in reasons if reason.startswith("EXAM (non-blocking): not run this time")]
-        assert seal.read_state(project)["parts"]["export"]["graded_runs"] == 0
+        assert seal.read_state(project)["history"] == []
 
-    def test_with_requirements_and_no_exam_precommit_is_blocked(self, project, tmp_path, monkeypatch, capsys):
+    def test_precommit_is_blocked_until_the_user_is_asked_about_an_exam(self, project, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
@@ -677,8 +681,22 @@ class TestThroughPrecommitFinalize:
 
         answer = json.loads(capsys.readouterr().out)
         assert exit_code == 1
-        assert [reason[:13] for reason in answer["blocking_reasons"] if "non-blocking" not in reason] == ["exam missing:"]
-        assert "What to do: run /exam" in answer["blocking_reasons"][0]
+        assert [reason[:20] for reason in answer["blocking_reasons"] if "non-blocking" not in reason] == ["exam choice missing:"]
+        assert "What to do: ask the user now" in answer["blocking_reasons"][0]
+
+    def test_a_user_who_wants_no_exam_passes_precommit_without_one(self, project, tmp_path, monkeypatch):
+        import pilot_assist_exam as exam
+
+        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        start_run(project, TASK)
+        _write_list(project, INVOICE_REQUIREMENTS[:2])
+        _write_tests(project)
+        (project / exam.CHOICE_RELATIVE).write_text(json.dumps({"wanted": False}))
+
+        exit_code, report = self._finalize(project)
+
+        assert exit_code == 0
+        assert "EXAM (non-blocking): the user chose to have no exam on this work" in report
 
 
 class TestTheStatusFunctionShowsTheComparison:

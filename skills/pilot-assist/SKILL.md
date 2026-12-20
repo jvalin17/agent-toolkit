@@ -17,7 +17,7 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 4. **Never write** `.gates/`, `reports/` or `gates.json`. Only `finalize_report.py` unlocks a gate. Never lower a threshold to pass.
 5. **Keep the plan current.** Update the state file after every step. The hooks keep their own record of what was done (skills run, files edited, test runs, commits) and you cannot write it. Jumping ahead of the plan (a later step run early, or source edited before the code step) is recorded and shown at precommit; only the strictest mode (`safe`) sends you back to the step. Going back to fix something is not leaving the order. New session or compaction: run `run_function("pilot_assist_status", {"project_dir": "."})` and read the state file, then resume.
 6. **Every requirement needs a test that carries its ID.** Precommit blocks on any requirement without one (see Requirement list).
-7. **A `build` task is graded by a sealed exam you never read.** `/exam` has a separate agent write it before the code. Precommit blocks without one and grades it last (see Sealed exam).
+7. **Ask the user whether they want an exam.** After the requirements of a `build` task, ask; never answer for them. If they do, `/exam` has a separate agent write end-to-end tests you never read, and precommit runs them last (see Exam).
 
 ## Host table
 
@@ -53,11 +53,20 @@ For a `build` task, and whenever `/requirements` ran, once the requirements are 
 
 IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
-## Sealed exam
+## Exam
 
-For a `build` task run `/exam` once the requirement list is written and before any code. A separate agent with the most capable model writes tests from the requirements and seals them; you see only the case counts and the `interface` the tests call (`atk.py pilot-assist exam status`). Do not read the draft or the sealed file.
+The exam is optional and is one part of testing: end-to-end tests of whole workflows, never unit tests. Your own unit tests in `/implementation` are separate and always required.
 
-Precommit grades the exam last, when everything else is green. A failed grading shows more each time: first the failing tests' names and descriptions, then the failing tests themselves in `tests/exam_revealed/`, and after the third the exam is paused and only the user can grant another run. So check your work against every requirement before each `/precommit`. A `fix` task has no exam.
+For a `build` task, once the requirement list is written and before any code, ask the user: **"Do you want an exam on this work?"** Say in one line what it is (a separate agent writes end-to-end tests of whole workflows; you do not see them; precommit runs them).
+
+- **No:** write `{"wanted": false}` to `.scratch/pilot-assist/exam-choice.json` and go on.
+- **Yes:** propose the workflows worth examining, from the requirements: each one a path a user takes through the app from start to finish (for a shop: "add an item, pay, see the order in the order list"), named in plain words, with the requirement IDs it exercises. One per feature flow, not one per requirement. Let the user add, drop or change them. Then write their pick and run `/exam`:
+
+```json
+{"wanted": true, "workflows": [{"id": "WF-1", "name": "Add an item, pay, see the order in the order list", "requirements": ["REQ-1", "REQ-4"]}]}
+```
+
+Precommit blocks until the question is answered, and, when the answer is yes, until every chosen workflow has a sealed test and all of them pass. A failure names the workflow, what the test expected and the error it got; nothing else of the exam is shown. A `fix` or `refactor` task has no exam.
 
 ## Step 1 — Classify and plan the gates
 
@@ -65,7 +74,7 @@ Kind: `fix` (bug, error, crash, broken) · `refactor` · `build` (everything els
 
 | Kind | Steps |
 |------|-------|
-| build | requirements (skip if `requirements/<slug>.md` already covers it) → architecture (same rule) → explore (existing repo only) → exam (sealed, written by a separate agent) → implementation (execution plan → approval → TDD slabs) → verify → precommit → commit → *push stage* |
+| build | requirements (skip if `requirements/<slug>.md` already covers it) → architecture (same rule) → explore (existing repo only) → exam question (ask the user; if yes, pick workflows and run `/exam`) → implementation (execution plan → approval → TDD slabs) → verify → precommit → commit → *push stage* |
 | fix | debug_tool (failing test → fix → suite green) → precommit → commit → *push stage* |
 | refactor | explore → implementation in refactor mode → precommit → commit → *push stage* |
 

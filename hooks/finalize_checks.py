@@ -183,8 +183,8 @@ def _requirement_reasons(project_dir: Path, tests_passed: bool) -> tuple:
 def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: bool) -> tuple:
     """In a pilot-assist run: the requirement comparison, then the sealed exam.
 
-    The exam is graded last and only when nothing else blocks, because each
-    failed grading shows the agent more of it.
+    The exam is optional (the user is asked after the requirements). It runs
+    last and only when nothing else blocks: its tests are end to end and slow.
     """
     from pilot_assist_exam import checked_at_precommit
 

@@ -193,8 +193,8 @@ APPROVE_MESSAGE = (
 # The pilot-assist exam (hooks/pilot_assist_exam.py). Its draft is written by a
 # separate agent and must not be read back by the one that builds the feature:
 # any agent may write there, none may read it, and no shell command may name it.
-# Ending the run (nothing is graded outside one), granting a paused exam another
-# run, retiring a part of it or discarding it is the user's decision.
+# Ending the run (nothing is checked outside one), retiring a part of the exam
+# or discarding it is the user's decision.
 # Letter case and doubled slashes are ignored: some file systems do not tell them apart.
 EXAM_DRAFT_PATH = re.compile(r"(^|/)\.scratch/+pilot-assist/+exam-draft(/|$)", re.IGNORECASE)
 EXAM_DRAFT_BASH_REF = re.compile(r"exam-draft", re.IGNORECASE)
@@ -206,10 +206,10 @@ EXAM_DRAFT_MESSAGE = (
     "`atk pilot-assist exam status` shows what may be known."
 )
 EXAM_USER_COMMAND = re.compile(
-    r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?(stop|exam['\"]?\s+['\"]?(retry|retire|discard))\b", re.DOTALL
+    r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?(stop|exam['\"]?\s+['\"]?(retire|discard))\b", re.DOTALL
 )
 EXAM_USER_MESSAGE = (
-    "Only the user may end a pilot-assist run, grant a paused exam another run, or retire or discard the exam. "
+    "Only the user may end a pilot-assist run, or retire or discard the exam. "
     "What to do: stop and tell the user what was reported and what you tried. "
     "If they agree, they run the command themselves."
 )

@@ -10,7 +10,7 @@
 | `/explore` | Understand a codebase — recon, architecture, conventions, issues |
 | `/requirements` | Interview in rounds over the frontier (facts looked up, decisions yours), then draft and validate requirements |
 | `/architecture` | Design with trade-offs and user journey |
-| `/exam` | Sealed exam for a `/pilot-assist` build — a separate agent writes tests from the requirements, the builder cannot read them, precommit grades them and shows more after each failed run |
+| `/exam` | Optional sealed exam for a `/pilot-assist` build — the user picks end-to-end workflows, a separate agent writes the tests, the builder cannot read them, precommit runs them |
 | `/implementation` | TDD — skeleton → slabs; fix, refactor, demo modes |
 | `/debug_tool` | Hypothesis-driven debugging with reproduction tests |
 | `/assess` | Architecture fitness audit — the architecture depth of `/reviewer`; recorded as `assess` |

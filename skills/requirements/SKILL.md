@@ -70,7 +70,7 @@ Based on Phase 1-2 answers, classify:
 
 NOW you may draft. Write to `requirements/<slug>.md` using `references/template.md`.
 
-Give every requirement an ID (`REQ-1`, `REQ-2`, …) in the document. Inside a `/pilot-assist` run, also write them to `.scratch/pilot-assist/requirements.json` as `{"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "…"}]}`: precommit compares that list with the tests.
+Give every requirement an ID (`REQ-1`, `REQ-2`, …) in the document. Inside a `/pilot-assist` run, also write them to `.scratch/pilot-assist/requirements.json` as `{"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "…"}]}`: precommit compares that list with the tests. Then ask the user whether they want an exam on this work (`/pilot-assist`, section Exam): it is their choice, and precommit blocks until it is answered.
 
 Every requirement must trace back to a user answer. Do NOT invent requirements the user didn't ask for. If you think something is missing, ASK — don't assume.
 

@@ -6,8 +6,7 @@ project, run with pytest against the project's code, and the folder is removed
 again whatever happens. What the run prints is not passed on: the caller gets
 one outcome per case and decides how much of it the agent may see.
 
-Also here: cutting the failing tests out of an exam file, for the level at
-which they are handed to the implementer.
+Also here: listing the tests in a draft's file.
 
 Python and pytest only. A project in another language has no exam runner yet.
 """
@@ -37,7 +36,6 @@ SCRUBBED_VARIABLES = (
     "PYTEST_CURRENT_TEST", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_DEBUG",
     "PYTHONOPTIMIZE", "PYTHONSTARTUP", "PYTHONINSPECT", "PYTHONHOME", "PYTHONBREAKPOINT", "PYTHONDEBUG",
 )
-LINE_END = re.compile(r"\r\n|\r|\n")
 MAX_OUTPUT_CHARS = 6000
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
 PROJECT_PYTHONS = (".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe")
@@ -258,63 +256,11 @@ def load_error_line(detail: str) -> str:
     return ""
 
 
-# --- Handing failing tests to the implementer ---------------------------------------
+# --- Reading a draft's test files ---------------------------------------------------------
 
 
 def _is_test_function(node: ast.AST) -> bool:
     return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test")
-
-
-def _first_line(node: ast.AST) -> int:
-    decorators = getattr(node, "decorator_list", [])
-    return min([node.lineno] + [decorator.lineno for decorator in decorators])
-
-
-def only_these_tests(source: str, keep: Dict[str, str]) -> str:
-    """``source`` with every test removed except those named in ``keep``.
-
-    ``keep`` maps a test function's name to the comment to put above it.
-    Imports, fixtures and helpers stay, so what is left still runs. A test
-    class with none of its tests kept is removed whole, and a comment directly
-    above a removed test goes with it (it may say what the test checks).
-    """
-    tree = ast.parse(source)
-    lines = LINE_END.split(source)  # the same lines Python counts; str.splitlines also splits on form feeds
-    removals: List[Tuple[int, int]] = []
-    comments: List[Tuple[int, str]] = []
-
-    def with_comments_above(first: int) -> int:
-        while first > 1 and lines[first - 2].lstrip().startswith("#"):
-            first -= 1
-        return first
-
-    def visit(nodes: list) -> int:
-        kept = 0
-        for node in nodes:
-            if _is_test_function(node):
-                if node.name in keep:
-                    kept += 1
-                    indent = " " * node.col_offset
-                    comments.append((_first_line(node), f"{indent}# {keep[node.name]}"))
-                else:
-                    removals.append((with_comments_above(_first_line(node)), node.end_lineno or node.lineno))
-            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-                before = (len(removals), len(comments))
-                if visit(node.body):
-                    kept += 1
-                else:
-                    del removals[before[0]:], comments[before[1]:]
-                    removals.append((with_comments_above(_first_line(node)), node.end_lineno or node.lineno))
-        return kept
-
-    visit(tree.body)
-    edits = [(start, end, None) for start, end in removals] + [(line, line, text) for line, text in comments]
-    for start, end, text in sorted(edits, key=lambda edit: edit[0], reverse=True):
-        if text is None:
-            del lines[start - 1:end]
-        else:
-            lines.insert(start - 1, text)
-    return "\n".join(lines).rstrip() + "\n"
 
 
 def tests_outside_the_plan(source: str) -> List[str]:
