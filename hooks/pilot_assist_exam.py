@@ -274,6 +274,7 @@ def seal_draft(project_dir: Path, home: Optional[Path] = None) -> Tuple[bool, st
     state["parts"][part["slab"]] = {
         "feature": part["feature"], "run": part["run"], "sealed_at": part["sealed_at"],
         "cases": len(part["plan"]["cases"]), "workflows": covered,
+        "names": {key: (choice or {}).get("workflows", {}).get(key, "") for key in covered},
         "passed": False, "retired": False, "failed": [],
     }
     state["interface"] = list(dict.fromkeys(state["interface"] + part["plan"]["interface"]))
@@ -308,8 +309,12 @@ def _error(detail: str) -> str:
     return _clip(detail.strip().splitlines()[-1] if detail.strip() else "no error text")[:MAX_ERROR_CHARS]
 
 
-def _check_part(part: dict, entry: dict, outcomes: dict, details: dict, names: Dict[str, str]) -> dict:
-    """What one part's results say: its failed workflows, each with the error of its first failing test."""
+def _check_part(part: dict, entry: dict, outcomes: dict, details: dict) -> dict:
+    """What one part's results say: its failed workflows, each with the error of its first failing test.
+
+    A workflow is named as it was when its part was sealed: WF-1 of an earlier task is not WF-1 of this one.
+    """
+    names = entry.get("names") or {}
     failed: Dict[str, str] = {}
     for case in part["plan"]["cases"]:
         key = runner.case_key(part["slab"], case)
@@ -336,7 +341,6 @@ def _parts_to_run(exam: dict, state: dict, run_number: int) -> List[dict]:
 
 def check(
     project_dir: Path, home: Optional[Path] = None, timeout: int = runner.DEFAULT_TIMEOUT_SECONDS, python: str = "",
-    names: Optional[Dict[str, str]] = None,
 ) -> dict:
     """Run the exam once and record the result. Returns {"blocking", "notes", "report"}."""
     project_dir = Path(project_dir)
@@ -344,7 +348,7 @@ def check(
     state = seal.read_state(project_dir, home)
     parts = _parts_to_run(exam, state, _run_number(project_dir))
     outcomes, details = runner.run_parts(project_dir, parts, home, timeout, python)
-    results = [_check_part(part, state["parts"][part["slab"]], outcomes, details, names or {}) for part in parts]
+    results = [_check_part(part, state["parts"][part["slab"]], outcomes, details) for part in parts]
     total = sum(result["workflows"] for result in results)
     failed = sum(result["failed"] for result in results)
     state["history"] = (state["history"] + [{"at": _now(), "passed": total - failed, "failed": failed}])[-50:]
@@ -401,7 +405,7 @@ def status(project_dir: Path, home: Optional[Path] = None) -> dict:
     except seal.SealBroken as exc:
         return {"choice": choice, "sealed": False, "problem": str(exc)}
     parts = {
-        slab: {key: entry.get(key) for key in ("feature", "cases", "workflows", "passed", "failed", "retired")}
+        slab: {key: entry.get(key) for key in ("feature", "cases", "workflows", "names", "passed", "failed", "retired")}
         for slab, entry in state["parts"].items()
     }
     return {
@@ -527,8 +531,7 @@ def precommit_reasons(project_dir: Path, ready_so_far: bool, home: Optional[Path
         return [], notes + ["EXAM (non-blocking): not run this time, because other reasons already block; it runs once they are fixed"]
     try:
         timeout = int(config.get(CONFIG_TIMEOUT) or runner.DEFAULT_TIMEOUT_SECONDS)
-        names = choice["workflows"] if wanted else {}
-        result = check(project_dir, home, timeout, str(config.get(CONFIG_PYTHON) or ""), names)
+        result = check(project_dir, home, timeout, str(config.get(CONFIG_PYTHON) or ""))
     except runner.ExamNotRun as exc:
         return [f"exam could not run: {exc}"], notes
     return result["blocking"], notes + result["notes"]

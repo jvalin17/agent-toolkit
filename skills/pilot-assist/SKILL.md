@@ -60,13 +60,13 @@ The exam is optional and is one part of testing: end-to-end tests of whole workf
 For a `build` task, once the requirement list is written and before any code, ask the user: **"Do you want an exam on this work?"** Say in one line what it is (a separate agent writes end-to-end tests of whole workflows; you do not see them; precommit runs them).
 
 - **No:** write `{"wanted": false}` to `.scratch/pilot-assist/exam-choice.json` and go on.
-- **Yes:** propose the workflows worth examining, from the requirements: each one a path a user takes through the app from start to finish (for a shop: "add an item, pay, see the order in the order list"), named in plain words, with the requirement IDs it exercises. One per feature flow, not one per requirement. Let the user add, drop or change them. Then write their pick and run `/exam`:
+- **Yes:** propose the workflows worth examining, from the requirements: each one a path a user takes through the app from start to finish (for a shop: "add an item, pay, see the order in the order list"), named in plain words, with the requirement IDs it exercises. One per feature flow, not one per requirement. **The exam covers the whole app, not only the new work.** When the app already has features, run `python3 <toolkit>/scripts/atk.py pilot-assist exam status` first. Workflows of parts that passed are listed there by name and keep running at every precommit, so do not propose them again. For every existing feature that no part covers, propose a workflow as well, from its requirements document, the README or how the app is used today; leave its `requirements` list empty when it has no requirement IDs. Adding division to a calculator with no exam yet: one workflow for division, and one each for adding, subtracting and multiplying. Let the user add, drop or change them. Then write their pick and run `/exam`:
 
 ```json
 {"wanted": true, "workflows": [{"id": "WF-1", "name": "Add an item, pay, see the order in the order list", "requirements": ["REQ-1", "REQ-4"]}]}
 ```
 
-Precommit blocks until the question is answered, and, when the answer is yes, until every chosen workflow has a sealed test and all of them pass. A failure names the workflow, what the test expected and the error it got; nothing else of the exam is shown. A `fix` or `refactor` task has no exam.
+Precommit blocks until the question is answered, and, when the answer is yes, until every chosen workflow has a sealed test and all of them pass, together with every workflow that passed in an earlier task. A failure names the workflow, what the test expected and the error it got; nothing else of the exam is shown. A `fix` or `refactor` task has no exam.
 
 ## Step 1 — Classify and plan the gates
 

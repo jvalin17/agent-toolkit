@@ -19,7 +19,7 @@ Python projects whose end-to-end tests run under pytest only. For any other proj
 
 ## Step 1 — Agree the workflows
 
-If `.scratch/pilot-assist/exam-choice.json` does not hold the user's pick yet: propose workflows from the requirements, each one a path a user takes through the app from start to finish, named in plain words with the requirement IDs it exercises. One per feature flow, not one per requirement. Let the user add, drop or change them, then write:
+If `.scratch/pilot-assist/exam-choice.json` does not hold the user's pick yet: propose workflows from the requirements, each one a path a user takes through the app from start to finish, named in plain words with the requirement IDs it exercises. One per feature flow, not one per requirement. **The exam covers the whole app, not only the new work.** When the app already has features, run `python3 <toolkit>/scripts/atk.py pilot-assist exam status` first. Workflows of parts that passed are listed there by name and keep running at every precommit, so do not propose them again. For every existing feature that no part covers, propose a workflow as well, from its requirements document, the README or how the app is used today; leave its `requirements` list empty when it has no requirement IDs. Adding division to a calculator with no exam yet: one workflow for division, and one each for adding, subtracting and multiplying. Let the user add, drop or change them, then write:
 
 ```json
 {"wanted": true, "workflows": [{"id": "WF-1", "name": "Add an item, pay, see the order in the order list", "requirements": ["REQ-1", "REQ-4"]}]}
@@ -31,7 +31,7 @@ Start a **separate agent** with the model named by `exam_author_model` in `gates
 
 Give the author this brief and nothing from your own work on the feature:
 
-> Write the exam for `<feature>`, part `<slab>`: end-to-end tests for the workflows in `.scratch/pilot-assist/exam-choice.json`. Read `requirements/<slug>.md`, and `architecture/<slug>.md` and the design if they exist. The requirements decide **what** must happen in each workflow. The architecture and design tell you only **how to reach** the app (how it is started, its commands, endpoints, pages). Do not read the app's source.
+> Write the exam for `<feature>`, part `<slab>`: end-to-end tests for the workflows in `.scratch/pilot-assist/exam-choice.json`. Read `requirements/<slug>.md`, and `architecture/<slug>.md` and the design if they exist. The requirements decide **what** must happen in each workflow. The architecture and design tell you only **how to reach** the app (how it is started, its commands, endpoints, pages). For a workflow of a feature that was already there and has no requirements document, what must happen is what the app does today: read its README and help output and run it to see. Do not read the app's source.
 >
 > **End to end only.** Each test drives the app from the outside, the way a user or a client does, through a whole workflow: start it, do the steps, check what the user ends up seeing or what is stored. No test of a single function or class, no mocks of the app's own parts.
 >
@@ -56,7 +56,7 @@ Run `python3 <toolkit>/scripts/atk.py pilot-assist exam status`. It shows the pa
 
 ## How it is checked
 
-Precommit runs the exam last, once tests, lint and the requirement comparison are green, and checks the results. Every workflow passes, or precommit is blocked and names each failed workflow with what its test expected and the error it got. Nothing else of the exam is shown. The report is written to `pilot-assist-reports/`. The exam runs with the project's `.venv` Python when there is one; the user can name another with `"exam_python"` in `gates.json`.
+Precommit runs the exam last, once tests, lint and the requirement comparison are green, and checks the results. Every workflow passes, those of this task and those that passed in earlier tasks, or precommit is blocked and names each failed workflow with what its test expected and the error it got. Nothing else of the exam is shown. The report is written to `pilot-assist-reports/`. The exam runs with the project's `.venv` Python when there is one; the user can name another with `"exam_python"` in `gates.json`.
 
 ## Never
 

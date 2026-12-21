@@ -610,7 +610,47 @@ class TestAcrossRuns:
 
         blocking, _notes = _check(project, home, NAIVE)
 
-        assert blocking[0].startswith("exam: 2 of 2 workflows failed in part slab-1 — WF-1 (")
+        assert blocking[0].startswith(
+            "exam: 2 of 2 workflows failed in part slab-1 — WF-1 Refund an amount and find it in the ledger ("
+        )
+
+    def test_a_new_feature_is_examined_together_with_the_features_examined_before(self, sealed, home):
+        """Adding a feature: its own workflow is checked, and so is every workflow that passed in an earlier task."""
+        _check(sealed, home, CORRECT)
+        close_run(sealed, "committed")
+        start_run(sealed, "a receipt line after every refund", "prompt")
+        _choose(sealed, workflows=[{"id": "WF-1", "name": "Refund an amount and read the receipt", "requirements": []}])
+        receipt = (
+            "import subprocess\nimport sys\n\n\ndef test_a_refund_prints_a_receipt():\n"
+            "    done = subprocess.run([sys.executable, 'refunds.py', '3.00'], capture_output=True, text=True)\n"
+            "    assert done.stdout.startswith('refunded 3.00')\n"
+        )
+        cases = (("EX-9", "WF-1", "test_a_refund_prints_a_receipt", "refunding 3.00 prints a receipt line"),)
+        _write_draft(sealed, _plan(slab="receipts", cases=cases, test_file="test_receipts.py"), {"test_receipts.py": receipt})
+        assert exam.seal_draft(sealed, home)[0]
+
+        blocking, notes = _check(sealed, home, NO_REFUSAL)
+
+        assert len(blocking) == 1  # the new feature passes; the older refusal workflow is what broke
+        assert blocking[0].startswith(
+            "exam: 1 of 2 workflows failed in part slab-1 — WF-2 A negative refund is refused and nothing is recorded ("
+        )
+        assert notes[-1].startswith("EXAM (non-blocking): 2 of 3 workflows passed")
+
+    def test_an_earlier_workflow_keeps_its_own_name_when_a_new_task_reuses_its_id(self, sealed, home):
+        _check(sealed, home, CORRECT)
+        close_run(sealed, "committed")
+        start_run(sealed, "a receipt line after every refund", "prompt")
+        _choose(sealed, workflows=[{"id": "WF-1", "name": "Refund an amount and read the receipt"}])
+        receipt = "def test_a_refund_prints_a_receipt():\n    assert True\n"
+        cases = (("EX-9", "WF-1", "test_a_refund_prints_a_receipt", "refunding 3.00 prints a receipt line"),)
+        _write_draft(sealed, _plan(slab="receipts", cases=cases, test_file="test_receipts.py"), {"test_receipts.py": receipt})
+        assert exam.seal_draft(sealed, home)[0]
+
+        blocking, _notes = _check(sealed, home, NAIVE)
+
+        assert "— WF-1 Refund an amount and find it in the ledger (" in blocking[0]
+        assert "read the receipt" not in blocking[0]
 
     def test_an_exam_that_never_passed_is_not_carried_into_the_next_task(self, sealed, home):
         _check(sealed, home, NAIVE)
@@ -789,7 +829,7 @@ class TestStatus:
         assert shown["interface"] == ["python refunds.py <amount>", "ledger.txt"]
         assert shown["parts"]["slab-1"] == {
             "feature": "refunds ledger", "cases": 3, "workflows": ["WF-1", "WF-2"], "passed": False, "failed": [],
-            "retired": False,
+            "retired": False, "names": {row["id"]: row["name"] for row in WORKFLOWS},
         }
         assert "test_" not in json.dumps(shown)
 
@@ -911,6 +951,8 @@ class TestTheSkills:
         ".scratch/pilot-assist/exam-draft/",
         "atk.py pilot-assist exam seal",
         "Every chosen workflow needs at least one test",
+        "The exam covers the whole app, not only the new work",
+        "what must happen is what the app does today",
         "shared/reply-style.md",
     ])
     def test_the_exam_stub_says(self, needle):
@@ -921,6 +963,9 @@ class TestTheSkills:
         "never unit tests",
         "propose the workflows worth examining, from the requirements",
         "One per feature flow, not one per requirement",
+        "The exam covers the whole app, not only the new work",
+        "one workflow for division, and one each for adding, subtracting and multiplying",
+        "do not propose them again",
         '{"wanted": false}',
         "A `fix` or `refactor` task has no exam.",
         "never answer for them",
