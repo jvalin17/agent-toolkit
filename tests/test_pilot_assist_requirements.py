@@ -589,7 +589,8 @@ class TestThroughPrecommitFinalize:
         assert "1 of 3 — REQ-12 (An empty list exports a file with only the header row)" in blocking[0]
         assert "What to do: for each requirement named, write a test that proves it and put its id inside that test" in blocking[0]
 
-    def _seal_an_exam(self, project: Path) -> None:
+    def _write_an_exam(self, project: Path) -> None:
+        """What /exam leaves behind: the user's pick and a new exam waiting for precommit."""
         import pilot_assist_exam as exam
 
         draft = project / exam.DRAFT_RELATIVE
@@ -606,22 +607,22 @@ class TestThroughPrecommitFinalize:
             ("EX-4", "WF-2", "test_an_invoice_without_a_total_is_refused", "a missing total raises KeyError"),
         ]
         (draft / "plan.json").write_text(json.dumps({
-            "feature": "invoice-export", "slab": "export", "interface": ["invoices.export_csv(rows) -> str"],
+            "feature": "invoice-export",
             "cases": [
                 {"id": i, "workflow": w, "test_file": "test_export.py", "test_name": n, "description": d}
                 for i, w, n, d in cases
             ],
         }))
-        sealed, message = exam.seal_draft(project)
-        assert sealed, message
+        ready, message = exam.check_draft(project)
+        assert ready, message
 
     def test_when_every_requirement_has_a_test_and_the_exam_passes_precommit_passes(self, project, tmp_path, monkeypatch):
-        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
         _write_tests(project)
         (project / "invoices.py").write_text(INVOICES_SOURCE)
-        self._seal_an_exam(project)
+        self._write_an_exam(project)
 
         exit_code, report = self._finalize(project)
 
@@ -632,12 +633,12 @@ class TestThroughPrecommitFinalize:
         assert "EXAM (non-blocking): 2 of 2 workflows passed; report: pilot-assist-reports/" in report
 
     def test_a_failing_exam_blocks_precommit_and_names_what_failed(self, project, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
         _write_tests(project)
         (project / "invoices.py").write_text(INVOICES_SOURCE.replace(":.2f", ""))
-        self._seal_an_exam(project)
+        self._write_an_exam(project)
         capsys.readouterr()
 
         exit_code, _report = self._finalize(project)
@@ -646,20 +647,20 @@ class TestThroughPrecommitFinalize:
         blocking = [reason for reason in answer["blocking_reasons"] if reason.startswith("exam: ")]
         assert exit_code == 1 and not (project / ".gates" / "precommit-passed").exists()
         assert len(blocking) == 1
-        assert "1 of 2 workflows failed in part export — WF-1 Export the invoices and open the file (" in blocking[0]
+        assert "1 of 2 workflows failed — WF-1 Export the invoices and open the file (" in blocking[0]
         assert "test_" not in blocking[0].split("What to do:")[0]
         assert "What to do: each workflow named failed end to end" in blocking[0]
 
     def test_the_exam_is_not_run_while_something_else_blocks_precommit(self, project, tmp_path, monkeypatch, capsys):
-        import pilot_assist_seal as seal
+        import pilot_assist_exam as exam
 
-        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         monkeypatch.setitem(PRECOMMIT_FINDINGS, "rules", {"violations": 1, "items": ["a function over 60 lines"]})
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
         _write_tests(project)
         (project / "invoices.py").write_text(INVOICES_SOURCE.replace(":.2f", ""))
-        self._seal_an_exam(project)
+        self._write_an_exam(project)
         capsys.readouterr()
 
         exit_code, _report = self._finalize(project)
@@ -667,11 +668,33 @@ class TestThroughPrecommitFinalize:
         reasons = json.loads(capsys.readouterr().out)["blocking_reasons"]
         assert exit_code == 1
         assert not [reason for reason in reasons if reason.startswith("exam")]
-        assert [reason for reason in reasons if reason.startswith("EXAM (non-blocking): not run this time")]
-        assert seal.read_state(project)["history"] == []
+        assert [reason for reason in reasons if reason.startswith("EXAM (non-blocking): not written or run this time")]
+        assert (project / exam.DRAFT_RELATIVE / "plan.json").is_file() and not (project / "pilot-assist-reports").exists()
+
+    def test_every_precommit_needs_a_new_exam_and_removes_it_after_the_run(self, project, tmp_path, monkeypatch, capsys):
+        import pilot_assist_exam as exam
+
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
+        start_run(project, TASK)
+        _write_list(project, INVOICE_REQUIREMENTS[:2])
+        _write_tests(project)
+        (project / "invoices.py").write_text(INVOICES_SOURCE)
+        self._write_an_exam(project)
+        assert self._finalize(project)[0] == 0
+        assert not (project / exam.DRAFT_RELATIVE).exists()
+        capsys.readouterr()
+
+        exit_code, _report = self._finalize(project)
+
+        reasons = json.loads(capsys.readouterr().out)["blocking_reasons"]
+        assert exit_code == 1
+        assert [reason for reason in reasons if "non-blocking" not in reason] == [
+            reason for reason in reasons if reason.startswith("exam missing: the user asked for an exam and no new one is written")
+        ]
+        assert "What to do: everything else is green, so the exam is next. Run /exam" in reasons[0]
 
     def test_precommit_is_blocked_until_the_user_is_asked_about_an_exam(self, project, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
         _write_tests(project)
@@ -687,7 +710,7 @@ class TestThroughPrecommitFinalize:
     def test_a_user_who_wants_no_exam_passes_precommit_without_one(self, project, tmp_path, monkeypatch):
         import pilot_assist_exam as exam
 
-        monkeypatch.setattr("pilot_assist_seal._home", lambda home=None: tmp_path / "home")
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
         _write_tests(project)

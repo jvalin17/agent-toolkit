@@ -157,11 +157,10 @@ SECRET_FILE_PATTERNS = (
     re.compile(r"(^|/)private\.pem$"),
     re.compile(r"(^|/)flag\.key$"),
     re.compile(r"(^|/)gate-token\.jwt$"),
-    re.compile(r"(^|/)exam\.key$"),
-    # The exam's key, its state and, while it is being graded, the exam in the clear.
-    re.compile(r"(^|/)\.agent-toolkit/+exams(/|$)"),
+    # The exam, while it is being run.
+    re.compile(r"(^|/)\.agent-toolkit/+exam-runs(/|$)"),
 )
-SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt|exam\.key|\.agent-toolkit/+exams\b")
+SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt|\.agent-toolkit/+exam-runs\b")
 SECRET_MESSAGE = (
     "G-GATE-1: {name} is secret gate material: the agent may not read, copy or write it. "
     "What to do: leave it alone and carry on without it. Gates are unlocked by running "
@@ -193,23 +192,21 @@ APPROVE_MESSAGE = (
 # The pilot-assist exam (hooks/pilot_assist_exam.py). Its draft is written by a
 # separate agent and must not be read back by the one that builds the feature:
 # any agent may write there, none may read it, and no shell command may name it.
-# Ending the run (nothing is checked outside one), retiring a part of the exam
-# or discarding it is the user's decision.
+# Ending the run (nothing is checked outside one) is the user's decision.
 # Letter case and doubled slashes are ignored: some file systems do not tell them apart.
 EXAM_DRAFT_PATH = re.compile(r"(^|/)\.scratch/+pilot-assist/+exam-draft(/|$)", re.IGNORECASE)
 EXAM_DRAFT_BASH_REF = re.compile(r"exam-draft", re.IGNORECASE)
 EXAM_DRAFT_MESSAGE = (
     "The exam draft is closed to reading: the agent that builds the feature must not see the exam. "
-    "What to do: if you are writing the exam, write each file whole with the Write tool and seal it with "
-    "`atk pilot-assist exam seal`, which reports any mistake by file and line; `atk pilot-assist exam clear` "
-    "empties the draft. Otherwise leave the folder alone; "
-    "`atk pilot-assist exam status` shows what may be known."
+    "What to do: if you are writing the exam, write each file whole with the Write tool and check it with "
+    "`atk pilot-assist exam check`, which reports any mistake by file and line; `atk pilot-assist exam clear` "
+    "empties the draft. Otherwise leave the folder alone; precommit runs the exam and removes it."
 )
 EXAM_USER_COMMAND = re.compile(
-    r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?(stop|exam['\"]?\s+['\"]?(retire|discard))\b", re.DOTALL
+    r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?stop\b", re.DOTALL
 )
 EXAM_USER_MESSAGE = (
-    "Only the user may end a pilot-assist run, or retire or discard the exam. "
+    "Only the user may end a pilot-assist run. "
     "What to do: stop and tell the user what was reported and what you tried. "
     "If they agree, they run the command themselves."
 )

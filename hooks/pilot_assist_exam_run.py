@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run the sealed exam and say which of its cases passed.
+"""Run the exam and say which of its cases passed.
 
-The exam is opened into a folder under the toolkit's home, never into the
+The exam is copied into a folder under the toolkit's home, never run from the
 project, run with pytest against the project's code, and the folder is removed
 again whatever happens. What the run prints is not passed on: the caller gets
 one outcome per case and decides how much of it the agent may see.
@@ -14,6 +14,7 @@ Python and pytest only. A project in another language has no exam runner yet.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -25,9 +26,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-import pilot_assist_seal as seal
-
-RUN_FOLDER = "run"
+RUN_FOLDER = "exam-runs"
 RESULT_NAME = "exam-result.json"
 DEFAULT_TIMEOUT_SECONDS = 300
 # Settings that change what a test run means, or load code before it starts. The exam
@@ -134,9 +133,19 @@ def _environment(project_dir: Path) -> Dict[str, str]:
     return environment
 
 
+def _home(home: Optional[Path] = None) -> Path:
+    return Path(home) if home else Path.home()
+
+
+def run_dir(project_dir: Path, home: Optional[Path] = None) -> Path:
+    """Where this project's exam is copied to while it runs: outside the project, one folder per project."""
+    name = hashlib.sha256(str(Path(project_dir).resolve()).encode("utf-8")).hexdigest()[:16]
+    return _home(home) / ".agent-toolkit" / RUN_FOLDER / name
+
+
 def clear_leftovers(project_dir: Path, home: Optional[Path] = None) -> None:
-    """Remove any exam left open by a run that was killed before it could tidy up."""
-    base = seal.store_dir(project_dir, home) / RUN_FOLDER
+    """Remove any exam left by a run that was killed before it could tidy up."""
+    base = run_dir(project_dir, home)
     if base.is_dir():
         for leftover in base.iterdir():
             shutil.rmtree(leftover, ignore_errors=True)
@@ -157,7 +166,7 @@ def run_parts(
     """
     project_dir = Path(project_dir).resolve()
     clear_leftovers(project_dir, home)
-    base = seal.store_dir(project_dir, home) / RUN_FOLDER
+    base = run_dir(project_dir, home)
     base.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="exam-", dir=str(base)))
     result_file = folder / RESULT_NAME

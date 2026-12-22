@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""The pilot-assist exam: optional end-to-end tests the builder cannot read.
+"""The pilot-assist exam: optional end-to-end tests, written new for every precommit.
 
 After the requirements are settled the user is asked whether they want an exam.
-If they do, the agent proposes end-to-end workflows from the requirements, the
-user picks, and the answer is written to ``.scratch/pilot-assist/exam-choice.json``.
-A separate agent then writes one or more end-to-end tests per workflow
-(``/exam``); ``seal_draft`` checks the draft, encrypts it and removes it.
+If they do, the agent proposes end-to-end workflows for the whole app (the new
+work and every feature already there), the user picks, and the answer is
+written to ``.scratch/pilot-assist/exam-choice.json``.
 
-Precommit's finalize step runs the exam (``checked_at_precommit``) once
-everything else is green and checks the results: every workflow passes, or the
-precommit is blocked and names the workflows that failed with the error each
-gave. There are no levels and nothing else is revealed.
-
-A part can only be added to the exam. The user can retire one part or discard
-the whole exam.
+Nothing of an exam is kept. At each precommit, once everything else is green,
+a separate agent writes a new exam into ``.scratch/pilot-assist/exam-draft/``
+(``/exam``); precommit's finalize step runs it (``checked_at_precommit``),
+removes it and checks the results: every workflow passes, or the precommit is
+blocked and names the workflows that failed with the error each gave. The next
+precommit needs a new exam.
 """
 
 from __future__ import annotations
@@ -28,7 +26,6 @@ from typing import Dict, List, Optional, Tuple
 
 import pilot_assist_exam_run as runner
 import pilot_assist_record as work_record
-import pilot_assist_seal as seal
 
 DRAFT_RELATIVE = Path(".scratch") / "pilot-assist" / "exam-draft"
 CHOICE_RELATIVE = Path(".scratch") / "pilot-assist" / "exam-choice.json"
@@ -36,7 +33,6 @@ KEPT_CHOICE_RELATIVE = work_record.RECORD_DIR / "exam-choice.json"
 PLAN_NAME = "plan.json"
 REPORT_DIR = "pilot-assist-reports"
 CASE_KEYS = ("id", "workflow", "test_file", "test_name", "description")
-SLAB_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}\Z")
 TEST_FILE_NAME = re.compile(r"test_[A-Za-z0-9_]+\.py\Z")
 WORKFLOW_ID = re.compile(r"WF-\d{1,4}\Z")
 MAX_DRAFT_BYTES = 2_000_000
@@ -47,8 +43,8 @@ MAX_ERROR_CHARS = 240
 CONFIG_SWITCH = "pilot_assist_exam"
 CONFIG_TIMEOUT = "exam_timeout_seconds"
 CONFIG_PYTHON = "exam_python"
-NOT_YET_IN_A_RUN = -1
 USER_COMMAND = "atk pilot-assist exam"
+PART_NAME = "exam"
 
 
 def _now() -> str:
@@ -218,7 +214,7 @@ def _check_cases(plan: dict, tests: Dict[str, List[str]], workflows: Dict[str, s
 
 
 def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Optional[dict], List[str]]:
-    """(the part ready to seal, problems). The part is None when there is any problem."""
+    """(the exam ready to run, problems). The exam is None when there is any problem."""
     draft = Path(project_dir) / DRAFT_RELATIVE
     if not draft.is_dir():
         return None, [f"there is no draft at {DRAFT_RELATIVE}"]
@@ -227,63 +223,37 @@ def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Option
     problems += file_problems
     if plan is None:
         return None, problems
-    slab = str(plan.get("slab") or "").strip()
-    if slab and not SLAB_NAME.match(slab):
-        problems.append('"slab" must be lowercase letters, digits, "-" or "_"')
-    if not str(plan.get("feature") or "").strip():
-        problems.append('the plan needs a "feature"')
-    interface = plan.get("interface", [])
-    if not isinstance(interface, list) or not all(isinstance(line, str) for line in interface):
-        problems.append('"interface" must be a list of lines of text')
-        interface = []
     problems += _check_cases(plan, tests, workflows)
+    examined = {case.get("workflow") for case in plan["cases"] if isinstance(case, dict)}
+    for key in sorted(set(workflows) - examined):
+        problems.append(f"no test for workflow {key} ({workflows[key]})")
     if problems:
         return None, problems
     cases = [{key: _clip(case[key]) for key in CASE_KEYS} for case in plan["cases"]]
-    return {
-        "slab": slab, "feature": _clip(plan["feature"]), "files": files,
-        "plan": {"cases": cases, "interface": [_clip(line) for line in interface]},
-    }, []
+    return {"slab": PART_NAME, "feature": _clip(plan.get("feature") or ""), "files": files, "plan": {"cases": cases}}, []
 
 
-def seal_draft(project_dir: Path, home: Optional[Path] = None) -> Tuple[bool, str]:
-    """Check the draft, add it to the sealed exam as a new part and remove the draft."""
-    project_dir = Path(project_dir)
+def draft_waiting(project_dir: Path) -> bool:
+    return (Path(project_dir) / DRAFT_RELATIVE / PLAN_NAME).is_file()
+
+
+def check_draft(project_dir: Path) -> Tuple[bool, str]:
+    """For the exam's author: is the draft one precommit can run? Mistakes are given by file and line."""
     choice, problem = read_choice(project_dir)
-    part, problems = validate_draft(project_dir, (choice or {}).get("workflows", {}))
+    if choice is not None and not choice["wanted"]:
+        problem = "the user chose to have no exam on this work"
+    exam, problems = validate_draft(project_dir, (choice or {}).get("workflows", {}))
     if problem:
         problems = [problem] + problems
-    if part is None or problem:
+    if exam is None or problem:
         return False, (
-            "exam not sealed:\n" + "\n".join(f"- {found}" for found in problems)
+            "exam not ready:\n" + "\n".join(f"- {found}" for found in problems)
             + f"\nWrite the corrected files again, or start over with `{USER_COMMAND} clear`, which empties the draft."
         )
-    exam = seal.read_exam(project_dir, home)  # first: it settles a seal that was cut short
-    state = seal.read_state(project_dir, home)
-    part["slab"] = part["slab"] or f"part-{len(exam['parts']) + 1}"
-    if part["slab"] in state["parts"]:
-        return False, (
-            f"exam not sealed: a part named {part['slab']} is already sealed, and a part is only ever added. "
-            'Give this draft another "slab" name in plan.json and seal again.'
-        )
-    # Sealed before the run was opened: it belongs to the run that checks it first.
-    part["run"] = _run_number(project_dir) if work_record.run_is_open(project_dir) else NOT_YET_IN_A_RUN
-    part["sealed_at"] = _now()
-    exam["parts"].append(part)
-    covered = sorted({case["workflow"] for case in part["plan"]["cases"]})
-    state["parts"][part["slab"]] = {
-        "feature": part["feature"], "run": part["run"], "sealed_at": part["sealed_at"],
-        "cases": len(part["plan"]["cases"]), "workflows": covered,
-        "names": {key: (choice or {}).get("workflows", {}).get(key, "") for key in covered},
-        "passed": False, "retired": False, "failed": [],
-    }
-    state["interface"] = list(dict.fromkeys(state["interface"] + part["plan"]["interface"]))
-    seal.write_exam(project_dir, exam, state, home)
-    shutil.rmtree(project_dir / DRAFT_RELATIVE, ignore_errors=True)
-    work_record.record(project_dir, "exam_sealed", slab=part["slab"], cases=len(part["plan"]["cases"]))
+    covered = sorted({case["workflow"] for case in exam["plan"]["cases"]})
     return True, (
-        f"exam sealed: {len(part['plan']['cases'])} tests for {len(covered)} workflows in part {part['slab']} "
-        f"({', '.join(covered)}). The draft is removed."
+        f"exam ready: {len(exam['plan']['cases'])} tests for {len(covered)} workflows ({', '.join(covered)}). "
+        "Precommit runs it once and removes it."
     )
 
 
@@ -293,7 +263,7 @@ def clear_draft(project_dir: Path) -> str:
     return "exam: the draft is empty."
 
 
-# --- Checking the results -----------------------------------------------------------------
+# --- Running it and checking the results ------------------------------------------------------
 
 
 def _error(detail: str) -> str:
@@ -309,127 +279,60 @@ def _error(detail: str) -> str:
     return _clip(detail.strip().splitlines()[-1] if detail.strip() else "no error text")[:MAX_ERROR_CHARS]
 
 
-def _check_part(part: dict, entry: dict, outcomes: dict, details: dict) -> dict:
-    """What one part's results say: its failed workflows, each with the error of its first failing test.
+def check(
+    project_dir: Path, exam: dict, names: Dict[str, str], home: Optional[Path] = None,
+    timeout: int = runner.DEFAULT_TIMEOUT_SECONDS, python: str = "",
+) -> dict:
+    """Run this exam once, remove it and say what failed. Returns {"blocking", "notes", "report"}.
 
-    A workflow is named as it was when its part was sealed: WF-1 of an earlier task is not WF-1 of this one.
+    The draft stays only when the exam could not be run at all (``ExamNotRun``):
+    nothing about the code was learned, so the same exam is run next time.
     """
-    names = entry.get("names") or {}
+    project_dir = Path(project_dir)
+    outcomes, details = runner.run_parts(project_dir, [exam], home, timeout, python)
+    shutil.rmtree(project_dir / DRAFT_RELATIVE, ignore_errors=True)
     failed: Dict[str, str] = {}
-    for case in part["plan"]["cases"]:
-        key = runner.case_key(part["slab"], case)
+    for case in exam["plan"]["cases"]:
+        key = runner.case_key(exam["slab"], case)
         if outcomes[key] != runner.PASSED and case["workflow"] not in failed:
             failed[case["workflow"]] = f"{case['description']}: {_error(details.get(key, ''))}"
-    workflows = sorted({case["workflow"] for case in part["plan"]["cases"]})
-    entry["failed"] = sorted(failed)
-    entry["passed"] = entry["passed"] or not failed
-    told = "; ".join(f"{key} {names.get(key, '')}".strip() + f" ({failed[key]})" for key in sorted(failed))
-    return {"slab": part["slab"], "workflows": len(workflows), "failed": len(failed), "told": told}
-
-
-def _parts_to_run(exam: dict, state: dict, run_number: int) -> List[dict]:
-    """Parts of this run, and parts that passed in an earlier one (they guard what already worked)."""
-    chosen = []
-    for part in exam["parts"]:
-        entry = state["parts"].get(part["slab"], {})
-        if entry.get("retired"):
-            continue
-        if entry.get("passed") or entry.get("run") == run_number:
-            chosen.append(part)
-    return chosen
-
-
-def check(
-    project_dir: Path, home: Optional[Path] = None, timeout: int = runner.DEFAULT_TIMEOUT_SECONDS, python: str = "",
-) -> dict:
-    """Run the exam once and record the result. Returns {"blocking", "notes", "report"}."""
-    project_dir = Path(project_dir)
-    exam = seal.read_exam(project_dir, home)
-    state = seal.read_state(project_dir, home)
-    parts = _parts_to_run(exam, state, _run_number(project_dir))
-    outcomes, details = runner.run_parts(project_dir, parts, home, timeout, python)
-    results = [_check_part(part, state["parts"][part["slab"]], outcomes, details) for part in parts]
-    total = sum(result["workflows"] for result in results)
-    failed = sum(result["failed"] for result in results)
-    state["history"] = (state["history"] + [{"at": _now(), "passed": total - failed, "failed": failed}])[-50:]
-    seal.write_state(project_dir, state, home)
-    report = _write_report(project_dir, state, results)
-    work_record.record(project_dir, "exam_run", passed=total - failed, failed=failed)
-    blocking = [
-        f"exam: {result['failed']} of {result['workflows']} workflows failed in part {result['slab']} — {result['told']}"
-        for result in results if result["failed"]
-    ]
-    notes = [f"EXAM (non-blocking): {total - failed} of {total} workflows passed; report: {report}"]
+    workflows = sorted({case["workflow"] for case in exam["plan"]["cases"]})
+    report = _write_report(project_dir, exam, names, workflows, failed)
+    work_record.record(project_dir, "exam_run", passed=len(workflows) - len(failed), failed=len(failed))
+    blocking = []
+    if failed:
+        told = "; ".join(f"{key} {names.get(key, '')}".strip() + f" ({failed[key]})" for key in sorted(failed))
+        blocking = [f"exam: {len(failed)} of {len(workflows)} workflows failed — {told}"]
+    notes = [f"EXAM (non-blocking): {len(workflows) - len(failed)} of {len(workflows)} workflows passed; report: {report}"]
     return {"blocking": blocking, "notes": notes, "report": report}
 
 
-def _write_report(project_dir: Path, state: dict, results: List[dict]) -> str:
-    """Write the exam's report: what passed, what failed and the error each failure gave."""
-    newest = max(state["parts"].values(), key=lambda entry: entry.get("sealed_at", ""), default={})
-    feature = re.sub(r"[^a-z0-9]+", "-", str(newest.get("feature", "exam")).lower()).strip("-")[:60] or "exam"
+def _write_report(project_dir: Path, exam: dict, names: Dict[str, str], workflows: List[str], failed: Dict[str, str]) -> str:
+    """Write the result of this run: each workflow, passed or failed, and the error each failure gave."""
+    title = exam["feature"] or "exam"
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "exam"
     lines = [
-        f"# Pilot-assist exam: {newest.get('feature', '')}", "", f"Written by the toolkit at {_now()}.", "",
-        "| Part | Tests | Workflows | State |", "|---|---|---|---|",
+        f"# Pilot-assist exam: {title}", "", f"Written by the toolkit at {_now()}.",
+        f"{len(exam['plan']['cases'])} tests, written for this precommit and removed after the run.", "",
+        "| Workflow | Result |", "|---|---|",
     ]
-    for slab, entry in state["parts"].items():
-        if entry["retired"]:
-            status_text = "retired by the user"
-        elif entry["failed"]:
-            status_text = f"failing: {', '.join(entry['failed'])}"
-        else:
-            status_text = "passed" if entry["passed"] else "not run yet"
-        lines.append(f"| {slab} | {entry['cases']} | {', '.join(entry['workflows'])} | {status_text} |")
-    lines += ["", "## Runs", ""] + [
-        f"- {run['at']}: {run['passed']} workflows passed, {run['failed']} failed" for run in state["history"][-10:]
-    ]
-    for result in results:
-        if result["failed"]:
-            lines += ["", f"## Part {result['slab']}", ""] + [f"- {line}" for line in result["told"].split("; ")]
+    for key in workflows:
+        result = f"failed: {failed[key]}" if key in failed else "passed"
+        lines.append(f"| {key} {names.get(key, '')} | {result.replace('|', '/')} |")
     folder = project_dir / REPORT_DIR
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{time.strftime('%Y-%m-%d')}_{feature}.md"
+    path = folder / f"{time.strftime('%Y-%m-%d')}_{slug}.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return str(path.relative_to(project_dir))
 
 
-# --- What the agent and the user can ask for -------------------------------------------
+# --- What the agent can ask for ------------------------------------------------------------
 
 
-def status(project_dir: Path, home: Optional[Path] = None) -> dict:
-    """What may be known about the exam. Never a test's source."""
+def status(project_dir: Path) -> dict:
+    """What may be known about the exam: the user's choice and whether a new exam is waiting. Never a test."""
     choice, problem = read_choice(project_dir)
-    try:
-        runner.clear_leftovers(project_dir, home)
-        seal.read_exam(project_dir, home)
-        state = seal.read_state(project_dir, home)
-    except seal.SealBroken as exc:
-        return {"choice": choice, "sealed": False, "problem": str(exc)}
-    parts = {
-        slab: {key: entry.get(key) for key in ("feature", "cases", "workflows", "names", "passed", "failed", "retired")}
-        for slab, entry in state["parts"].items()
-    }
-    return {
-        "choice": choice, "choice_problem": problem, "sealed": bool(parts), "parts": parts,
-        "interface": state["interface"], "last_run": state["history"][-1] if state["history"] else None,
-    }
-
-
-def retire(project_dir: Path, slab: str, home: Optional[Path] = None) -> str:
-    """For the user: stop running one part. It stays in the sealed file."""
-    state = seal.read_state(project_dir, home)
-    if slab not in state["parts"]:
-        return f"exam: there is no part named {slab or '(none given)'}. Parts: {', '.join(state['parts']) or 'none'}."
-    state["parts"][slab].update(retired=True, failed=[])
-    seal.write_state(project_dir, state, home)
-    work_record.record(project_dir, "exam_part_retired", slab=slab)
-    return f"exam: part {slab} is retired. It stays in the sealed file and is no longer run."
-
-
-def discard(project_dir: Path, home: Optional[Path] = None) -> str:
-    """For the user: throw the whole exam away. The way out when its seal is broken or the project was moved."""
-    seal.discard(project_dir, home)
-    work_record.record(project_dir, "exam_discarded")
-    return "exam: the sealed exam, its key and its state are removed. Run /exam to have a new one written."
+    return {"choice": choice, "choice_problem": problem, "exam_waiting": draft_waiting(project_dir)}
 
 
 # --- Precommit ------------------------------------------------------------------------------
@@ -459,23 +362,14 @@ def _builds_a_feature(project_dir: Path) -> bool:
     return "implementation" in skills and plan.get("kind") == "build"
 
 
-def _answered_in_this_run(project_dir: Path) -> bool:
-    """False when the choice on file was written before this run started."""
+def _written_in_this_run(project_dir: Path, relative: Path) -> bool:
+    """False when this file was written before this run started."""
     run = work_record._read_run(project_dir) or {}
     try:
         started = calendar.timegm(time.strptime(str(run.get("started_at", "")), "%Y-%m-%dT%H:%M:%SZ"))  # UTC
-        return (Path(project_dir) / CHOICE_RELATIVE).stat().st_mtime >= started - 2
+        return (Path(project_dir) / relative).stat().st_mtime >= started - 2
     except (ValueError, OSError, OverflowError):
         return True
-
-
-def _attach_waiting_parts(project_dir: Path, state: dict, run_number: int, home: Optional[Path]) -> None:
-    """A part sealed before the run was opened joins the run that is about to check it."""
-    waiting = [entry for entry in state["parts"].values() if entry["run"] == NOT_YET_IN_A_RUN and not entry["retired"]]
-    for entry in waiting:
-        entry["run"] = run_number
-    if waiting:
-        seal.write_state(project_dir, state, home)
 
 
 def precommit_reasons(project_dir: Path, ready_so_far: bool, home: Optional[Path] = None) -> Tuple[List[str], List[str]]:
@@ -492,46 +386,33 @@ def precommit_reasons(project_dir: Path, ready_so_far: bool, home: Optional[Path
     choice, problem = read_choice(project_dir)
     if problem:
         return [f"exam choice: {problem}"], []
-    if choice is not None and not _answered_in_this_run(project_dir):
+    if choice is not None and not _written_in_this_run(project_dir, CHOICE_RELATIVE):
         choice = None  # an answer left over from an earlier task: the question is asked again
-    if choice is None and _builds_a_feature(project_dir):
-        return ["exam choice missing: the user has not been asked whether they want an exam on this work"], []
-    run_number = _run_number(project_dir)
-    wanted = bool(choice and choice["wanted"])
+    if choice is None:
+        if _builds_a_feature(project_dir):
+            return ["exam choice missing: the user has not been asked whether they want an exam on this work"], []
+        return [], []
     notes: List[str] = []
-    if choice is not None:
-        changed = _changed_since_first_answer(project_dir, choice, run_number)
-        if changed:
-            notes.append(f"EXAM (non-blocking): {changed}; tell the user")
-        if not wanted:
-            notes.append("EXAM (non-blocking): the user chose to have no exam on this work")
-    try:
-        exam = seal.read_exam(project_dir, home)
-        state = seal.read_state(project_dir, home)
-    except seal.SealBroken as exc:
-        if wanted:
-            return [f"exam seal broken: {exc}"], notes
-        return [], notes + [f"EXAM (non-blocking): an earlier exam in this project cannot be opened ({exc}); tell the user"]
-    if wanted:
-        _attach_waiting_parts(project_dir, state, run_number, home)
-        of_this_run = [slab for slab, entry in state["parts"].items() if entry["run"] == run_number]
-        if not of_this_run:
-            return ["exam missing: the user asked for an exam and none is sealed for this run"], notes
-        examined = {key for slab in of_this_run for key in state["parts"][slab]["workflows"]}
-        unexamined = sorted(set(choice["workflows"]) - examined)
-        if unexamined:
-            return [
-                f"exam incomplete: no exam test for {len(unexamined)} of {len(choice['workflows'])} workflows — "
-                + "; ".join(f"{key} ({choice['workflows'][key]})" for key in unexamined)
-            ], notes
-    # Without an exam on this work, parts that passed in earlier runs still guard what they covered.
-    if not _parts_to_run(exam, state, run_number):
-        return [], notes
+    changed = _changed_since_first_answer(project_dir, choice, _run_number(project_dir))
+    if changed:
+        notes.append(f"EXAM (non-blocking): {changed}; tell the user")
+    if not choice["wanted"]:
+        return [], notes + ["EXAM (non-blocking): the user chose to have no exam on this work"]
+    if draft_waiting(project_dir) and not _written_in_this_run(project_dir, DRAFT_RELATIVE / PLAN_NAME):
+        clear_draft(project_dir)  # left over from an earlier task
     if not ready_so_far:
-        return [], notes + ["EXAM (non-blocking): not run this time, because other reasons already block; it runs once they are fixed"]
+        return [], notes + [
+            "EXAM (non-blocking): not written or run this time, because other reasons already block; "
+            "it is written and run once they are fixed"
+        ]
+    if not draft_waiting(project_dir):
+        return ["exam missing: the user asked for an exam and no new one is written for this precommit"], notes
+    exam, problems = validate_draft(project_dir, choice["workflows"])
+    if exam is None:
+        return ["exam not usable: " + "; ".join(problems)], notes
     try:
         timeout = int(config.get(CONFIG_TIMEOUT) or runner.DEFAULT_TIMEOUT_SECONDS)
-        result = check(project_dir, home, timeout, str(config.get(CONFIG_PYTHON) or ""))
+        result = check(project_dir, exam, choice["workflows"], home, timeout, str(config.get(CONFIG_PYTHON) or ""))
     except runner.ExamNotRun as exc:
         return [f"exam could not run: {exc}"], notes
     return result["blocking"], notes + result["notes"]
