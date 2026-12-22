@@ -697,7 +697,7 @@ class TestThroughPrecommitFinalize:
         ]
         assert "What to do: everything else is green, so the exam is next. Run /exam" in reasons[0]
 
-    def test_precommit_is_blocked_until_the_user_is_asked_about_an_exam(self, project, tmp_path, monkeypatch, capsys):
+    def test_precommit_is_not_blocked_when_the_user_never_opted_in_to_an_exam(self, project, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         start_run(project, TASK)
         _write_list(project, INVOICE_REQUIREMENTS[:2])
@@ -707,9 +707,8 @@ class TestThroughPrecommitFinalize:
         exit_code, _report = self._finalize(project)
 
         answer = json.loads(capsys.readouterr().out)
-        assert exit_code == 1
-        assert [reason[:20] for reason in answer["blocking_reasons"] if "non-blocking" not in reason] == ["exam choice missing:"]
-        assert "What to do: ask the user now" in answer["blocking_reasons"][0]
+        assert [reason for reason in answer["blocking_reasons"] if reason.startswith("exam")] == []
+        assert "the user has not said they want an exam on this work, so there is none" in json.dumps(answer)
 
     def test_a_user_who_wants_no_exam_passes_precommit_without_one(self, project, tmp_path, monkeypatch):
         import pilot_assist_exam as exam

@@ -195,11 +195,12 @@ MISSING = "exam missing: the user asked for an exam and no new one is written fo
 
 
 class TestTheUsersChoice:
-    def test_precommit_blocks_until_the_user_has_been_asked(self, project, home):
+    def test_only_a_user_who_opted_in_is_blocked_so_no_answer_means_no_exam(self, project, home):
         blocking, notes = exam.checked_at_precommit(project, True, home)
 
-        assert blocking == ["exam choice missing: the user has not been asked whether they want an exam on this work"]
-        assert notes == []
+        assert blocking == []
+        assert notes == [exam.NOT_ASKED]
+        assert "ask them if they were never asked" in exam.NOT_ASKED
 
     def test_a_no_is_respected_and_noted(self, project, home):
         _choose(project, wanted=False)
@@ -277,7 +278,7 @@ class TestTheUsersChoice:
 
         assert exam.checked_at_precommit(project, True, home) == ([], [])
 
-    def test_a_build_with_no_requirement_list_is_still_asked(self, tmp_path, home):
+    def test_a_build_with_no_requirement_list_is_still_told_to_ask(self, tmp_path, home):
         project = tmp_path / "bare"
         project.mkdir()
         start_run(project, TASK, "prompt")
@@ -288,7 +289,7 @@ class TestTheUsersChoice:
         }))
         record_skill(project, "implementation")
 
-        assert exam.checked_at_precommit(project, True, home)[0][0].startswith("exam choice missing: ")
+        assert exam.checked_at_precommit(project, True, home) == ([], [exam.NOT_ASKED])
 
     def test_an_answer_left_from_an_earlier_task_does_not_count_for_the_next(self, written, home):
         _check(written, home, CORRECT)
@@ -297,9 +298,9 @@ class TestTheUsersChoice:
         start_run(written, "a second feature", "prompt")
         sync(written)
 
-        blocking, _notes = exam.checked_at_precommit(written, True, home)
+        blocking, notes = exam.checked_at_precommit(written, True, home)
 
-        assert blocking[0].startswith("exam choice missing: ")
+        assert blocking == [] and notes == [exam.NOT_ASKED]
 
     def test_outside_a_run_nothing_is_checked(self, written, home):
         close_run(written, "the user ended it")
@@ -940,7 +941,6 @@ class TestTheAgentIsKeptOut:
 
 class TestEveryExamBlockSaysWhatToDo:
     @pytest.mark.parametrize("reason", [
-        "exam choice missing: the user has not been asked whether they want an exam on this work",
         "exam choice: .scratch/pilot-assist/exam-choice.json cannot be read as JSON (line 1)",
         MISSING,
         "exam not usable: no test for workflow WF-2 (A negative refund is refused and nothing is recorded)",
@@ -949,11 +949,6 @@ class TestEveryExamBlockSaysWhatToDo:
     ])
     def test_the_reason_has_its_own_next_step(self, reason):
         assert specific_step(reason) not in ("", None, FALLBACK)
-
-    def test_an_unanswered_question_sends_the_agent_to_the_user(self):
-        step = specific_step("exam choice missing: the user has not been asked whether they want an exam on this work")
-
-        assert "ask the user now" in step and "Never answer for the user" in step
 
     def test_a_failed_workflow_is_fixed_in_the_app_not_in_the_exam(self):
         step = specific_step("exam: 1 of 2 workflows failed — WF-2 (assert 0 == 2)")

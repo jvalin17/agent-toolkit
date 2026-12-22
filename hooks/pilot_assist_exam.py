@@ -67,6 +67,9 @@ def _run_number(project_dir: Path) -> int:
 # --- The user's choice ------------------------------------------------------------------
 
 
+NOT_ASKED = "EXAM (non-blocking): the user has not said they want an exam on this work, so there is none; ask them if they were never asked"
+
+
 def read_choice(project_dir: Path) -> Tuple[Optional[dict], str]:
     """(the choice, problem). Both empty when the question has not been answered yet.
 
@@ -388,7 +391,7 @@ def precommit_reasons(project_dir: Path, ready_so_far: bool, home: Optional[Path
         choice = None  # an answer left over from an earlier task: the question is asked again
     if choice is None:
         if _builds_a_feature(project_dir):
-            return ["exam choice missing: the user has not been asked whether they want an exam on this work"], []
+            return [], [NOT_ASKED]
         return [], []
     notes: List[str] = []
     changed = _changed_since_first_answer(project_dir, choice, _run_number(project_dir))
