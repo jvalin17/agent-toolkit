@@ -181,7 +181,11 @@ def _requirement_reasons(project_dir: Path, tests_passed: bool) -> tuple:
 
 
 def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: bool) -> tuple:
-    """In a pilot-assist run: the requirement comparison, the code check, the test check, then the exam.
+    """In a pilot-assist run: the requirement comparison, the plan match, the code check, the test check, then the exam.
+
+    The plan match is the scripted review's part that precommit can do: every
+    requirement has a slab, every slab names a requirement, and the list is
+    as it was frozen.
 
     The code check is a script over the added lines (common errors and security
     flaws). The test check breaks added lines on purpose and expects the
@@ -195,7 +199,11 @@ def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: b
     from pilot_assist_exam import checked_at_precommit
     from pilot_assist_test_check import checked_at_precommit as tests_checked
 
+    from pilot_assist_review import checked_at_precommit as plan_checked
+
     blocking, notes = _requirement_reasons(project_dir, tests_passed)
+    plan_blocking, plan_notes = plan_checked(project_dir)
+    blocking, notes = blocking + plan_blocking, notes + plan_notes
     code_blocking, code_notes = code_checked(project_dir)
     blocking, notes = blocking + code_blocking, notes + code_notes
     test_blocking, test_notes = tests_checked(project_dir, ready_so_far and tests_passed and not blocking)

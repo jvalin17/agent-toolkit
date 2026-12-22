@@ -128,6 +128,16 @@ def cmd_summary(project_dir: Path, args) -> int:
     return 0 if written else 1
 
 
+def cmd_review(project_dir: Path) -> int:
+    """The scripted review: requirements, plan and tests matched by code. Exit 1 on a gap."""
+    import pilot_assist_review as scripted
+
+    found = scripted.review(project_dir)
+    print(json.dumps(found, indent=2))
+    print(f"pilot-assist: {len(found['gaps'])} gaps" + ("" if found["gaps"] else "; role agents may be spawned"))
+    return 1 if found["gaps"] else 0
+
+
 def cmd_feature_log(project_dir: Path, args) -> int:
     """The feature log as Markdown: printed, or written to --out."""
     import pilot_assist_feature_log as feature_log
@@ -151,6 +161,8 @@ def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args
         return cmd_decide(project_dir, args)
     if action == "summary":
         return cmd_summary(project_dir, args)
+    if action == "review":
+        return cmd_review(project_dir)
     if action == "feature-log":
         return cmd_feature_log(project_dir, args)
 
@@ -203,9 +215,10 @@ def main(argv=None) -> int:
     p_run = sub.add_parser(
         "pilot-assist",
         help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision; "
-             "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown",
+             "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown; "
+             "`review` matches requirements, plan and tests",
     )
-    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log"))
+    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review"))
     p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear"))
     p_run.add_argument("--decision", default="", help="decide: what was decided")
     p_run.add_argument("--reason", default="", help="decide: why")

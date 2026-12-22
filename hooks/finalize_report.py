@@ -198,6 +198,9 @@ def finalize_reviewer(project_dir: Path, findings_path: Path) -> int:
     reasons.extend(checks._check_review_depth(
         checks._get_session_action_audit(), current_mode.name, reviewer_stamp=not stamp_issues,
     ))
+    # In a pilot-assist run the scripted review (requirements, plan and tests matched by code) must be green.
+    from pilot_assist_review import checked_at_reviewer
+    reasons.extend(checked_at_reviewer(project_dir))
     passed = passed and not stamp_issues and len(reasons) == 0
 
     report_id = uuid.uuid4().hex[:8]

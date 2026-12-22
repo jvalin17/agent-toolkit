@@ -152,10 +152,13 @@ reviewers = recommend_reviewers(build_role="frontend", slab_name="auth-screen", 
   {"name": "<slab name>", "build_role": "<role>",
    "review_roles": ["<role1>", "<role2>"],
    "skills": ["reviewer", "evaluate", "precommit"],
-   "seams": ["POST /checkout", "Cart.total()"]}
+   "seams": ["POST /checkout", "Cart.total()"],
+   "requirements": ["REQ-1", "REQ-2"]}
 ], "created_at": "<ISO date>"}
 ```
 Precommit reads this file and blocks if any planned skill was skipped.
+
+`requirements` (per slab, needed in a `/pilot-assist` run with a requirement list): the IDs of the requirements this slab builds. There a script matches the plan with the list: every requirement needs a slab, every slab names at least one requirement, and only IDs on the list count. A gap blocks precommit and `/reviewer`.
 
 `seams` (optional per slab): the public boundaries this slab's tests observe behaviour through, agreed with the user before any test is written. Prefer existing seams, as few as possible, the highest you can reach. The TDD module writes tests only there; `/reviewer` and `/precommit` flag tests at unagreed seams.
 
