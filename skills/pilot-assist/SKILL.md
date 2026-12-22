@@ -57,6 +57,10 @@ IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test t
 
 At precommit a script checks every line the run added, the same way for every language, for common errors and security flaws: a value that can be null used with no check (`re.match(...).group()`, `data.get("user")["name"]`, `querySelector(...).value`, `!!`, `.unwrap()`), an `except` or `catch` that hides every error, a password or key written into the code, SQL or a shell command built from a value, `eval`, unsafe loading, a switched-off certificate check, a page built from unescaped values. A finding blocks precommit and names the file, the line and the fix. Fix the line and add a test for the case that would have gone wrong; never split or move a line to get past the check. It finds the direct forms only, so handle every missing value as you write the code, not when the check finds one.
 
+## Test check
+
+At precommit, once your tests pass, a script breaks lines you added on purpose, one at a time (`==` becomes `!=`, `<` becomes `>=`, `+` becomes `-`, `and` becomes `or`, `true` becomes `false`), and runs the project's tests again. Real tests fail. If they still pass, precommit is blocked with `tests miss a break` and names the file, the line and the change nobody noticed: write a test that passes with the line as it is and fails with that change. Which lines are broken is drawn at random each time, so test every branch and limit as you write the code. It works on the text, so it is the same for every language. The file is always put back.
+
 ## Exam
 
 The exam is optional and is one part of testing: end-to-end tests of whole workflows, never unit tests. Your own unit tests in `/implementation` are separate and always required.
@@ -70,7 +74,7 @@ For a `build` task, once the requirement list is written and before any code, as
 {"wanted": true, "workflows": [{"id": "WF-1", "name": "Add an item, pay, see the order in the order list", "requirements": ["REQ-1", "REQ-4"]}]}
 ```
 
-The exam itself is written at precommit, not now. Precommit blocks until the question is answered. When the answer is yes and everything else is green, precommit says `exam missing`: run `/exam` (a separate agent writes a new exam), then `/precommit` again, which runs it once and removes it. A failure names the workflow, what the test expected and the error it got; nothing else of the exam is shown. Fix the app; the next precommit needs a new exam. A `fix` or `refactor` task has no exam.
+The exam itself is written at precommit, not now. Precommit blocks until the question is answered. When the answer is yes and everything else is green, precommit says `exam missing`: run `/exam` (a separate agent writes a new exam), then `/precommit` again, which runs it once and removes it. A failure names the workflow, what the test expected and what its command printed last. Fix the app; the next precommit needs a new exam. The exam may be in any language: each test is one command that passes with exit code 0. A script throws away an exam that is rigged (mocks, assertions that cannot fail, data written straight into the store) or that proves nothing (it passes with no app there, or already passed before your change). A `fix` or `refactor` task has no exam.
 
 ## Step 1 — Classify and plan the gates
 

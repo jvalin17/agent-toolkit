@@ -181,19 +181,24 @@ def _requirement_reasons(project_dir: Path, tests_passed: bool) -> tuple:
 
 
 def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: bool) -> tuple:
-    """In a pilot-assist run: the requirement comparison, the code check, then the exam.
+    """In a pilot-assist run: the requirement comparison, the code check, the test check, then the exam.
 
     The code check is a script over the added lines (common errors and security
-    flaws, any language). The exam is optional (the user is asked after the
-    requirements). It comes last and only when nothing else blocks: its tests
-    are end to end and slow.
+    flaws). The test check breaks added lines on purpose and expects the
+    project's tests to fail. The exam is optional (the user is asked after the
+    requirements). The last two run the project's tests or the app, so each
+    comes only when nothing before it blocks. All of it is the same for every
+    language.
     """
     from pilot_assist_code_check import checked_at_precommit as code_checked
     from pilot_assist_exam import checked_at_precommit
+    from pilot_assist_test_check import checked_at_precommit as tests_checked
 
     blocking, notes = _requirement_reasons(project_dir, tests_passed)
     code_blocking, code_notes = code_checked(project_dir)
     blocking, notes = blocking + code_blocking, notes + code_notes
+    test_blocking, test_notes = tests_checked(project_dir, ready_so_far and tests_passed and not blocking)
+    blocking, notes = blocking + test_blocking, notes + test_notes
     exam_blocking, exam_notes = checked_at_precommit(project_dir, ready_so_far and tests_passed and not blocking)
     return blocking + exam_blocking, notes + exam_notes
 

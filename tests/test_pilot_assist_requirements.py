@@ -50,29 +50,33 @@ INVOICES_SOURCE = '''def export_csv(rows):
     lines = ["id,total"] + [f"{row['id']},{row['total']:.2f}" for row in rows]
     return "\\n".join(lines)
 '''
-EXAM_FOR_THE_EXPORT = '''import pytest
-import invoices
+# The exam uses the export from outside: it starts a new Python, calls it and reads what was printed.
+EXAM_FOR_THE_EXPORT = '''import json
+import subprocess
+import sys
 
-ROWS = [{"id": 7, "total": 12.5}, {"id": 8, "total": 3}]
+CALL = "import json, sys, invoices; print(invoices.export_csv(json.loads(sys.argv[1])))"
+
+
+def _export(rows):
+    return subprocess.run([sys.executable, "-c", CALL, json.dumps(rows)], capture_output=True, text=True)
 
 
 def test_one_row_per_invoice():
-    assert invoices.export_csv(ROWS).splitlines() == ["id,total", "7,12.50", "8,3.00"]
+    assert _export([{"id": 7, "total": 12.5}, {"id": 8, "total": 3}]).stdout.splitlines() == ["id,total", "7,12.50", "8,3.00"]
 
 
 def test_totals_keep_two_decimals():
-    assert invoices.export_csv([{"id": 8, "total": 3}]).endswith("8,3.00")
+    assert _export([{"id": 8, "total": 3}]).stdout.strip().endswith("8,3.00")
 
 
-def test_the_invoices_are_not_changed():
-    rows = [{"id": 7, "total": 12.5}]
-    invoices.export_csv(rows)
-    assert rows == [{"id": 7, "total": 12.5}]
+def test_an_empty_list_gives_the_header_only():
+    assert _export([]).stdout.splitlines() == ["id,total"]
 
 
 def test_an_invoice_without_a_total_is_refused():
-    with pytest.raises(KeyError):
-        invoices.export_csv([{"id": 9}])
+    done = _export([{"id": 9}])
+    assert done.returncode != 0 and "KeyError" in done.stderr
 '''
 TESTS_FOR_ONE_AND_TWO = '''import invoices
 
@@ -603,13 +607,13 @@ class TestThroughPrecommitFinalize:
         cases = [
             ("EX-1", "WF-1", "test_one_row_per_invoice", "each invoice is one row under the header"),
             ("EX-2", "WF-1", "test_totals_keep_two_decimals", "a total of 3 is written as 3.00"),
-            ("EX-3", "WF-1", "test_the_invoices_are_not_changed", "exporting leaves the invoices as they were"),
+            ("EX-3", "WF-1", "test_an_empty_list_gives_the_header_only", "no invoices gives the header row alone"),
             ("EX-4", "WF-2", "test_an_invoice_without_a_total_is_refused", "a missing total raises KeyError"),
         ]
         (draft / "plan.json").write_text(json.dumps({
             "feature": "invoice-export",
             "cases": [
-                {"id": i, "workflow": w, "test_file": "test_export.py", "test_name": n, "description": d}
+                {"id": i, "workflow": w, "run": f"{{python}} -m pytest {{exam}}/test_export.py::{n} -q -p no:cacheprovider", "description": d}
                 for i, w, n, d in cases
             ],
         }))

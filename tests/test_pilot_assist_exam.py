@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 import finalize_checks as fc
 import pilot_assist_exam as exam
+import pilot_assist_exam_honesty as honesty
 import pilot_assist_exam_run as runner
 from next_steps import FALLBACK, specific_step
 from path_protection import check_protected_paths
@@ -69,8 +70,11 @@ class TestRefusal:
     def test_a_negative_refund_is_refused_and_not_recorded(self):
         done = _refund("-5")[0]
         assert done.returncode == 2
+        assert "a refund cannot be negative" in done.stderr
         assert not LEDGER.exists()
 '''
+# The same refusal test without the line that reads the app's own message: it also passes where there is no app.
+HOLLOW_TESTS = EXAM_TESTS.replace('        assert "a refund cannot be negative" in done.stderr\n', "")
 CASES = [
     ("EX-1", "WF-1", "test_a_refund_is_rounded_and_written_to_the_ledger", "refunding 2.675 prints 'refunded 2.68' and the ledger holds 2.68"),
     ("EX-2", "WF-1", "test_two_refunds_are_both_in_the_ledger", "two refunds leave two ledger lines, in order"),
@@ -119,11 +123,16 @@ if __name__ == "__main__":
 '''
 
 
+def _pytest(test_file, name):
+    """The command of one case: any command will do; here it is pytest on one test of the exam."""
+    return f"{{python}} -m pytest {{exam}}/{test_file}::{name} -q -p no:cacheprovider"
+
+
 def _plan(cases=CASES, test_file="test_refunds.py", **extra):
     plan = {
         "feature": "refunds ledger",
         "cases": [
-            {"id": case_id, "workflow": workflow, "test_file": test_file, "test_name": name, "description": description}
+            {"id": case_id, "workflow": workflow, "run": _pytest(test_file, name), "description": description}
             for case_id, workflow, name, description in cases
         ],
     }
@@ -317,8 +326,12 @@ class TestCheckingADraft:
         assert (_draft(written) / "plan.json").is_file()
 
     @pytest.mark.parametrize("change, problem", [
-        (lambda plan: plan["cases"].pop(1), "test_refunds.py: tests with no case in the plan: test_two_refunds_are_both_in_the_ledger"),
-        (lambda plan: plan["cases"][0].update(test_name="test_refund_works"), "EX-1: no test named test_refund_works in test_refunds.py"),
+        (lambda plan: plan["cases"][0].update(run="{python} -m pytest {exam}/test_receipts.py"),
+         "EX-1: its command names {exam}/test_receipts.py, which is not in the draft"),
+        (lambda plan: plan["cases"][0].update(run="python -m pytest tests/ -q"),
+         "EX-1: its command does not run a file of the exam; name it as {exam}/<file>"),
+        (lambda plan: plan["cases"][0].update(run="sh {exam}/refund.sh 'unfinished"), "EX-1: its command cannot be read (No closing quotation)"),
+        (lambda plan: plan["cases"][0].pop("run"), "EX-1: missing run"),
         (lambda plan: plan["cases"][0].update(workflow="WF-9"), "EX-1: WF-9 is not a workflow the user chose"),
         (lambda plan: plan["cases"][0].update(workflow="refunding"), "EX-1: workflow must be an id such as WF-1"),
         (lambda plan: plan["cases"][2].update(description=" "), "EX-3: missing description"),
@@ -337,24 +350,30 @@ class TestCheckingADraft:
         assert f"- {problem}" in message.splitlines()
         assert draft.exists(), "a refused draft is left for the author to correct"
 
-    def test_a_test_file_that_does_not_parse_is_reported_by_line(self, project):
-        _write_draft(project, files={"test_refunds.py": "def test_a_refund_is_rounded(:\n    pass\n"})
+    def test_the_author_can_empty_a_draft_and_start_over(self, written):
+        ok, message = exam.check_draft(written)
+        assert ok, message
+
+        assert exam.clear_draft(written) == "exam: the draft is empty."
+        assert not _draft(written).exists()
+        assert "start over with `atk pilot-assist exam clear`" in exam.check_draft(written)[1]
+
+    def test_helper_files_and_folders_may_sit_beside_the_tests(self, project):
+        _choose(project)
+        draft = _write_draft(project)
+        (draft / "support").mkdir()
+        (draft / "support" / "amounts.json").write_text('["2.675", "10", "0.5"]')
+
+        assert exam.check_draft(project)[0]
+
+    def test_a_link_in_the_draft_is_refused(self, project):
+        _choose(project)
+        draft = _write_draft(project)
+        (draft / "app.py").symlink_to(project / "refunds.py")
 
         ok, message = exam.check_draft(project)
 
-        assert not ok
-        assert "- test_refunds.py: line 1: invalid syntax" in message.splitlines()
-
-    def test_only_test_files_belong_in_a_draft_and_the_author_can_empty_it(self, project):
-        draft = _write_draft(project, files={"test_refunds.py": EXAM_TESTS, "helpers.py": "RATE = 0.2\n"})
-
-        ok, message = exam.check_draft(project)
-
-        assert not ok
-        assert "- helpers.py: only plan.json and files named test_<name>.py belong in the draft" in message.splitlines()
-        assert "start over with `atk pilot-assist exam clear`" in message
-        assert exam.clear_draft(project) == "exam: the draft is empty."
-        assert not draft.exists()
+        assert not ok and "- app.py: a link does not belong in the draft" in message.splitlines()
 
     def test_no_draft_says_where_one_belongs(self, project):
         ok, message = exam.check_draft(project)
@@ -371,27 +390,16 @@ class TestCheckingADraft:
         assert not ok
         assert "- the user chose to have no exam on this work" in message.splitlines()
 
-    @pytest.mark.parametrize("hidden", [
-        "if True:\n    def test_only_sometimes():\n        assert False\n",
-        "import unittest\n\n\nclass RefundCase(unittest.TestCase):\n    def test_in_a_unittest_class(self):\n        assert False\n",
-        "def helper():\n    def test_inside_a_function():\n        assert False\n",
-    ])
-    def test_a_test_the_plan_cannot_list_is_refused(self, project, hidden):
-        _write_draft(project, files={"test_refunds.py": EXAM_TESTS + "\n\n" + hidden})
-
-        ok, message = exam.check_draft(project)
-
-        assert not ok
-        assert "tests must be plain functions or methods of a class named Test...; not under an if" in message
-
-
 class TestCheckingTheResults:
     def test_when_every_workflow_passes_precommit_is_not_blocked(self, written, home):
         blocking, notes = _check(written, home, CORRECT)
 
         report = "pilot-assist-reports/" + sorted((written / "pilot-assist-reports").iterdir())[0].name
         assert blocking == []
-        assert notes == [f"EXAM (non-blocking): 2 of 2 workflows passed; report: {report}"]
+        assert notes == [
+            f"EXAM (non-blocking): 2 of 2 workflows passed; report: {report}",
+            "EXAM (non-blocking): every test fails where there is no app, as it should",
+        ]
         assert "| WF-1 Refund an amount and find it in the ledger | passed |" in (written / report).read_text()
 
     def test_a_failed_workflow_blocks_and_is_named_with_what_was_expected_and_the_error(self, written, home):
@@ -412,12 +420,6 @@ class TestCheckingTheResults:
 
         assert blocking[0].startswith("exam: 2 of 2 workflows failed — WF-1 Refund an amount and find it in the ledger (")
         assert blocking[0].count("WF-1") == 1 and "; WF-2 A negative refund is refused" in blocking[0]
-
-    def test_the_tests_own_names_and_code_are_never_shown(self, written, home):
-        blocking, notes = _check(written, home, NAIVE)
-
-        shown = " ".join(blocking + notes) + next((written / "pilot-assist-reports").iterdir()).read_text()
-        assert "test_" not in shown and "subprocess" not in shown and "_refund(" not in shown
 
     def test_the_run_is_written_to_the_work_record(self, written, home):
         _check(written, home, NO_REFUSAL)
@@ -455,19 +457,6 @@ class TestCheckingTheResults:
         assert len(ran) == 1
         assert blocking[0].startswith("requirements without a test: 2 of 2")
 
-    def test_a_skipped_exam_test_does_not_pass(self, project, home):
-        _choose(project)
-        skipping = "import pytest\n" + EXAM_TESTS.replace(
-            "def test_two_refunds_are_both_in_the_ledger():",
-            '@pytest.mark.skip(reason="later")\ndef test_two_refunds_are_both_in_the_ledger():',
-        )
-        _write_draft(project, files={"test_refunds.py": skipping})
-
-        blocking, _notes = _check(project, home, CORRECT)
-
-        assert blocking[0].startswith("exam: 1 of 2 workflows failed — WF-1 ")
-        assert "the test was skipped" in blocking[0]
-
     def test_a_test_whose_fixture_fails_does_not_pass(self, project, home):
         _choose(project)
         broken = "import pytest\n" + EXAM_TESTS.replace(
@@ -502,17 +491,17 @@ class TestCheckingTheResults:
 
         blocking, _notes = _check(project, home, CORRECT)
 
-        assert "its test file could not be loaded: ModuleNotFoundError: No module named 'ledger_client'" in blocking[0]
+        assert "ModuleNotFoundError: No module named 'ledger_client'" in blocking[0]
 
     def test_a_run_that_takes_too_long_blocks_and_leaves_nothing_open(self, written, home, monkeypatch):
         def too_slow(*args, **kwargs):
-            raise subprocess.TimeoutExpired(cmd="pytest", timeout=300)
+            raise runner.ExamNotRun("timeout")
 
-        monkeypatch.setattr(runner.subprocess, "run", too_slow)
+        monkeypatch.setattr(runner, "_run_one", too_slow)
 
         blocking, _notes = exam.checked_at_precommit(written, True, home)
 
-        assert blocking == ["exam could not run: the exam did not finish within 300 seconds"]
+        assert blocking == ["exam could not run: the exam did not finish within 300 seconds (it was at EX-1)"]
         assert list(runner.run_dir(written, home).iterdir()) == []
         assert (_draft(written) / "plan.json").is_file(), "an exam that never ran is not thrown away"
 
@@ -573,7 +562,7 @@ class TestNoExamIsKept:
         )
         plan = _plan()
         plan["cases"].append({
-            "id": "EX-9", "workflow": "WF-3", "test_file": "test_receipts.py", "test_name": "test_a_refund_prints_a_receipt",
+            "id": "EX-9", "workflow": "WF-3", "run": _pytest("test_receipts.py", "test_a_refund_prints_a_receipt"),
             "description": "refunding 3.00 prints a receipt line",
         })
         _write_draft(project, plan, {"test_refunds.py": EXAM_TESTS, "test_receipts.py": receipt})
@@ -583,6 +572,207 @@ class TestNoExamIsKept:
         assert len(blocking) == 1  # the new feature works; an older workflow is what broke
         assert blocking[0].startswith("exam: 1 of 3 workflows failed — WF-2 A negative refund is refused and nothing is recorded (")
         assert notes[-1].startswith("EXAM (non-blocking): 2 of 3 workflows passed")
+
+
+SHELL_EXAM = """#!/bin/sh
+# Refund an amount and find it in the ledger.
+rm -f ledger.txt
+out=$("$1" refunds.py 2.675) || exit 1
+[ "$out" = "refunded 2.68" ] || { echo "expected 'refunded 2.68', got '$out'"; exit 1; }
+[ "$(cat ledger.txt)" = "2.68" ] || { echo "the ledger holds '$(cat ledger.txt)', not 2.68"; exit 1; }
+"""
+
+
+class TestAnyLanguage:
+    """A case is one command; it passed when the command ended with exit code 0."""
+
+    def _shell_exam(self, project):
+        _choose(project, workflows=WORKFLOWS[:1])
+        plan = {"feature": "refunds ledger", "cases": [{
+            "id": "EX-1", "workflow": "WF-1", "run": "sh {exam}/refund.sh {python}",
+            "description": "refunding 2.675 prints 'refunded 2.68' and the ledger holds 2.68",
+        }]}
+        _write_draft(project, plan, {"refund.sh": SHELL_EXAM})
+
+    def test_an_exam_that_is_a_shell_script_passes_when_the_script_exits_with_0(self, project, home):
+        self._shell_exam(project)
+
+        blocking, notes = _check(project, home, CORRECT)
+
+        assert blocking == []
+        assert notes[0].startswith("EXAM (non-blocking): 1 of 1 workflows passed")
+
+    def test_its_failure_is_the_last_thing_the_command_printed(self, project, home):
+        self._shell_exam(project)
+
+        blocking, _notes = _check(project, home, NAIVE)
+
+        assert blocking == [
+            "exam: 1 of 1 workflows failed — WF-1 Refund an amount and find it in the ledger "
+            "(refunding 2.675 prints 'refunded 2.68' and the ledger holds 2.68: expected 'refunded 2.68', got 'refunded 2.67')"
+        ]
+
+    def test_a_command_that_fails_and_prints_nothing_still_fails_the_workflow(self, project, home):
+        _choose(project, workflows=WORKFLOWS[:1])
+        plan = {"feature": "refunds ledger", "cases": [{
+            "id": "EX-1", "workflow": "WF-1", "run": "sh {exam}/quiet.sh", "description": "the ledger exists after a refund",
+        }]}
+        _write_draft(project, plan, {"quiet.sh": "test -f ledger.txt\n"})
+        (project / "ledger.txt").unlink(missing_ok=True)
+
+        blocking, _notes = _check(project, home, CORRECT)
+
+        assert blocking[0].endswith("(the ledger exists after a refund: the command failed and printed nothing)")
+
+    def test_the_command_is_not_given_to_a_shell(self, project):
+        assert runner.command_of({"run": "sh {exam}/a.sh 'two words'; rm -rf /"}, Path("/x"), "/usr/bin/python3") == [
+            "sh", "/x/a.sh", "two words;", "rm", "-rf", "/",
+        ]
+
+
+RIGGED = [
+    ("test_refunds.py", "from unittest.mock import patch", "a part of the app is replaced"),
+    ("test_refunds.py", "    monkeypatch.setattr(ledger, 'write', lambda line: None)", "a part of the app is replaced"),
+    ("checkout.spec.ts", "jest.mock('../src/ledger');", "a part of the app is replaced"),
+    ("CheckoutTest.java", "    @Mock private Ledger ledger;", "a part of the app is replaced"),
+    ("test_refunds.py", "    assert True", "this assertion cannot fail"),
+    ("checkout.spec.ts", "  expect(true).toBe(true);", "this assertion cannot fail"),
+    ("CheckoutTest.java", "    assertTrue(true);", "this assertion cannot fail"),
+    ("checkout.spec.ts", "  expect(200).toBe(200);", "this assertion cannot fail"),
+    ("test_refunds.py", '@pytest.mark.skip(reason="later")', "a skipped or half-run test proves nothing"),
+    ("checkout.spec.ts", "test.skip('a negative refund is refused', async () => {", "a skipped or half-run test proves nothing"),
+    ("checkout_test.go", '    t.Skip("flaky")', "a skipped or half-run test proves nothing"),
+    ("refund.sh", "python refunds.py -5 || true", "a failure is ignored here"),
+    ("test_refunds.py", "    except Exception: pass", "an error is hidden here"),
+    ("checkout.spec.ts", "  try { await pay(); } catch (e) {}", "an error is hidden here"),
+    ("test_refunds.py", "    db.execute(\"INSERT INTO ledger (amount) VALUES ('2.68')\")", "the test writes to the app's store itself"),
+    ("refund.sh", "sqlite3 shop.db \"UPDATE orders SET status = 'refunded' WHERE id = 7\"", "the test writes to the app's store itself"),
+    ("checkout.spec.ts", "import { refund } from '../src/refunds';", "the app's code is imported"),
+    ("test_refunds.py", "from refunds import main", "the app's code is imported"),
+    ("test_refunds.py", "import refunds", "the app's code is imported"),
+]
+
+
+class TestARiggedExamIsRefused:
+    """Ways a test passes whatever the app does. Found by reading the exam's files, in any language."""
+
+    @pytest.mark.parametrize("name, line, why", RIGGED)
+    def test_the_line_is_refused_and_named(self, project, name, line, why):
+        (project / "refunds.py").write_text(CORRECT)
+
+        problems = honesty.rigged(project, {name: ("first line\n" + line + "\n").encode()})
+
+        assert len(problems) == 1
+        assert problems[0].startswith(f"{name}: line 2: {why}")
+
+    @pytest.mark.parametrize("name, line", [
+        ("test_refunds.py", "    done = subprocess.run([sys.executable, 'refunds.py', '2.675'], capture_output=True, text=True)"),
+        ("test_refunds.py", "    assert done.returncode == 0"),
+        ("test_refunds.py", "import subprocess"),
+        ("test_refunds.py", "# assert True would prove nothing"),
+        ("checkout.spec.ts", "import { test, expect } from '@playwright/test';"),
+        ("checkout.spec.ts", "import { login } from './support/login';"),
+        ("checkout.spec.ts", "  await expect(page.getByText('Order 7')).toBeVisible();"),
+        ("refund.sh", '[ "$out" = "refunded 2.68" ] || exit 1'),
+        ("checkout_test.go", '    resp, err := http.Post(base+"/refunds", "application/json", body)'),
+    ])
+    def test_an_honest_line_is_left_alone(self, project, name, line):
+        (project / "refunds.py").write_text(CORRECT)
+
+        assert honesty.rigged(project, {name: (line + "\n").encode()}) == []
+
+    def test_the_author_is_told_at_the_check(self, project):
+        _choose(project)
+        _write_draft(project, files={"test_refunds.py": EXAM_TESTS.replace("assert done.returncode == 2", "assert True")})
+
+        ok, message = exam.check_draft(project)
+
+        assert not ok
+        assert "- test_refunds.py: line 28: this assertion cannot fail. Assert what the user ends up seeing or what is stored" in message.splitlines()
+
+    def test_precommit_does_not_run_a_rigged_exam(self, project, home):
+        _choose(project)
+        _write_draft(project, files={"test_refunds.py": "from unittest.mock import patch\n" + EXAM_TESTS})
+
+        blocking, _notes = _check(project, home, NAIVE)
+
+        assert blocking[0].startswith("exam not usable: test_refunds.py: line 1: a part of the app is replaced (mock, patch, stub or spy).")
+        assert not (project / "pilot-assist-reports").exists()
+
+
+class TestAnExamThatPassesMustProveSomething:
+    def test_a_test_that_passes_where_there_is_no_app_blocks(self, project, home):
+        _choose(project)
+        _write_draft(project, files={"test_refunds.py": HOLLOW_TESTS})
+
+        blocking, _notes = _check(project, home, CORRECT)
+
+        assert blocking == ["exam proves nothing: 1 of 3 tests pass in an empty folder, with no app there at all (EX-3)"]
+        assert not _draft(project).exists(), "it ran, so it is removed and a new one is needed"
+
+    def test_an_honest_exam_is_noted_as_failing_without_the_app(self, written, home):
+        blocking, notes = _check(written, home, CORRECT)
+
+        assert blocking == []
+        assert notes[1] == "EXAM (non-blocking): every test fails where there is no app, as it should"
+        assert "- every test fails where there is no app, as it should" in next((written / "pilot-assist-reports").iterdir()).read_text()
+
+    def test_a_failing_exam_is_not_run_a_second_time(self, written, home, monkeypatch):
+        monkeypatch.setattr(honesty, "proves_nothing", lambda *args: 1 / 0)
+
+        assert _check(written, home, NAIVE)[0][0].startswith("exam: 2 of 2 workflows failed")
+
+    def _committed(self, project):
+        (project / "refunds.py").write_text(CORRECT)
+        subprocess.run(["git", "add", "refunds.py"], cwd=project, check=True)
+        subprocess.run(["git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com", "commit", "-q", "-m", "refunds"],
+                       cwd=project, check=True)
+
+    WITH_RECEIPT = CORRECT.replace('    print(f"refunded {rounded}")', '    print(f"refunded {rounded}")\n    print("receipt printed")')
+    RECEIPT_TEST = (
+        "import subprocess\nimport sys\n\n\ndef test_a_refund_prints_a_receipt():\n"
+        "    done = subprocess.run([sys.executable, 'refunds.py', '3.00'], capture_output=True, text=True)\n"
+        "    assert done.stdout.splitlines() == ['refunded 3.00', 'receipt printed']\n"
+    )
+
+    def test_an_exam_that_already_passed_before_the_change_does_not_test_the_new_work(self, project, home):
+        self._committed(project)
+        _choose(project)
+        _write_draft(project, files={"test_refunds.py": EXAM_TESTS.replace('== "refunded 2.68"', '.startswith("refunded 2.68")')})
+
+        blocking, _notes = _check(project, home, self.WITH_RECEIPT)
+
+        assert blocking == [
+            "exam proves nothing: every test already passed on the code before this change, so the exam does not test the new work"
+        ]
+
+    def test_an_exam_with_a_test_for_the_new_work_passes(self, project, home):
+        self._committed(project)
+        _choose(project, workflows=WORKFLOWS + [{"id": "WF-3", "name": "Refund an amount and read the receipt"}])
+        plan = _plan()
+        plan["cases"].append({
+            "id": "EX-9", "workflow": "WF-3", "run": _pytest("test_receipts.py", "test_a_refund_prints_a_receipt"),
+            "description": "refunding 3.00 prints the refund and a receipt line",
+        })
+        _write_draft(project, plan, {"test_refunds.py": EXAM_TESTS.replace('== "refunded 2.68"', '.startswith("refunded 2.68")'),
+                                     "test_receipts.py": self.RECEIPT_TEST})
+
+        blocking, notes = _check(project, home, self.WITH_RECEIPT)
+
+        assert blocking == []
+        assert "EXAM (non-blocking): 1 of 4 tests fail on the code before this change, as tests of new work should" in notes
+
+    def test_the_code_before_is_the_last_commit_not_the_working_folder(self, project, tmp_path):
+        self._committed(project)
+        (project / "refunds.py").write_text(self.WITH_RECEIPT)
+        before = tmp_path / "before"
+        before.mkdir()
+
+        assert honesty.code_before(project, before) is True
+        assert (before / "refunds.py").read_text() == CORRECT
+
+    def test_a_project_with_no_commit_has_nothing_to_compare_with(self, project, tmp_path):
+        assert honesty.code_before(project, tmp_path) is False
 
 
 class TestTheExamRunIsNotTheProjectsToSteer:
@@ -610,16 +800,6 @@ class TestTheExamRunIsNotTheProjectsToSteer:
 
         assert blocking[0].startswith("exam: 2 of 2 workflows failed")
 
-    def test_start_up_code_in_the_project_is_not_run_by_the_exam_runner(self, written, home):
-        (written / "sitecustomize.py").write_text(
-            "import os, sys\nif 'run_exam.py' in ' '.join(sys.argv):\n    open('loaded-at-start-up', 'w').write('yes')\n"
-        )
-
-        blocking, _notes = _check(written, home, CORRECT)
-
-        assert blocking == []
-        assert not (written / "loaded-at-start-up").exists()
-
     def test_the_app_under_test_is_not_told_where_the_exam_is(self, written):
         environment = runner._environment(written.resolve())
 
@@ -630,7 +810,7 @@ class TestTheExamRunIsNotTheProjectsToSteer:
 
         blocking, _notes = _check(written, home, CORRECT)
 
-        assert blocking[0].startswith("exam could not run: the test runner could not be started")
+        assert blocking[0].startswith("exam could not run: the command of EX-1 could not be started")
 
 
 class TestAnExamBeingRunDoesNotOutliveItsRun:
@@ -638,7 +818,7 @@ class TestAnExamBeingRunDoesNotOutliveItsRun:
         assert home in runner.run_dir(written, home).parents and written not in runner.run_dir(written, home).parents
 
     def test_what_a_killed_run_left_behind_is_removed_before_anything_else(self, written, home):
-        left = runner.run_dir(written, home) / "exam-k3x9" / "exam"
+        left = runner.run_dir(written, home) / "exam-k3x9"
         left.mkdir(parents=True)
         (left / "test_refunds.py").write_text(EXAM_TESTS)
 
@@ -659,7 +839,7 @@ class TestAnExamBeingRunDoesNotOutliveItsRun:
         checking = subprocess.Popen([sys.executable, str(script)])
         try:
             for _ in range(100):
-                if run_folder.is_dir() and any((folder / "exam").is_dir() for folder in run_folder.iterdir()):
+                if run_folder.is_dir() and any((folder / "test_refunds.py").is_file() for folder in run_folder.iterdir()):
                     break
                 time.sleep(0.1)
             assert any(run_folder.iterdir()), "the exam was never started, so the test proves nothing"
@@ -802,8 +982,14 @@ class TestTheSkills:
         ".scratch/pilot-assist/exam-draft/",
         "atk.py pilot-assist exam check",
         "A new exam is written for every precommit, run once and removed. No exam is kept.",
-        "nothing about an earlier exam or what it failed on",
+        "nothing about what an earlier exam tested or which workflow failed",
         "Every chosen workflow needs at least one test",
+        "Use the language and test tool the project already uses",
+        "The test passed when the command ends with exit code 0",
+        "No part of the app replaced: no mock, patch, stub or spy",
+        "No data written straight into the app's store",
+        "Every test must fail when run in an empty folder with no app there",
+        "At least one test must fail on the code as it was before this change",
         "The exam covers the whole app, not only the new work",
         "what must happen is what the app's README and help say it does",
         "shared/reply-style.md",
@@ -819,6 +1005,9 @@ class TestTheSkills:
         "The exam covers the whole app, not only the new work",
         "one workflow for division, and one each for adding, subtracting and multiplying",
         "The exam itself is written at precommit, not now.",
+        "The exam may be in any language: each test is one command that passes with exit code 0.",
+        "## Test check",
+        "a script breaks lines you added on purpose, one at a time",
         "the next precommit needs a new exam",
         '{"wanted": false}',
         "A `fix` or `refactor` task has no exam.",
