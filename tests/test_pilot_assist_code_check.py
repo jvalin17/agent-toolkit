@@ -1,0 +1,279 @@
+"""The pilot-assist code check: common errors and security flaws on the lines a run added.
+
+A script that reads the added lines from git and holds each against a table of patterns, the same
+way for every language. A finding blocks precommit; lines the run did not change, and tests, are
+left alone.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "hooks"))
+
+import finalize_checks as fc  # noqa: E402
+import pilot_assist_code_check as code_check  # noqa: E402
+from next_steps import FALLBACK, specific_step  # noqa: E402
+from pilot_assist_record import close_run, start_run  # noqa: E402
+
+GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
+NULL_USE = "used at once"
+
+FLAGGED = [
+    # a null used as if it never were
+    ("orders/parse.py", 'order_id = re.match(r"ORD-(\\d+)", reference).group(1)', "match()/search() gives None"),
+    ("orders/parse.py", "year = DATE_PATTERN.search(line).group('year')", "match()/search() gives None"),
+    ("orders/view.py", 'city = customer.get("address")["city"]', ".get() gives None when the key is missing"),
+    ("orders/view.py", 'name = payload.get("user").get("name").strip()', ".get() gives None when the key is missing"),
+    ("orders/settings.py", 'region = os.getenv("SHOP_REGION").lower()', "os.getenv() gives None"),
+    ("web/cart.js", "const total = document.querySelector('#cart-total').textContent;", "a lookup in the page gives null"),
+    ("web/cart.ts", "const price = items.find(item => item.sku === sku).price;", "find()/match() gives nothing"),
+    ("web/cart.ts", "const major = version.match(/^(\\d+)\\./)[1];", "find()/match() gives nothing"),
+    ("web/session.js", "const user = JSON.parse(localStorage.getItem('user'));", "getItem() gives null"),
+    ("web/cart.ts", "const email = order.customer!.email;", "`!` tells the compiler"),
+    ("app/Cart.kt", "val total = cart.items!!.sumOf { it.price }", "`!!` crashes when the value is null"),
+    ("ios/Cart.swift", "let total = cart.total!.formatted()", "a forced unwrap crashes"),
+    ("ios/Cart.swift", "let order = try! decoder.decode(Order.self, from: data)", "a forced unwrap crashes"),
+    ("src/cart.rs", "let total = parse_total(&line).unwrap();", "unwrap() panics"),
+    ("src/Cart.java", "String city = customers.stream().filter(c -> c.id == id).findFirst().get().getCity();", "Optional.get() throws"),
+    ("src/Cart.java", "String city = addresses.get(customerId).getCity();", "a map's get() gives null"),
+    ("src/Cart.cs", "var city = customers.FirstOrDefault(c => c.Id == id).City;", "...OrDefault() gives null"),
+    ("app/cart.rb", "city = Customer.find_by(email: email).address", "find/match gives nil"),
+    ("src/Cart.php", "$city = $customers->find($id)->city;", "find()/first() gives null"),
+    ("cart/load.go", "order, _ := store.Load(orderID)", "the error this call returns is thrown away"),
+    # common errors
+    ("orders/sync.py", "    except:", "this except hides every error"),
+    ("orders/sync.py", "    except Exception: pass", "this except hides every error"),
+    ("web/sync.js", "try { await save(order); } catch (error) {}", "this catch hides every error"),
+    ("src/Sync.java", "} catch (IOException e) { }", "this catch hides every error"),
+    ("orders/basket.py", "def add_item(item, basket=[]):", "a list, dict or set as a default argument"),
+    ("orders/basket.py", 'if status is "paid":', "`is` compares identity"),
+    # security flaws
+    ("orders/settings.py", 'PAYMENTS_API_KEY = "shop-payments-key-7Qm2xLp9"', "a password, key or token is written into the code"),
+    ("web/config.js", "const dbPassword = 'Tr0ub4dor&3';", "a password, key or token is written into the code"),
+    ("config/app.rb", 'secret_token: "9f86d081884c7d659a2feaa0c55ad015"', "a password, key or token is written into the code"),
+    ("src/Config.java", 'private static final String API_TOKEN = "shop-api-token-4Kd8vRt1";', "a password, key or token"),
+    ("deploy/key.py", 'KEY = """-----BEGIN RSA PRIVATE KEY-----', "a private key is written into the code"),
+    ("orders/store.py", 'cursor.execute(f"SELECT total FROM orders WHERE id = {order_id}")', "SQL built by putting values into the text"),
+    ("orders/store.py", 'query = "SELECT * FROM orders WHERE email = \'%s\'" % email', "SQL built by putting values into the text"),
+    ("web/store.js", "db.query(`DELETE FROM orders WHERE id = ${req.params.id}`);", "SQL built by putting values into the text"),
+    ("src/Store.java", 'String sql = "SELECT * FROM orders WHERE email = \'" + email + "\'";', "SQL built by putting values into the text"),
+    ("src/Store.php", '$sql = "SELECT * FROM orders WHERE id = $id";', "SQL built by putting values into the text"),
+    ("orders/rules.py", "discount = eval(rule_text)", "eval() runs whatever text it is given"),
+    ("web/rules.js", "const discount = eval(req.body.rule);", "eval() runs whatever text it is given"),
+    ("orders/export.py", 'subprocess.run(f"zip {name}.zip {name}.csv", shell=True)', "shell=True lets a value"),
+    ("orders/export.py", 'os.system("rm -rf " + folder)', "os.system() with a command built from a value"),
+    ("web/export.js", "exec(`convert ${req.query.file} out.png`);", "exec() with a command built from a value"),
+    ("src/export.php", "system('convert ' . $file . ' out.png');", "a shell command built from a value"),
+    ("orders/cache.py", "basket = pickle.loads(request.data)", "this runs code hidden in the data it loads"),
+    ("orders/cache.py", "settings = yaml.load(handle)", "yaml.load() without a safe loader"),
+    ("orders/client.py", "response = requests.post(url, json=order, verify=False)", "this switches the certificate check off"),
+    ("web/client.js", "const agent = new https.Agent({ rejectUnauthorized: false });", "this switches the certificate check off"),
+    ("cart/client.go", "tls := &tls.Config{InsecureSkipVerify: true}", "this switches the certificate check off"),
+    ("web/cart.js", "banner.innerHTML = 'Welcome back, ' + user.name;", "a page built from an unescaped value"),
+    ("web/Cart.jsx", "<div dangerouslySetInnerHTML={{ __html: order.note }} />", "a page built from an unescaped value"),
+    ("deploy/install.sh", "chmod 777 /var/shop/uploads", "mode 777 lets every account"),
+    ("orders/export.py", "os.chmod(path, 0o777)", "mode 777 lets every account"),
+    ("orders/export.py", "name = tempfile.mktemp()", "tempfile.mktemp() gives a name another program can take"),
+    ("orders/server.py", 'app.run(host="0.0.0.0", debug=True)', "debug=True on a server"),
+    ("orders/reset.py", "reset_token = str(random.randint(100000, 999999))", "a secret made with an ordinary random generator"),
+    ("web/reset.js", "const resetToken = Math.random().toString(36).slice(2);", "a secret made with an ordinary random generator"),
+]
+
+CLEAN = [
+    ("orders/parse.py", 'found = re.match(r"ORD-(\\d+)", reference)'),
+    ("orders/view.py", 'city = customer.get("address", {}).get("city", "")'),
+    ("orders/view.py", 'address = customer.get("address")'),
+    ("orders/client.py", 'total = requests.get(f"{base}/orders/{order_id}", timeout=5).json()["total"]'),
+    ("orders/client.py", 'status = client.get("/health").status_code'),
+    ("orders/settings.py", 'region = os.getenv("SHOP_REGION", "eu").lower()'),
+    ("orders/settings.py", 'STRIPE_API_KEY = os.environ["STRIPE_API_KEY"]'),
+    ("orders/settings.py", 'API_KEY_HEADER = "X-Api-Key"'),
+    ("orders/settings.py", 'PASSWORD_ENV = "SHOP_DB_PASSWORD"'),
+    ("orders/settings.py", 'password = "<your password here>"'),
+    ("orders/forms.py", 'password_field = "password"'),
+    ("orders/forms.py", 'error = "The password must be at least 12 characters"'),
+    ("orders/store.py", 'cursor.execute("SELECT total FROM orders WHERE id = ?", (order_id,))'),
+    ("orders/store.py", 'log.info("Select a shipping option from the list for %s", order_id)'),
+    ("orders/rules.py", "discount = ast.literal_eval(rule_text)"),
+    ("orders/export.py", 'subprocess.run(["zip", f"{name}.zip", f"{name}.csv"], check=True)'),
+    ("orders/cache.py", "settings = yaml.safe_load(handle)"),
+    ("orders/cache.py", "settings = yaml.load(handle, Loader=yaml.SafeLoader)"),
+    ("orders/sync.py", "    except ConnectionError as error:"),
+    ("orders/basket.py", "def add_item(item, basket=None):"),
+    ("orders/basket.py", "if status is None:"),
+    ("orders/basket.py", "if discount is not None and total != 0:"),
+    ("orders/basket.py", "# os.system('rm -rf ' + folder) was removed in 2.1"),
+    ("orders/basket.py", 'MAX_ITEMS = 30  # a basket longer than this is "large"'),
+    ("web/cart.js", "const limit = 30; // eval(rule) was removed in 2.1"),
+    ("orders/settings.py", 'TOKEN_TYP = "GATE+JWT"'),
+    ("orders/reset.py", "reset_token = secrets.token_urlsafe(32)"),
+    ("web/cart.js", "const total = document.querySelector('#cart-total')?.textContent ?? '';"),
+    ("web/cart.ts", "const price = items.find(item => item.sku === sku)?.price ?? 0;"),
+    ("web/cart.ts", "if (order.total !== previous.total) { render(order); }"),
+    ("web/cart.js", "banner.textContent = 'Welcome back, ' + user.name;"),
+    ("web/cart.js", "banner.innerHTML = '';"),
+    ("web/sync.js", "try { await save(order); } catch (error) { log.error(error); }"),
+    ("web/api.js", "const order = await fetch(url).then(response => response.json());"),
+    ("app/Cart.kt", "val total = cart.items?.sumOf { it.price } ?: 0"),
+    ("app/Cart.kt", "if (a != b) return"),
+    ("ios/Cart.swift", "guard let total = cart.total else { return }"),
+    ("ios/Cart.swift", "if total != previous { render() }"),
+    ("src/cart.rs", "let total = parse_total(&line)?;"),
+    ("src/Cart.java", 'String city = customers.stream().filter(c -> c.id == id).findFirst().map(Customer::getCity).orElse("");'),
+    ("src/Cart.cs", "var city = customers.FirstOrDefault(c => c.Id == id)?.City;"),
+    ("cart/load.go", "order, err := store.Load(orderID)"),
+    ("orders/export.py", 'os.system("clear")'),
+    ("web/cart.js", "if (banner.innerHTML === previous) { return; }"),
+    ("deploy/install.sh", "chmod 640 /var/shop/uploads/config"),
+]
+
+
+class TestALine:
+    @pytest.mark.parametrize("path, line, finding", FLAGGED)
+    def test_a_flaw_on_the_line_is_found_and_says_what_to_do(self, path, line, finding):
+        found = code_check.check_line(path, line)
+
+        assert len(found) == 1, found
+        assert found[0].startswith(finding)
+        assert ". " in found[0], "every finding says what is wrong and then what to do"
+
+    @pytest.mark.parametrize("path, line", CLEAN)
+    def test_sound_code_is_left_alone(self, path, line):
+        assert code_check.check_line(path, line) == []
+
+    def test_a_null_finding_says_the_value_is_used_at_once(self):
+        assert NULL_USE in code_check.check_line("orders/view.py", 'city = customer.get("address")["city"]')[0]
+
+    def test_a_pattern_for_one_language_is_not_applied_to_another(self):
+        assert code_check.check_line("src/Cart.java", "if (!!ready) { start(); }") == []
+        assert code_check.check_line("app/Cart.kt", "val ready = flags!!") != []
+
+
+@pytest.fixture
+def shop(tmp_path):
+    """A committed project with one flaw already in it, and an open pilot-assist run."""
+    project = tmp_path / "shop"
+    (project / "orders").mkdir(parents=True)
+    (project / "orders" / "store.py").write_text(
+        "def total(cursor, order_id):\n"
+        '    cursor.execute(f"SELECT total FROM orders WHERE id = {order_id}")\n'
+        "    return cursor.fetchone()[0]\n"
+    )
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+    subprocess.run([*GIT, "commit", "-q", "-m", "orders store"], cwd=project, check=True)
+    start_run(project, "show the customer's city on the order page", "prompt")
+    return project
+
+
+class TestAtPrecommit:
+    def test_a_flaw_on_an_added_line_blocks_and_names_file_line_and_fix(self, shop):
+        (shop / "orders" / "view.py").write_text('def city(customer):\n    return customer.get("address")["city"]\n')
+
+        blocking, notes = code_check.checked_at_precommit(shop)
+
+        assert blocking == [
+            "code check: 1 findings on added lines — orders/view.py:2 .get() gives None when the key is missing, "
+            "and its result is used at once. Handle the missing case before using the value"
+        ]
+        assert notes == ["CODE CHECK (non-blocking): the added lines of 1 source files were checked for common errors and security flaws"]
+
+    def test_a_flaw_that_was_there_before_the_run_is_left_alone(self, shop):
+        with (shop / "orders" / "store.py").open("a") as handle:
+            handle.write("\n\ndef count(cursor):\n    cursor.execute(\"SELECT COUNT(*) FROM orders\")\n    return cursor.fetchone()[0]\n")
+
+        assert code_check.checked_at_precommit(shop)[0] == []
+
+    def test_a_flaw_added_to_an_existing_file_is_found_at_its_line(self, shop):
+        with (shop / "orders" / "store.py").open("a") as handle:
+            handle.write("\n\ndef remove(cursor, order_id):\n    cursor.execute(\"DELETE FROM orders WHERE id = \" + order_id)\n")
+
+        blocking, _notes = code_check.checked_at_precommit(shop)
+
+        assert blocking[0].startswith("code check: 1 findings on added lines — orders/store.py:7 SQL built by putting values into the text")
+
+    def test_code_in_any_language_is_checked_the_same_way(self, shop):
+        (shop / "web").mkdir()
+        (shop / "web" / "cart.ts").write_text("export const price = (items: Item[], sku: string) => items.find(i => i.sku === sku).price;\n")
+        (shop / "app").mkdir()
+        (shop / "app" / "Cart.kt").write_text("fun total(cart: Cart) = cart.items!!.sumOf { it.price }\n")
+
+        blocking, _notes = code_check.checked_at_precommit(shop)
+
+        assert blocking[0].startswith("code check: 2 findings on added lines — app/Cart.kt:1 `!!` crashes")
+        assert "; web/cart.ts:1 find()/match() gives nothing" in blocking[0]
+
+    def test_tests_and_files_that_are_not_code_are_not_checked(self, shop):
+        (shop / "tests").mkdir()
+        (shop / "tests" / "test_view.py").write_text('def test_city():\n    password = "Tr0ub4dor&3"\n    assert eval(password)\n')
+        (shop / "README.md").write_text('Set `password = "Tr0ub4dor&3"` in your shell.\n')
+
+        blocking, notes = code_check.checked_at_precommit(shop)
+
+        assert blocking == []
+        assert notes[0].startswith("CODE CHECK (non-blocking): the added lines of 0 source files")
+
+    def test_more_than_ten_findings_are_counted_and_the_first_ten_listed(self, shop):
+        (shop / "orders" / "rules.py").write_text("".join(f"rule_{n} = eval(text_{n})\n" for n in range(12)))
+
+        blocking, _notes = code_check.checked_at_precommit(shop)
+
+        assert blocking[0].startswith("code check: 12 findings on added lines — orders/rules.py:1 eval()")
+        assert blocking[0].count("orders/rules.py:") == 10 and blocking[0].endswith("; and 2 more")
+
+    def test_outside_a_run_nothing_is_checked(self, shop):
+        (shop / "orders" / "rules.py").write_text("discount = eval(rule_text)\n")
+        close_run(shop, "the user ended it")
+
+        assert code_check.checked_at_precommit(shop) == ([], [])
+
+    def test_the_user_can_switch_it_off_in_gates_json(self, shop):
+        (shop / "orders" / "rules.py").write_text("discount = eval(rule_text)\n")
+        (shop / "gates.json").write_text(json.dumps({"mode": "default", "pilot_assist_code_check": False}))
+
+        assert code_check.checked_at_precommit(shop) == (
+            [], ['CODE CHECK (non-blocking): switched off for this project ("pilot_assist_code_check": false in gates.json)'],
+        )
+
+    def test_a_project_with_no_commit_yet_is_checked_whole(self, tmp_path):
+        project = tmp_path / "new"
+        project.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / "rules.py").write_text("discount = eval(rule_text)\n")
+        start_run(project, "discount rules", "prompt")
+
+        assert code_check.checked_at_precommit(project)[0][0].startswith("code check: 1 findings on added lines — rules.py:1 eval()")
+
+    def test_a_crash_while_checking_blocks(self, shop, monkeypatch):
+        monkeypatch.setattr(code_check, "check_project", lambda project: 1 / 0)
+
+        blocking, _notes = code_check.checked_at_precommit(shop)
+
+        assert blocking[0].startswith("The code check could not be done (ZeroDivisionError: division by zero).")
+        assert "What to do:" in blocking[0]
+
+    def test_precommit_blocks_on_a_finding_and_does_not_ask_for_an_exam_yet(self, shop):
+        (shop / "orders" / "rules.py").write_text("discount = eval(rule_text)\n")
+
+        blocking, notes = fc._pilot_assist_reasons(shop, True, True)
+
+        assert [reason.split(":")[0] for reason in blocking] == ["code check"]
+        assert not [note for note in notes if note.startswith("EXAM")] or "not written or run" in " ".join(notes)
+
+    def test_the_finding_has_its_own_next_step(self):
+        step = specific_step("code check: 1 findings on added lines — orders/rules.py:1 eval() runs whatever text it is given")
+
+        assert step not in ("", None, FALLBACK)
+        assert "fix each line named" in step and "add a test" in step
+
+
+class TestTheSkill:
+    def test_pilot_assist_names_the_check(self):
+        text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text(encoding="utf-8")
+
+        assert "## Code check" in text and "the same way for every language" in text

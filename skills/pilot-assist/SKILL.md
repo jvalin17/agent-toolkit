@@ -53,6 +53,10 @@ For a `build` task, and whenever `/requirements` ran, once the requirements are 
 
 IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
+## Code check
+
+At precommit a script checks every line the run added, the same way for every language, for common errors and security flaws: a value that can be null used with no check (`re.match(...).group()`, `data.get("user")["name"]`, `querySelector(...).value`, `!!`, `.unwrap()`), an `except` or `catch` that hides every error, a password or key written into the code, SQL or a shell command built from a value, `eval`, unsafe loading, a switched-off certificate check, a page built from unescaped values. A finding blocks precommit and names the file, the line and the fix. Fix the line and add a test for the case that would have gone wrong; never split or move a line to get past the check. It finds the direct forms only, so handle every missing value as you write the code, not when the check finds one.
+
 ## Exam
 
 The exam is optional and is one part of testing: end-to-end tests of whole workflows, never unit tests. Your own unit tests in `/implementation` are separate and always required.
