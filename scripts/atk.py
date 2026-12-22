@@ -119,12 +119,40 @@ def cmd_decide(project_dir: Path, args) -> int:
     return 0 if written else 1
 
 
+def cmd_summary(project_dir: Path, args) -> int:
+    """One line for a finished step or slab: shown to the user and appended to the feature log."""
+    import pilot_assist_feature_log as feature_log
+
+    written, message = feature_log.add_entry(project_dir, args.change, args.requirement, args.stage)
+    print(message if written else f"pilot-assist: {message}")
+    return 0 if written else 1
+
+
+def cmd_feature_log(project_dir: Path, args) -> int:
+    """The feature log as Markdown: printed, or written to --out."""
+    import pilot_assist_feature_log as feature_log
+
+    text = feature_log.render(project_dir, args.feature)
+    if not args.out:
+        print(text, end="")
+        return 0
+    target = Path(args.out) if Path(args.out).is_absolute() else project_dir / args.out
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    print(f"pilot-assist: the feature log is written to {target}")
+    return 0
+
+
 def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=None) -> int:
     """For the user: end the open /pilot-assist run where no hook sees what they type."""
     import pilot_assist_record as work_record
 
     if action == "decide":
         return cmd_decide(project_dir, args)
+    if action == "summary":
+        return cmd_summary(project_dir, args)
+    if action == "feature-log":
+        return cmd_feature_log(project_dir, args)
 
     if action == "exam":
         return cmd_exam(project_dir, exam_action or "status")
@@ -173,14 +201,19 @@ def main(argv=None) -> int:
     sub.add_parser("status")
 
     p_run = sub.add_parser(
-        "pilot-assist", help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision",
+        "pilot-assist",
+        help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision; "
+             "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown",
     )
-    p_run.add_argument("action", choices=("status", "stop", "exam", "decide"))
+    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log"))
     p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear"))
     p_run.add_argument("--decision", default="", help="decide: what was decided")
     p_run.add_argument("--reason", default="", help="decide: why")
-    p_run.add_argument("--stage", default="", help="decide: the stage of the flow (default: the plan's current step)")
-    p_run.add_argument("--requirement", default="", help="decide: the requirement it belongs to (an ID such as REQ-3, or words)")
+    p_run.add_argument("--stage", default="", help="decide, summary: the stage of the flow (default: the plan's current step)")
+    p_run.add_argument("--requirement", default="", help="decide, summary: the requirement it belongs to (an ID such as REQ-3)")
+    p_run.add_argument("--change", default="", help="summary: one sentence saying what changed")
+    p_run.add_argument("--feature", default="", help="feature-log: only the features whose name holds this text")
+    p_run.add_argument("--out", default="", help="feature-log: write the Markdown to this file")
 
     p_commit = sub.add_parser("commit")
     p_commit.add_argument("-m", "--message", required=True)
