@@ -21,6 +21,7 @@ memory/
 requirements/pilot-assist.md
 **/pilot-assist*.md
 pilot-assist-reports/
+pilot-assist-logs/
 
 # Session state — managed by hooks only
 .session/

@@ -110,9 +110,21 @@ def cmd_exam(project_dir: Path, action: str) -> int:
     return 0
 
 
-def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "") -> int:
+def cmd_decide(project_dir: Path, args) -> int:
+    """Write one decision the agent took without asking to the decision log."""
+    import pilot_assist_decisions as decisions
+
+    written, message = decisions.log_decision(project_dir, args.decision, args.reason, args.stage, args.requirement)
+    print(f"pilot-assist: {message}")
+    return 0 if written else 1
+
+
+def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=None) -> int:
     """For the user: end the open /pilot-assist run where no hook sees what they type."""
     import pilot_assist_record as work_record
+
+    if action == "decide":
+        return cmd_decide(project_dir, args)
 
     if action == "exam":
         return cmd_exam(project_dir, exam_action or "status")
@@ -160,9 +172,15 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     sub.add_parser("status")
 
-    p_run = sub.add_parser("pilot-assist", help="show or end the open /pilot-assist run; `exam check|status|clear`")
-    p_run.add_argument("action", choices=("status", "stop", "exam"))
+    p_run = sub.add_parser(
+        "pilot-assist", help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision",
+    )
+    p_run.add_argument("action", choices=("status", "stop", "exam", "decide"))
     p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear"))
+    p_run.add_argument("--decision", default="", help="decide: what was decided")
+    p_run.add_argument("--reason", default="", help="decide: why")
+    p_run.add_argument("--stage", default="", help="decide: the stage of the flow (default: the plan's current step)")
+    p_run.add_argument("--requirement", default="", help="decide: the requirement it belongs to (an ID such as REQ-3, or words)")
 
     p_commit = sub.add_parser("commit")
     p_commit.add_argument("-m", "--message", required=True)
@@ -182,7 +200,7 @@ def main(argv=None) -> int:
     if args.cmd == "status":
         return cmd_status(project)
     if args.cmd == "pilot-assist":
-        return cmd_pilot_assist(project, args.action, args.exam_action)
+        return cmd_pilot_assist(project, args.action, args.exam_action, args)
     if args.cmd == "commit":
         return cmd_commit(project, args.message, args.extra)
     if args.cmd == "push":

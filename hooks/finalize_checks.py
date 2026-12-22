@@ -191,6 +191,7 @@ def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: b
     language.
     """
     from pilot_assist_code_check import checked_at_precommit as code_checked
+    from pilot_assist_decisions import precommit_notes as decision_notes
     from pilot_assist_exam import checked_at_precommit
     from pilot_assist_test_check import checked_at_precommit as tests_checked
 
@@ -200,7 +201,7 @@ def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: b
     test_blocking, test_notes = tests_checked(project_dir, ready_so_far and tests_passed and not blocking)
     blocking, notes = blocking + test_blocking, notes + test_notes
     exam_blocking, exam_notes = checked_at_precommit(project_dir, ready_so_far and tests_passed and not blocking)
-    return blocking + exam_blocking, notes + exam_notes
+    return blocking + exam_blocking, notes + exam_notes + decision_notes(project_dir)
 
 
 def _maybe_spot_check(
