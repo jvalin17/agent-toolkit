@@ -131,7 +131,40 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
             return run_command([sys.executable, "-m", "pytest", "-q"], cwd)
     if (cwd / "package.json").exists():
         return run_command(["npm", "test", "--if-present"], cwd)
+    other = _other_test_command(cwd)
+    if other:
+        return run_command(other, cwd)
     return CheckResult(name="tests", passed=True, detail="no test runner detected — skipped")
+
+
+# The usual test command of other kinds of project: (a file that marks the project, the command).
+# A wrapper script in the project (./gradlew, ./mvnw) is used when it is there.
+OTHER_TEST_RUNNERS = (
+    (("go.mod",), ["go", "test", "./..."]),
+    (("Cargo.toml",), ["cargo", "test", "--quiet"]),
+    (("gradlew",), ["./gradlew", "test", "--quiet"]),
+    (("build.gradle", "build.gradle.kts"), ["gradle", "test", "--quiet"]),
+    (("mvnw",), ["./mvnw", "-q", "test"]),
+    (("pom.xml",), ["mvn", "-q", "test"]),
+    (("*.sln", "*.csproj", "*.fsproj"), ["dotnet", "test", "--nologo"]),
+    (("Package.swift",), ["swift", "test"]),
+    (("mix.exs",), ["mix", "test"]),
+    ((".rspec",), ["bundle", "exec", "rspec"]),
+    (("phpunit.xml", "phpunit.xml.dist"), ["vendor/bin/phpunit"]),
+)
+
+
+def _other_test_command(cwd: Path) -> list[str] | None:
+    """The test command for a Go, Rust, Java, .NET, Swift, Elixir, Ruby or PHP project, when its program is installed."""
+    import shutil
+
+    for markers, command in OTHER_TEST_RUNNERS:
+        if not any(list(cwd.glob(marker)) if "*" in marker else (cwd / marker).exists() for marker in markers):
+            continue
+        program = command[0]
+        if (cwd / program).is_file() if "/" in program else shutil.which(program):
+            return list(command)
+    return None
 
 
 def detect_and_run_lint(cwd: Path, config: dict) -> CheckResult:

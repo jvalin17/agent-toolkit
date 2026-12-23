@@ -181,7 +181,7 @@ class TestAtPrecommit:
             "code check: 1 findings on added lines — orders/view.py:2 .get() gives None when the key is missing, "
             "and its result is used at once. Handle the missing case before using the value"
         ]
-        assert notes == ["CODE CHECK (non-blocking): the added lines of 1 source files were checked for common errors and security flaws"]
+        assert notes == ["CODE CHECK (non-blocking): the added lines of 1 source and settings files were checked for common errors and security flaws"]
 
     def test_a_flaw_that_was_there_before_the_run_is_left_alone(self, shop):
         with (shop / "orders" / "store.py").open("a") as handle:
@@ -216,7 +216,7 @@ class TestAtPrecommit:
         blocking, notes = code_check.checked_at_precommit(shop)
 
         assert blocking == []
-        assert notes[0].startswith("CODE CHECK (non-blocking): the added lines of 0 source files")
+        assert notes[0].startswith("CODE CHECK (non-blocking): the added lines of 0 source and settings files")
 
     def test_more_than_ten_findings_are_counted_and_the_first_ten_listed(self, shop):
         (shop / "orders" / "rules.py").write_text("".join(f"rule_{n} = eval(text_{n})\n" for n in range(12)))

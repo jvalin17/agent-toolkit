@@ -466,7 +466,13 @@ def check_project(project_dir: Path) -> Tuple[List[Finding], int]:
     """(findings on the added lines, source files checked)."""
     findings: List[Finding] = []
     checked = 0
+    import pilot_assist_infra_check as infra
+
     for relative, lines in sorted(added_lines(Path(project_dir)).items()):
+        if lines and infra.kind_of(relative):  # a settings or infrastructure file: its own checks
+            checked += 1
+            findings += infra.findings(relative, list(_whole_file(Path(project_dir), relative).values()), lines)
+            continue
         if not _is_source(relative) or not lines:
             continue
         checked += 1
@@ -498,7 +504,7 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
     if _config(project_dir).get(CONFIG_SWITCH) is False:
         return [], [f'CODE CHECK (non-blocking): switched off for this project ("{CONFIG_SWITCH}": false in gates.json)']
     findings, checked = check_project(project_dir)
-    notes = [f"CODE CHECK (non-blocking): the added lines of {checked} source files were checked for common errors and security flaws"]
+    notes = [f"CODE CHECK (non-blocking): the added lines of {checked} source and settings files were checked for common errors and security flaws"]
     if not findings:
         return [], notes
     listed = "; ".join(f"{name}:{line} {text}" for name, line, text in findings[:MAX_LISTED])
