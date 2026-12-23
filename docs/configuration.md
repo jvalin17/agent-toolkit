@@ -47,7 +47,7 @@ Enforcement is always block. A `gates.json` that exists but cannot be parsed blo
 | Option | When |
 |--------|------|
 | `gate_mode: signed` | Team `main`, branch protection, JWT attestation |
-| `profile: strict` / `paranoid` | Signed mode only — extra push gates |
+| `profile: strict` / `paranoid` | Signed gate mode only — extra commit and push gates. No effect in legacy gate mode |
 | `AGENT_TOOLKIT_MODE=safe` | One-session mode override |
 | `AGENT_TOOLKIT_DEV=1` | Developer mode, for working on the toolkit itself: launched with this inside the toolkit's own repository (its main checkout or a git worktree of it), no hook is applied, including the hooks of an installed plugin copy once it is up to date. It does nothing in any other project. Run `/precommit` by hand |
 | Env overrides | Maintainer/CI — any key as `AGENT_TOOLKIT_<KEY>`; full list in [`.env.example`](../.env.example) |

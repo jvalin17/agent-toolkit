@@ -30,8 +30,11 @@ Pipeline: [docs/workflow.md](docs/workflow.md) · Multi-host: [docs/other-llms.m
 ## Quick start
 
 ```bash
-# Any project (installs release v0.1.0)
-curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.1.0/setup.sh | bash
+# Any project (installs release v0.2.0)
+curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.2.0/setup.sh | bash
+
+# As a Python package: the atk, agent-toolkit-setup and agent-toolkit-mcp commands, and `import agent_toolkit`
+pip install "git+https://github.com/jvalin17/agent-toolkit@v0.2.0"
 
 # Claude Code (full hooks)
 git clone https://github.com/jvalin17/agent-toolkit.git
@@ -91,7 +94,7 @@ agent-toolkit-continue "Build a price comparison feature"
 | Cross-cutting | Security, Production, QA, Architect, Code Health, Requirements, Research |
 | Specialized | Game Dev, Embedded/IoT, Legal & Compliance |
 
-Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Factor) + practical (95+ repos). Coding standards: C, C++, C#, Go, Java, Kotlin, MATLAB, Python, Rust, Swift, TypeScript.
+Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Factor) + practical (85+ repos). Coding standards: C, C++, C#, Go, Java, Kotlin, MATLAB, Python, Rust, Swift, TypeScript.
 
 ### Skills (15)
 
@@ -207,6 +210,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 | [Daily workflow](docs/workflow.md) | Pipeline, commit, push |
 | [Install & updates](docs/install-and-updates.md) | Setup / sync |
 | [Other LLMs](docs/other-llms.md) | Cursor, Gemini, Codex, … |
+| [Library](docs/library.md) | `pip install`, `import agent_toolkit`, what is stable |
 | [Demos](demos/README.md) | Sample apps |
 | [Configuration](docs/configuration.md) | `gates.json` |
 | [Roles](roles/ROLES-FINAL.md) | 19 roles |

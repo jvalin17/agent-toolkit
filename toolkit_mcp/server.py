@@ -18,9 +18,22 @@ SKILLS_DIR = TOOLKIT_ROOT / "skills"
 AGENTS_DIR = TOOLKIT_ROOT / "agents"
 sys.path.insert(0, str(ROLES_DIR))
 
+
+
+def _release() -> str:
+    """The toolkit's release number: beside this folder in a checkout, one level up in a package."""
+    import re
+    for folder in (TOOLKIT_ROOT / "agent_toolkit", TOOLKIT_ROOT.parent):
+        try:
+            return re.search(r'__version__ = "([^"]+)"', (folder / "_version.py").read_text(encoding="utf-8")).group(1)
+        except (OSError, AttributeError):
+            continue
+    return "0.0.0"
+
+
 SERVER_INFO = {
     "name": "agent-toolkit",
-    "version": "1.0.0",
+    "version": _release(),
 }
 
 # --- Tool implementations (pure functions, no deps) ---

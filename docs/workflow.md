@@ -16,7 +16,7 @@ When you ask to build a feature, the orchestrator typically chains:
 8. `/precommit` → plan compliance + finalize
 9. On failure → `/debug_tool` (hypothesis-driven)
 
-Roles inject foundational (SOLID, DDD, OWASP, …) and practical (95+ repos) knowledge. Details: [orchestrator](../shared/orchestrator.md).
+Roles inject foundational (SOLID, DDD, OWASP, …) and practical (85+ repos) knowledge. Details: [orchestrator](../shared/orchestrator.md).
 
 ## Pick a starting skill
 

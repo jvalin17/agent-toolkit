@@ -3,10 +3,10 @@
 # One-command setup for any AI coding tool.
 #
 # Usage (in your project directory):
-#   curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.1.0/setup.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.2.0/setup.sh | bash
 #
 # It installs the release named below, not whatever is on the main branch today.
-# For another release: AGENT_TOOLKIT_REF=v0.2.0 bash setup.sh
+# For another release: AGENT_TOOLKIT_REF=v0.1.0 bash setup.sh
 #
 # Or if already cloned:
 #   bash /path/to/agent-toolkit/setup.sh
@@ -21,7 +21,7 @@
 set -e
 
 # The release this script installs. tests/test_install_docs_true.py keeps the README in step with it.
-AGENT_TOOLKIT_REF="${AGENT_TOOLKIT_REF:-v0.1.0}"
+AGENT_TOOLKIT_REF="${AGENT_TOOLKIT_REF:-v0.2.0}"
 
 echo ""
 echo "  Agent Toolkit — Setup"

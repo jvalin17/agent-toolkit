@@ -57,3 +57,8 @@ roles/*/books/
 .env
 .env.*
 !.env.example
+
+# Package builds
+dist/
+build/
+*.egg-info/

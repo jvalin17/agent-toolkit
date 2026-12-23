@@ -101,6 +101,30 @@ class TestClaudeCodeInstall:
         assert problem.text == "Hooks: none registered, so nothing is enforced in Claude Code"
         assert problem.fix == f"cd {toolkit} && ./install.sh"
 
+    def test_the_pip_package_beside_a_checkout_install_is_not_a_problem(self, claude_home, toolkit, tmp_path):
+        bundle = tmp_path / "site-packages" / "agent_toolkit" / "_bundle"
+        (bundle / "skills" / "precommit").mkdir(parents=True)
+        (bundle / "skills" / "precommit" / "SKILL.md").write_text("# precommit\n")
+        (bundle.parent / "_version.py").write_text('__version__ = "0.2.0"\n')
+
+        findings = doctor.check_claude_code(claude_home, bundle)
+
+        assert _texts(findings, PROBLEM) == []
+        assert _texts(findings) == [
+            f"Hooks: 3 registered from the checkout at {toolkit}; the pip package reports, the checkout enforces"]
+
+    def test_the_pip_package_alone_says_hooks_come_from_a_checkout(self, claude_home, tmp_path):
+        bundle = tmp_path / "site-packages" / "agent_toolkit" / "_bundle"
+        bundle.mkdir(parents=True)
+        (bundle.parent / "_version.py").write_text('__version__ = "0.2.0"\n')
+        _settings(claude_home, hooks={})
+
+        [problem] = doctor.check_claude_code(claude_home, bundle)
+
+        assert problem.level == PROBLEM
+        assert problem.text == "Hooks: none registered, so nothing is enforced in Claude Code"
+        assert "site-packages" not in problem.fix and "git clone" in problem.fix and "install.sh" in problem.fix
+
     def test_hooks_that_point_at_another_copy_are_named(self, claude_home, toolkit):
         _settings(claude_home, hooks=_hook([("PreToolUse", "Bash", "python3 /opt/old/agent-toolkit/hooks/gate_hook.py")]))
 
@@ -215,6 +239,23 @@ class TestProjectSettings:
         self._write(tmp_path, {"mode": "guarded", "gate_mode": "signed", "profile": "python"})
 
         assert _texts(doctor.check_settings(tmp_path), OK) == ["Mode: guarded", "Gate mode: signed", "Profile: python"]
+
+    def test_a_profile_under_legacy_gates_is_said_to_have_no_effect(self, tmp_path):
+        """Profiles choose the required skills only in signed gate mode; in legacy mode the mode does."""
+        self._write(tmp_path, {"mode": "standard", "profile": "paranoid"})
+
+        findings = doctor.check_settings(tmp_path)
+
+        assert _texts(findings, OK) == ["Mode: standard", "Gate mode: legacy"]
+        assert _texts(findings, NOTE) == [
+            "Profile: paranoid has no effect here; profiles apply only in signed gate mode, and the mode decides"]
+
+    def test_a_packaged_copy_reports_the_package_version(self, tmp_path):
+        bundle = tmp_path / "agent_toolkit" / "_bundle"
+        bundle.mkdir(parents=True)
+        (tmp_path / "agent_toolkit" / "_version.py").write_text('__version__ = "0.2.0"\n')
+
+        assert doctor.toolkit_version(bundle) == "0.2.0"
 
     def test_a_misspelt_mode_is_a_problem_with_the_command_that_fixes_it(self, tmp_path):
         self._write(tmp_path, {"mode": "gaurded"})
