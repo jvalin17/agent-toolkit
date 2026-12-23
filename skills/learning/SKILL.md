@@ -25,7 +25,15 @@ python3 <toolkit>/scripts/atk.py pilot-assist learn note --file src/cart/total.p
 - `--why` is one or two plain sentences: what it is for, and why it is written this way and not the obvious other way.
 - `--concept` names anything the reader may not know: an interface, an abstraction, a construct of the language (a list comprehension, a decorator, a generic). **Nothing of that kind is introduced without a note that names it.**
 
-The script refuses a note for a method that is not in the file. With learning on, precommit blocks when a changed source file has no note or a plan item has no reason.
+**Infrastructure, settings and schema count too.** A Terraform resource, a Dockerfile stage, a Kubernetes or Compose service, a table or a migration gets a note like a method does: `--method` is its name as it stands in the file (`shop` for `resource "aws_db_instance" "shop"`, `api` for a Compose service, `refunds` for `CREATE TABLE refunds`), `--why` says what it is for and what talks to it, and `--concept` names the idea behind it (a security group, a foreign key, a multi-stage build, why a column is added before the old one is dropped).
+
+```
+python3 <toolkit>/scripts/atk.py pilot-assist learn note --file infra/db.tf --method shop \
+  --item "refund database" --why "The one database of the shop; only the app's network can reach it." \
+  --concept "A security group is a list of who may connect; here it names the app's group, not an address range."
+```
+
+The script refuses a note for a name that is not in the file. With learning on, precommit blocks when a changed code, infrastructure or schema file has no note or a plan item has no reason.
 
 ## After each slab (and each set of architecture decisions)
 

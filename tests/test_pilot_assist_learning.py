@@ -163,7 +163,7 @@ class TestAtPrecommit:
     def test_with_learning_on_a_changed_source_file_with_no_note_blocks(self, project):
         blocking, _notes = learning.precommit_reasons(project)
 
-        assert blocking == ["learning notes missing: learning is on and 1 of 1 changed source files have no note — cart/total.py"]
+        assert blocking == ["learning notes missing: learning is on and 1 of 1 changed files have no note — cart/total.py"]
 
     def test_a_plan_item_with_no_reason_blocks(self, project):
         _note(project)
@@ -226,3 +226,69 @@ class TestTheSkill:
             assert row in (ROOT / listing).read_text()
         assert "learn stale" in (ROOT / "skills" / "explore" / "SKILL.md").read_text()
         assert "## Learning mode" in (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
+
+
+class TestInfrastructureAndSchemaAreTaughtToo:
+    FILES = {
+        "infra/db.tf": 'resource "aws_db_instance" "shop" {\n  engine = "postgres"\n  storage_encrypted = true\n}\n',
+        "Dockerfile": "FROM python:3.12-slim AS build\nRUN pip install -r requirements.txt\nUSER app\n",
+        "docker-compose.yml": "services:\n  api:\n    image: shopcorp/api:2.4.1\n",
+        "db/migrations/002_refunds.sql": "CREATE TABLE refunds (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL);\n",
+    }
+
+    def _write(self, project):
+        (project / "cart" / "total.py").unlink()
+        for name, source in self.FILES.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(source)
+
+    @pytest.mark.parametrize("name, thing, line", [
+        ("infra/db.tf", "shop", 1), ("Dockerfile", "build", 1), ("docker-compose.yml", "api", 2), ("db/migrations/002_refunds.sql", "refunds", 1),
+    ])
+    def test_a_resource_a_stage_a_service_and_a_table_are_found_by_name(self, project, name, thing, line):
+        self._write(project)
+
+        assert learning.add_note(project, name, thing, "round totals", "The one database of the shop.") == (True, f"noted: {name}:{line} {thing}")
+
+    def test_a_name_that_is_only_in_a_remark_is_not_the_thing(self, project):
+        (project / "infra").mkdir()
+        (project / "infra" / "db.tf").write_text('# the old name was legacy\nresource "aws_db_instance" "shop" {}\n')
+
+        assert learning.add_note(project, "infra/db.tf", "legacy", "round totals", "x")[0] is False
+
+    def test_with_learning_on_each_of_them_needs_a_note(self, project):
+        self._write(project)
+
+        blocking, _notes = learning.precommit_reasons(project)
+
+        assert blocking == [
+            "learning notes missing: learning is on and 4 of 4 changed files have no note — "
+            "Dockerfile, db/migrations/002_refunds.sql, docker-compose.yml, infra/db.tf"
+        ]
+
+    def test_a_settings_file_that_holds_no_structure_needs_none(self, project):
+        (project / "cart" / "total.py").unlink()
+        (project / "config").mkdir()
+        (project / "config" / "app.json").write_text('{"region": "eu-west-1"}\n')
+        (project / "notes.txt").write_text("remember the milk\n")
+
+        assert learning.precommit_reasons(project)[0] == []
+
+    def test_the_explanation_names_the_place_the_reason_and_the_idea(self, project):
+        self._write(project)
+        learning.add_note(
+            project, "infra/db.tf", "shop", "round totals", "The one database of the shop; only the app's network can reach it.",
+            "A security group is a list of who may connect.",
+        )
+
+        text = learning.explain(project)
+
+        assert "### `shop` — infra/db.tf:1" in text
+        assert "- **What it is for:** The one database of the shop; only the app's network can reach it." in text
+        assert "- **New idea here:** A security group is a list of who may connect." in text
+        assert "What goes in" not in text
+
+    def test_the_skill_says_so(self):
+        text = (ROOT / "skills" / "learning" / "SKILL.md").read_text()
+
+        assert "Infrastructure, settings and schema count too" in text and "--file infra/db.tf --method shop" in text

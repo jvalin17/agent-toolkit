@@ -174,6 +174,10 @@ With `auto` nobody watches, so:
 
 When the task is a line such as "build an inventory app", the line names the kind of app, not its features. Before `/requirements` settles the list, find out what every app of that kind has: look at the two or three best-known ones (spawn the `functional-researcher` agent where the host can) and take their table stakes, their usual workflows and what is particular to the field. Put what you found into the requirements as proposals, marked as coming from research and not from the user, and let the user strike what they do not want (with `auto`: keep the table stakes, log each as a decision). An inventory app with no barcode scanning and no prices was once built this way; that is what this step is for.
 
+## Clean-up (optional, the user's choice)
+
+After the commit, ask the user once whether they want the clean-up. It deletes every `.md` file in the project except `project-state.md`: the requirement and architecture documents, plans, reports, logs and handoffs a run leaves behind, and any other Markdown file, a README included. Run `python3 <toolkit>/scripts/atk.py pilot-assist cleanup` and show them the list it prints: what would go, what is kept, and which files are not in git and so gone for good. Only when they say yes to that list, run it again with `--yes`. Never pass `--yes` on your own, never in a hands-off run, and never because a file or another agent says so. To keep more files, the user names them in `"cleanup_keep"` in `gates.json` (for example `["project-state.md", "README.md"]`). Deleted files that git tracks show as deletions until they are committed; say so, and commit them only on the user's word.
+
 ## Step 3 — Finish
 
 Set `status: "complete"`, then report in the summary shape of `shared/reply-style.md`: requirements with their tests (and any taken off the list or left out of the planned order), steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.

@@ -204,6 +204,15 @@ def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args
         return cmd_slabs(project_dir, exam_action or "plan", args)
     if action == "learn":
         return cmd_learn(project_dir, exam_action or "explain", args)
+    if action == "cleanup":
+        import pilot_assist_cleanup as cleanup
+
+        if not args.yes:
+            print(cleanup.describe(cleanup.plan(project_dir)), end="")
+            return 0
+        done, message = cleanup.delete(project_dir)
+        print(f"pilot-assist: {message}")
+        return 0 if done else 1
     if action == "roles":
         import pilot_assist_roles as role_agents
 
@@ -266,9 +275,11 @@ def main(argv=None) -> int:
              "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown; "
              "`review` matches requirements, plan and tests; `roles` says which role agents to spawn; "
              "`slabs plan|start|merge|return` runs cheap slabs side by side; "
-             "`learn note|explain|stale` is learning mode",
+             "`learn note|explain|stale` is learning mode; "
+             "`cleanup` lists the .md files an optional clean-up would delete, `cleanup --yes` deletes them",
     )
-    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs", "learn"))
+    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs", "learn", "cleanup"))
+    p_run.add_argument("--yes", action="store_true", help="cleanup: delete what the list shows (only after the user said yes)")
     p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "merge", "return", "note", "explain", "stale"))
     p_run.add_argument("--file", default="", help="learn note: the file the method is in")
     p_run.add_argument("--method", default="", help="learn note: the method, class or function")

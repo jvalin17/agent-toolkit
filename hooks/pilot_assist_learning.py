@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Learning mode of /pilot-assist: what was built, where, why, and which tests cover it. Read by a script.
 
-With learning on, the agent writes one note for each method it writes, at
-the moment it writes it: the file, the method, the plan item (slab) it
+With learning on, the agent writes one note for each thing it writes (a
+method; in infrastructure and schema files a resource, a service, a build
+stage, a table), at the moment it writes it: the file, the method, the plan item (slab) it
 belongs to, and one or two plain sentences saying why it is there and why it
 is written this way. Anything the reader may not know (an interface, an
 abstraction, a construct of the language) is named in the note's
@@ -101,13 +102,19 @@ def find_method(project_dir: Path, relative: str, method: str) -> Tuple[int, str
     except OSError:
         return 0, ""
     named = re.compile(r"(?<![\w.])" + re.escape(method) + r"\s*(?:<[^>]*>)?\s*[(=:]")
-    first = 0
+    # In infrastructure, settings and schema files a thing is named, not called: a Terraform resource
+    # ("shop"), a Compose service (api:), a build stage (AS build), a table (CREATE TABLE refunds).
+    mentioned = re.compile(r"(?<![\w-])" + re.escape(method) + r"(?![\w-])")
+    first = anywhere = 0
     for number, line in enumerate(lines, start=1):
         if named.search(line):
             if re.search(r"\b(?:def|func|function|fn|fun|class|void|public|private|protected|static|async|const|let|var|sub)\b", line):
                 return number, line.strip()
             first = first or number
-    return (first, lines[first - 1].strip()) if first else (0, "")
+        if not anywhere and mentioned.search(line) and not re.match(r"^\s*(?:#|//|--|/\*|\*)", line):
+            anywhere = number
+    found = first or anywhere
+    return (found, lines[found - 1].strip()) if found else (0, "")
 
 
 def _parameters(line: str, method: str) -> str:
@@ -256,8 +263,21 @@ def stale(project_dir: Path) -> List[str]:
     return found
 
 
+TAUGHT_SETTINGS = ("terraform", "docker", "yaml", "sql")
+
+
+def _is_taught(relative: str) -> bool:
+    """Files a learner is told about: code, infrastructure (Terraform, Dockerfile, Kubernetes and Compose YAML), schema and migrations."""
+    import pilot_assist_code_check as code_check
+    import pilot_assist_infra_check as infra
+
+    return code_check._is_source(relative) or infra.kind_of(relative) in TAUGHT_SETTINGS or (
+        infra.is_migration(relative) and relative.endswith(code_check.CODE)
+    )
+
+
 def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
-    """With learning on: every source file the run changed has a note, and every plan item has a reason."""
+    """With learning on: every code, infrastructure and schema file the run changed has a note, and every plan item has a reason."""
     try:
         from pilot_assist_state import run_is_going
 
@@ -268,12 +288,12 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
             return [], []
         run = (work_record._read_run(project_dir) or {}).get("number", 0)
         noted = {note["file"] for note in read_notes(project_dir) if note.get("run") == run}
-        changed = [name for name, lines in sorted(code_check.added_lines(project_dir).items()) if lines and code_check._is_source(name)]
+        changed = [name for name, lines in sorted(code_check.added_lines(project_dir).items()) if lines and _is_taught(name)]
         blocking: List[str] = []
         missing = [name for name in changed if name not in noted]
         if missing:
             blocking.append(
-                f"learning notes missing: learning is on and {len(missing)} of {len(changed)} changed source files have no note — "
+                f"learning notes missing: learning is on and {len(missing)} of {len(changed)} changed files have no note — "
                 + ", ".join(missing[:MAX_LISTED])
             )
         unreasoned = [name for name, reason in _plan_reasons(project_dir).items() if not reason]
