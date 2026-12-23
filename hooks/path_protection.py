@@ -243,6 +243,35 @@ DISGUISE_MESSAGE = (
 )
 
 
+ONE_BRACKET = re.compile(r"\[([^\]]+)\]")
+RANGE_IN_BRACKET = re.compile(r"(.)-(.)")
+
+
+def _without_backwards_ranges(pattern: str) -> str:
+    """`[r-ts-i]` keeps `r-t` and loses `s-i`, as the shell and newer Pythons read it."""
+    def rewrite(bracket):
+        body = bracket.group(1)
+        negated = body[:1] in "!^"
+        kept = RANGE_IN_BRACKET.sub(lambda r: "" if r.group(1) > r.group(2) else r.group(0), body[negated:])
+        if not kept:
+            return "?" if negated else "[\x00]"  # nothing left to match: no name holds a NUL
+        return "[" + ("!" if negated else "") + kept + "]"
+    return ONE_BRACKET.sub(rewrite, pattern)
+
+
+def _glob_fits(name: str, pattern: str) -> bool:
+    """``fnmatchcase`` that cannot fail. Older Pythons refuse a backwards range such as `[s-i]`; it is
+    then dropped, and if the pattern is still refused every bracket counts as any one character."""
+    try:
+        return fnmatchcase(name, pattern)
+    except re.error:
+        pass
+    try:
+        return fnmatchcase(name, _without_backwards_ranges(pattern))
+    except re.error:
+        return fnmatchcase(name, BRACKET_GLOB.sub("?", pattern))
+
+
 def _is_setup_cli(token: str) -> bool:
     name = token.rsplit("/", 1)[-1]
     if not any(char in name for char in GLOB_CHARACTERS):
@@ -251,7 +280,7 @@ def _is_setup_cli(token: str) -> bool:
     spelled_out = re.sub(r"[*?\[\]!^]", "", name)
     if len(name) > MAX_SETUP_GLOB_LENGTH or len(spelled_out) < MIN_SETUP_GLOB_LETTERS or name.count("[") > 2:
         return False
-    return any(fnmatchcase(program, name) for program in SETUP_CLI_PROGRAMS)
+    return any(_glob_fits(program, name) for program in SETUP_CLI_PROGRAMS)
 
 
 def _setup_cli_arguments(tokens: list) -> Optional[list]:
