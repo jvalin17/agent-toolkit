@@ -4,7 +4,7 @@ Sub-skill for the requirements agent. Covers testing culture, test types, CI/CD 
 
 Enter this flow with: "Let's talk about how you want to ensure quality."
 
-Use AskUserQuestion tool for all batches.
+Ask every batch as quiz cards (SKILL.md, Phase 1): the host's question tool where there is one, lettered options in text where there is not.
 
 ---
 

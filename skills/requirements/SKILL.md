@@ -19,6 +19,7 @@ If `auto` flag is set, also read `shared/orchestrator.md` for auto mode protocol
 
 - **Interview first, draft last.** Never draft until the frontier is empty and the user confirms shared understanding (Phases 1 and 2).
 - **Rounds, not a questionnaire.** Each round asks every question whose prerequisites are settled, numbered, each with your recommended answer. Ask one at a time only when the user asks for that.
+- **A quiz, not an essay.** Every question is a card with answers to pick from, so the user decides by choosing, not by writing.
 - **Challenge vague answers.** "Notifications" → "Push, email, or in-app? What triggers them? What's the content?"
 - **Demand examples.** "Show me what the output looks like for a real input."
 - **Facts are your job, decisions are the user's.** Anything the environment or the web can answer goes to an agent (`functional-researcher`, `codestructure-analyzer`, `tech-stack-advisor`, `scale-estimator`); never ask the user for it. Every decision is put to the user, and you wait.
@@ -33,19 +34,32 @@ Read `project-state.md` at start. If it doesn't exist, create it from `shared/pr
 
 Map the idea as a **design tree**: every decision branches into the decisions that hang off it. The **frontier** is every question whose prerequisites are already answered. Ask the whole frontier in one round, numbered, each with your recommended answer, then wait for the user's answers before computing the next round.
 
-```
-❓ **Q1 — <title>**: <question; offer choices where they help>
+Ask each round as a **quiz**. The quiz changes how a question is shown, never which questions are asked or how hard an answer is pressed: the frontier, the recommendations and the follow-ups stay as they are. Every question is a card with two to four answers; your recommended answer is always `a`, and "something else" is always allowed.
 
-➡️ <your recommended answer>
+```
+**Round 2 of about 4 · 3 questions**
+
+❓ **Q1 — <title>**: <question>
+   a) <answer> ➡️ recommended: <why, in one line>
+   b) <answer> — <what it costs or changes>
+   c) <answer> — <what it costs or changes>
+   d) something else (say what)
 ```
 
-Word each question so "yes" accepts the recommendation. A question whose answer depends on another question still open in this round belongs to a later round, not this one.
+- **Question tool available** (Claude Code `AskUserQuestion`, or any host tool that shows options to pick): use it, recommended option first, up to four questions a call, as many calls as the round needs.
+- **No question tool**: print the cards and take the answers in one line: `1a 2c 3: only on weekends`. "All a" accepts every recommendation.
+- **Form in the browser** (the user asks for a form, or a round has five or more questions; offer it once at the start): read `form.md`. The user picks, types and submits on a page served from their own machine; you read the saved answers.
+- **Real choices only.** Each option is a different decision and says what it costs or changes. Never pad: two real options beat four invented ones.
+- **Questions that cannot be a choice** (the main flow, a real example, a name): draft the answer yourself and ask `a) right as written  b) change this`.
+- **Play back** the round in one line per answer ("Q1 → b: email only") before the next one. "You choose" is not a decision: take the recommendation and say that you did.
+
+A question whose answer depends on another question still open in this round belongs to a later round, not this one.
 
 **Round 1** always covers, in the user's own words with your recommendations filled in: what is being built; how it is done today and what hurts; existing tools and the difference; the ONE thing it must do well; what is explicitly out of scope; which of UI, data storage, auth, payments, real-time, file uploads, AI/ML and third-party integrations it needs; the main user flow step by step.
 
 **Facts versus decisions.** "What exists?", "what does the codebase already do?", "what scale is realistic?" are facts: dispatch `functional-researcher` (competitors, table stakes), `codestructure-analyzer` (existing app), `tech-stack-advisor` or `scale-estimator`, and do not block the round on it; only the questions downstream of the research wait. Decisions are the user's: put each one to them and wait.
 
-**Later rounds** come from the answers. Vague → specifics ("push to phone, email, or in-app toast? what triggers it? give me an example"). Missing edge cases → ask (empty data, invalid input, two users at once). Hidden assumption → surface it ("how many users: 10, 10,000, 1M?"). Every feature that produces output → a concrete example for a REAL input, not abstract.
+**Later rounds** come from the answers. A "something else" answer is checked like any other. Vague → specifics ("push to phone, email, or in-app toast? what triggers it? give me an example"). Missing edge cases → ask (empty data, invalid input, two users at once). Hidden assumption → surface it ("how many users: 10, 10,000, 1M?"). Every feature that produces output → a concrete example for a REAL input, not abstract.
 
 **Ungrillable questions.** "How should this look or feel?" cannot be settled by talking. Produce a mock output or a throwaway sketch, let the user react, then record the answer in one line.
 
@@ -81,7 +95,7 @@ Before listing capabilities, trace the primary user flow end-to-end. Every step 
 
 ### Explore Areas (on demand)
 
-Read ONLY the sub-skill file the user selects. Do not preload others or references until needed.
+Read ONLY the sub-skill file the user selects. Do not preload others or references until needed. Ask every batch in those files as quiz cards, the same way as Phase 1.
 
 | Area | When | Read file |
 |------|------|-----------|

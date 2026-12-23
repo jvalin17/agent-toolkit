@@ -205,7 +205,8 @@ SKILL_CONTEXTS = {
     "requirements": (
         "SKILL ROUTING: This is requirements gathering. Use /requirements:\n"
         "1. Read skills/requirements/SKILL.md — follow it strictly\n"
-        "2. Interview in rounds over the frontier: numbered questions, each with a recommended answer\n"
+        "2. Interview in rounds over the frontier, as a quiz: numbered questions, each with answers "
+        "to pick from and the recommended one first\n"
         "3. Facts are yours to look up (agents); decisions are the user's — wait for them\n"
         "4. Draft only when the frontier is empty and the user confirms shared understanding"
     ),

@@ -5,7 +5,7 @@ Sub-skill for the requirements agent. Triggered when user selected "Machine lear
 
 Follow G-REQ-3 (ML data privacy) throughout: flag PII in training data and compliance needs for regulated industries.
 
-Enter this flow with: "Let's figure out the intelligence layer."
+Enter this flow with: "Let's figure out the intelligence layer." Ask every batch as quiz cards (SKILL.md, Phase 1); the options in brackets below are the answers to offer, at most four a card.
 
 ## Batch 1: ML Problem Type
 
