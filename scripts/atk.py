@@ -23,7 +23,7 @@ TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLKIT_ROOT / "hooks"))
 
 from autopilot_state import push_requires  # noqa: E402
-from gate_hook import check_gate_flags, load_gate_config  # noqa: E402
+from gate_hook import _verify_signed_gate, check_gate_flags, load_gate_config  # noqa: E402
 from mode_resolver import resolve_mode_from_config  # noqa: E402
 
 
@@ -41,6 +41,10 @@ def gate_ready(project_dir: Path, action: str) -> tuple:
         return False, ["no gates.json — not a toolkit project"]
     if config.get("_config_error"):
         return False, [f"gates.json unreadable — {config['_config_error']} (gates fail closed)"]
+    if config.get("gate_mode") == "signed":
+        # Signed gates are decided by the token and the profile, as in the hook; flag files say nothing.
+        error = _verify_signed_gate(project_dir, action)
+        return error is None, ([error] if error else [])
     required = _required_for(project_dir, action)
     if not required:
         return True, []

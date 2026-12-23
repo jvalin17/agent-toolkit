@@ -1,0 +1,89 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-toolkit"
+dynamic = ["version"]
+description = "Roles, skills and hook-enforced commit gates for AI coding agents, as a library, a CLI and an MCP server"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+authors = [{ name = "jvalin17" }]
+keywords = ["ai-agents", "quality-gates", "tdd", "code-review", "mcp"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
+# The library, the CLI and the MCP server need only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+signed = ["PyJWT>=2.8.0"]   # signed gate mode
+learn = ["httpx>=0.27"]     # roles/learn.py
+
+[project.urls]
+Repository = "https://github.com/jvalin17/agent-toolkit"
+Documentation = "https://github.com/jvalin17/agent-toolkit/blob/main/docs/library.md"
+
+[project.scripts]
+atk = "agent_toolkit.cli:atk"
+agent-toolkit-setup = "agent_toolkit.cli:setup"
+agent-toolkit-mcp = "agent_toolkit.cli:mcp"
+
+[tool.hatch.version]
+path = "agent_toolkit/_version.py"
+
+[tool.hatch.build]
+exclude = [
+    "**/__pycache__", "**/*.pyc", "**/.DS_Store", "roles/.learn-cache",
+    "**/*.key", "**/*.pem", "**/.env", "**/.gates", "**/.scratch",
+]
+
+# The toolkit's modules find each other and their files by folder, so the
+# wheel carries those folders as they are, under agent_toolkit/_bundle.
+# `only-include` with `sources` keeps git's ignore rules and the excludes
+# above in force. Forcing the folders in skips both, and a wheel built from
+# a used checkout would then carry local files.
+[tool.hatch.build.targets.wheel]
+only-include = [
+    "agent_toolkit",
+    "hooks",
+    "scripts",
+    "roles",
+    "gate",
+    "skills",
+    "rules",
+    "shared",
+    "hosts",
+    "agents",
+    "functions",
+    "templates",
+    "toolkit_mcp",
+    "tests/fixtures/gate-reports",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+"hooks" = "agent_toolkit/_bundle/hooks"
+"scripts" = "agent_toolkit/_bundle/scripts"
+"roles" = "agent_toolkit/_bundle/roles"
+"gate" = "agent_toolkit/_bundle/gate"
+"skills" = "agent_toolkit/_bundle/skills"
+"rules" = "agent_toolkit/_bundle/rules"
+"shared" = "agent_toolkit/_bundle/shared"
+"hosts" = "agent_toolkit/_bundle/hosts"
+"agents" = "agent_toolkit/_bundle/agents"
+"functions" = "agent_toolkit/_bundle/functions"
+"templates" = "agent_toolkit/_bundle/templates"
+"toolkit_mcp" = "agent_toolkit/_bundle/toolkit_mcp"
+"tests/fixtures/gate-reports" = "agent_toolkit/_bundle/tests/fixtures/gate-reports"
+
+# Three single tracked files; a named file cannot drag ignored ones in.
+[tool.hatch.build.targets.wheel.force-include]
+"install.sh" = "agent_toolkit/_bundle/install.sh"
+"update.sh" = "agent_toolkit/_bundle/update.sh"
+"generate-project-rules.sh" = "agent_toolkit/_bundle/generate-project-rules.sh"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["reports", "demos", "memory", ".gates", ".scratch", ".session", "tests"]

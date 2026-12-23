@@ -49,7 +49,7 @@ class Finding:
 
 
 def toolkit_version(toolkit: Path) -> str:
-    """The release tag this copy is at, or its commit; "unknown" when it is not a git checkout."""
+    """The package's release, or the tag or commit a checkout is at; "unknown" when it is neither."""
     def git(*args: str) -> str:
         try:
             result = subprocess.run(["git", "-C", str(toolkit), *args], capture_output=True, text=True, timeout=10)
@@ -57,6 +57,10 @@ def toolkit_version(toolkit: Path) -> str:
             return ""
         return result.stdout.strip() if result.returncode == 0 else ""
 
+    packaged = toolkit.parent / "_version.py"
+    if is_packaged(toolkit):
+        found = re.search(r'__version__ = "([^"]+)"', packaged.read_text(encoding="utf-8"))
+        return found.group(1) if found else "unknown"
     top_level = git("rev-parse", "--show-toplevel")
     if not top_level or os.path.realpath(top_level) != os.path.realpath(toolkit):
         return "unknown"
@@ -132,6 +136,26 @@ def _link_findings(claude_home: Path, toolkit: Path) -> list:
     return findings
 
 
+def is_packaged(toolkit: Path) -> bool:
+    """True for the copy inside the pip package, which reports and never installs hooks."""
+    return toolkit.name == "_bundle" and (toolkit.parent / "_version.py").is_file()
+
+
+def _packaged_hook_findings(registered: list) -> list:
+    """The pip package's view: hooks belong to a git checkout, whose own doctor checks its links."""
+    checkouts = Counter(
+        match.group(1) for _, _, command in registered for match in [ANOTHER_COPY.search(command)] if match)
+    if not checkouts:
+        return [Finding(
+            PROBLEM, "Hooks: none registered, so nothing is enforced in Claude Code",
+            "git clone https://github.com/jvalin17/agent-toolkit && cd agent-toolkit && ./install.sh")]
+    return [
+        Finding(OK, f"Hooks: {count} registered from the checkout at {checkout}; "
+                    "the pip package reports, the checkout enforces")
+        for checkout, count in sorted(checkouts.items())
+    ]
+
+
 def check_claude_code(claude_home: Path, toolkit: Path) -> list:
     if not claude_home.is_dir():
         return [Finding(NOTE, "Claude Code is not set up on this machine")]
@@ -139,6 +163,8 @@ def check_claude_code(claude_home: Path, toolkit: Path) -> list:
     plugin = install_check.plugin_copy(claude_home)
     if plugin == install_check.ENABLED and not mine and not others:
         return [Finding(OK, "Installed as a Claude Code plugin; hooks and skills come from the plugin copy")]
+    if is_packaged(toolkit):
+        return _packaged_hook_findings(_registered_hooks(claude_home))
     findings = []
     if plugin == install_check.ENABLED:
         key = next(iter(install_check._plugin_keys(claude_home)), "agent-toolkit@agent-toolkit")
@@ -198,8 +224,12 @@ def check_settings(project_dir: Path) -> list:
     else:
         findings.append(Finding(OK, f"Mode: {resolve_mode_from_config(config).name}"))
     findings.append(Finding(OK, f"Gate mode: {config.get('gate_mode', 'legacy')}"))
-    if config.get("profile"):
+    if config.get("profile") and config.get("gate_mode", "legacy") == "signed":
         findings.append(Finding(OK, f"Profile: {config['profile']}"))
+    elif config.get("profile"):
+        findings.append(Finding(
+            NOTE, f"Profile: {config['profile']} has no effect here; profiles apply only in signed gate mode, "
+            "and the mode decides"))
     for key, reason in refused_commands(config):
         findings.append(Finding(
             PROBLEM, f"{key}: the gate refuses to run it ({reason})", f'agent-toolkit-setup --{key.replace("_", "-")} "<command>"'))
