@@ -162,6 +162,22 @@ def cmd_slabs(project_dir: Path, what: str, args) -> int:
     return 0 if done else 1
 
 
+def cmd_learn(project_dir: Path, what: str, args) -> int:
+    """Learning mode: note why a method is there, print the explanation, or list notes that no longer match the code."""
+    import pilot_assist_learning as learning
+
+    if what == "note":
+        written, message = learning.add_note(project_dir, args.file, args.method, args.item, args.why, args.concept)
+        print(f"pilot-assist: {message}")
+        return 0 if written else 1
+    if what == "stale":
+        found = learning.stale(project_dir)
+        print("\n".join(found) if found else "pilot-assist: every note still matches the code.")
+        return 0
+    print(learning.explain(project_dir, args.item), end="")
+    return 0
+
+
 def cmd_feature_log(project_dir: Path, args) -> int:
     """The feature log as Markdown: printed, or written to --out."""
     import pilot_assist_feature_log as feature_log
@@ -186,6 +202,8 @@ def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args
         return cmd_review(project_dir)
     if action == "slabs":
         return cmd_slabs(project_dir, exam_action or "plan", args)
+    if action == "learn":
+        return cmd_learn(project_dir, exam_action or "explain", args)
     if action == "roles":
         import pilot_assist_roles as role_agents
 
@@ -247,10 +265,16 @@ def main(argv=None) -> int:
         help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision; "
              "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown; "
              "`review` matches requirements, plan and tests; `roles` says which role agents to spawn; "
-             "`slabs plan|start|merge|return` runs cheap slabs side by side",
+             "`slabs plan|start|merge|return` runs cheap slabs side by side; "
+             "`learn note|explain|stale` is learning mode",
     )
-    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs"))
-    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "merge", "return"))
+    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs", "learn"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "merge", "return", "note", "explain", "stale"))
+    p_run.add_argument("--file", default="", help="learn note: the file the method is in")
+    p_run.add_argument("--method", default="", help="learn note: the method, class or function")
+    p_run.add_argument("--item", default="", help="learn note, learn explain: the plan item (slab) it belongs to")
+    p_run.add_argument("--why", default="", help="learn note: one or two plain sentences")
+    p_run.add_argument("--concept", default="", help="learn note: an idea the reader may not know, named and explained in a line")
     p_run.add_argument("--slab", default="", help="slabs start, slabs return: the slab's name")
     p_run.add_argument("--decision", default="", help="decide: what was decided")
     p_run.add_argument("--reason", default="", help="decide: why")

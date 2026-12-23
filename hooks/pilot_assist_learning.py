@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Learning mode of /pilot-assist: what was built, where, why, and which tests cover it. Read by a script.
+
+With learning on, the agent writes one note for each method it writes, at
+the moment it writes it: the file, the method, the plan item (slab) it
+belongs to, and one or two plain sentences saying why it is there and why it
+is written this way. Anything the reader may not know (an interface, an
+abstraction, a construct of the language) is named in the note's
+``concept``.
+
+The reading is done here, with no model: for each note the script finds the
+method in the file (by text, so any language), takes its parameters from
+that line, joins the reason the plan gives for the slab, and names the
+tests that mention the method. That is the explanation the user reads once
+per slab; they ask questions or approve to go on.
+
+Notes are kept beside the feature log (``docs/feature-notes.jsonl``) so
+they can become documentation. Each stores the commit it was written on;
+``stale`` reports notes whose method is gone or was changed since, for
+/explore. It only reports.
+
+Learning is off unless the run says ``learning=on`` (``"learning": "on"`` in
+the run's state file) or gates.json has ``"pilot_assist_learning": true``.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import pilot_assist_record as work_record
+
+CONFIG_SWITCH = "pilot_assist_learning"
+CONFIG_NOTES = "pilot_assist_notes"
+DEFAULT_NOTES = "docs/feature-notes.jsonl"
+PLAN_RELATIVE = Path(".scratch") / "execution-plan.json"
+MAX_TEXT_CHARS = 400
+MAX_TESTS = 6
+MAX_LISTED = 8
+
+
+def _config(project_dir: Path) -> dict:
+    try:
+        from gate_hook import load_gate_config
+
+        return load_gate_config(project_dir) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def is_on(project_dir: Path) -> bool:
+    """True when this run teaches: asked for in the run's state file, or switched on for the project."""
+    try:
+        from pilot_assist_state import read_state
+
+        asked = (read_state(Path(project_dir)) or {}).get("learning")
+        if isinstance(asked, str):
+            return asked.strip().lower() in ("on", "true", "yes")
+        if isinstance(asked, bool):
+            return asked
+    except Exception:  # noqa: BLE001
+        pass
+    return _config(project_dir).get(CONFIG_SWITCH) is True
+
+
+def notes_path(project_dir: Path) -> Tuple[Optional[Path], str]:
+    project_dir = Path(project_dir).resolve()
+    setting = _config(project_dir).get(CONFIG_NOTES)
+    name = setting.strip() if isinstance(setting, str) and setting.strip() else DEFAULT_NOTES
+    target = (project_dir / name).resolve()
+    try:
+        target.relative_to(project_dir)
+    except ValueError:
+        return None, f'"{CONFIG_NOTES}": "{name}" in gates.json is not a file inside the project'
+    return target, ""
+
+
+def _clean(value: object) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= MAX_TEXT_CHARS else text[: MAX_TEXT_CHARS - 1] + "…"
+
+
+def _head(project_dir: Path) -> str:
+    try:
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(project_dir), capture_output=True, text=True, timeout=30)
+        return done.stdout.strip() if done.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def find_method(project_dir: Path, relative: str, method: str) -> Tuple[int, str]:
+    """(line number, the line) where the method is defined, found by its name followed by `(`. (0, "") when it is not there."""
+    try:
+        lines = (Path(project_dir) / relative).read_bytes().decode("utf-8", errors="replace").split("\n")
+    except OSError:
+        return 0, ""
+    named = re.compile(r"(?<![\w.])" + re.escape(method) + r"\s*(?:<[^>]*>)?\s*[(=:]")
+    first = 0
+    for number, line in enumerate(lines, start=1):
+        if named.search(line):
+            if re.search(r"\b(?:def|func|function|fn|fun|class|void|public|private|protected|static|async|const|let|var|sub)\b", line):
+                return number, line.strip()
+            first = first or number
+    return (first, lines[first - 1].strip()) if first else (0, "")
+
+
+def _parameters(line: str, method: str) -> str:
+    found = re.search(re.escape(method) + r"\s*(?:<[^>]*>)?\s*(?:=\s*(?:async\s*)?)?\(([^)]*)\)", line)
+    if not found:
+        return ""
+    names = [part.strip() for part in found.group(1).split(",") if part.strip() and part.strip() not in ("self", "cls", "this")]
+    return ", ".join(names) if names else "nothing"
+
+
+def add_note(project_dir: Path, relative: str, method: str, item: str, why: str, concept: str = "") -> Tuple[bool, str]:
+    """Record why one method is there. Returns (written, what to tell the caller)."""
+    project_dir = Path(project_dir)
+    relative, method, item, why, concept = _clean(relative), _clean(method), _clean(item), _clean(why), _clean(concept)
+    missing = [name for name, value in (("--file", relative), ("--method", method), ("--item", item), ("--why", why)) if not value]
+    if missing:
+        return False, f"no note written: give {', '.join(missing)}"
+    line, _text = find_method(project_dir, relative, method)
+    if not line:
+        return False, f"no note written: {method} is not in {relative}; write the note when the method is there"
+    path, why_not = notes_path(project_dir)
+    if path is None:
+        return False, f"no note written: {why_not}"
+    entry = {
+        "date": time.strftime("%Y-%m-%d", time.localtime()), "run": (work_record._read_run(project_dir) or {}).get("number", 0),
+        "file": relative, "method": method, "item": item, "why": why, "concept": concept, "commit": _head(project_dir),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        return False, f"no note written: {exc}"
+    work_record.record(project_dir, "note", file=relative, method=method)
+    return True, f"noted: {relative}:{line} {method}"
+
+
+def read_notes(project_dir: Path) -> List[dict]:
+    path, _why = notes_path(project_dir)
+    if path is None or not path.is_file():
+        return []
+    notes: Dict[Tuple[str, str], dict] = {}
+    for line in path.read_bytes().decode("utf-8", errors="replace").split("\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("file"), str) and isinstance(entry.get("method"), str):
+            notes[(entry["file"], entry["method"])] = entry  # a later note for the same method replaces the earlier one
+    return list(notes.values())
+
+
+def _plan_reasons(project_dir: Path) -> Dict[str, str]:
+    try:
+        plan = json.loads((Path(project_dir) / PLAN_RELATIVE).read_text(encoding="utf-8"))
+        return {str(slab.get("name")): _clean(slab.get("reason")) for slab in plan.get("slabs", []) if isinstance(slab, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _covering_tests(project_dir: Path, method: str) -> List[str]:
+    """Tests that mention the method, as file::test for Python and file:line elsewhere."""
+    import pilot_assist_requirements as requirements
+
+    named = re.compile(r"(?<![\w])" + re.escape(method) + r"(?![\w])")
+    found: List[str] = []
+    for name in requirements.test_files(project_dir):
+        try:
+            lines = (Path(project_dir) / name).read_bytes().decode("utf-8", errors="replace").split("\n")
+        except OSError:
+            continue
+        for index, line in enumerate(lines):
+            if not named.search(line):
+                continue
+            if name.endswith(".py"):
+                test = requirements._python_test_at(lines, index)
+                where = f"{name}::{test}" if test else ""
+            else:
+                where = f"{name}:{index + 1}"
+            if where and where not in found:
+                found.append(where)
+    return found
+
+
+def explain(project_dir: Path, item: str = "") -> str:
+    """The explanation of this run's notes (one plan item when named), ready to show the user."""
+    project_dir = Path(project_dir)
+    run = (work_record._read_run(project_dir) or {}).get("number", 0)
+    notes = [note for note in read_notes(project_dir) if note.get("run") == run and (not item or item.lower() in str(note.get("item", "")).lower())]
+    if not notes:
+        return "Nothing to explain: no note was written" + (f' for "{item}"' if item else " in this run") + ".\n"
+    reasons = _plan_reasons(project_dir)
+    out: List[str] = []
+    by_item: Dict[str, List[dict]] = {}
+    for note in notes:
+        by_item.setdefault(str(note.get("item", "")), []).append(note)
+    for name, group in by_item.items():
+        out.append(f"## {name}\n")
+        out.append(f"Why this is in the plan: {reasons.get(name) or 'the plan gives no reason for this item'}\n")
+        for note in group:
+            line, text = find_method(project_dir, note["file"], note["method"])
+            where = f"{note['file']}:{line}" if line else f"{note['file']} (the method is no longer there)"
+            out.append(f"### `{note['method']}` — {where}\n")
+            out.append(f"- **What it is for:** {note.get('why', '')}")
+            takes = _parameters(text, note["method"]) if line else ""
+            if takes:
+                out.append(f"- **What goes in:** {takes}")
+            if note.get("concept"):
+                out.append(f"- **New idea here:** {note['concept']}")
+            tests = _covering_tests(project_dir, note["method"])
+            shown = ", ".join(f"`{test}`" for test in tests[:MAX_TESTS]) + (f" and {len(tests) - MAX_TESTS} more" if len(tests) > MAX_TESTS else "")
+            out.append(f"- **Tests that cover it:** {shown or 'none mention it by name'}\n")
+    out.append("Ask about anything above, or say go on.\n")
+    return "\n".join(out)
+
+
+def stale(project_dir: Path) -> List[str]:
+    """Notes that no longer match the code: the method is gone, or it was changed after the note was written."""
+    project_dir = Path(project_dir)
+    found: List[str] = []
+    for note in read_notes(project_dir):
+        line, _text = find_method(project_dir, note["file"], note["method"])
+        if not line:
+            found.append(f"{note['file']}: {note['method']} is no longer there (note of {note.get('date', '?')})")
+            continue
+        commit = str(note.get("commit") or "")
+        if not commit:
+            continue
+        try:
+            done = subprocess.run(
+                ["git", "log", "--format=%h", "-s", f"-L:{note['method']}:{note['file']}", f"{commit}..HEAD"],
+                cwd=str(project_dir), capture_output=True, text=True, timeout=60,
+            )
+            if done.returncode != 0:  # git cannot find the method by name in this language: fall back to the file
+                done = subprocess.run(
+                    ["git", "log", "--format=%h", f"{commit}..HEAD", "--", note["file"]],
+                    cwd=str(project_dir), capture_output=True, text=True, timeout=60,
+                )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        changed = [one for one in done.stdout.split() if one]
+        if done.returncode == 0 and changed:
+            found.append(
+                f"{note['file']}:{line} {note['method']} was changed in {', '.join(changed[:3])} after its note of {note.get('date', '?')}"
+            )
+    return found
+
+
+def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
+    """With learning on: every source file the run changed has a note, and every plan item has a reason."""
+    try:
+        from pilot_assist_state import run_is_going
+
+        import pilot_assist_code_check as code_check
+
+        project_dir = Path(project_dir)
+        if not run_is_going(project_dir) or not is_on(project_dir):
+            return [], []
+        run = (work_record._read_run(project_dir) or {}).get("number", 0)
+        noted = {note["file"] for note in read_notes(project_dir) if note.get("run") == run}
+        changed = [name for name, lines in sorted(code_check.added_lines(project_dir).items()) if lines and code_check._is_source(name)]
+        blocking: List[str] = []
+        missing = [name for name in changed if name not in noted]
+        if missing:
+            blocking.append(
+                f"learning notes missing: learning is on and {len(missing)} of {len(changed)} changed source files have no note — "
+                + ", ".join(missing[:MAX_LISTED])
+            )
+        unreasoned = [name for name, reason in _plan_reasons(project_dir).items() if not reason]
+        if unreasoned:
+            blocking.append("learning notes missing: these plan items give no reason — " + ", ".join(unreasoned[:MAX_LISTED]))
+        notes = [f"LEARNING (non-blocking): on; {len(noted)} files have notes in this run"]
+        return blocking, notes
+    except Exception as exc:  # noqa: BLE001
+        return [
+            f"The learning notes could not be checked ({type(exc).__name__}: {exc}). This is a fault in the toolkit, "
+            "not in your work. What to do: stop and tell the user this message."
+        ], []

@@ -10,6 +10,7 @@
 | `/explore` | Understand a codebase — recon, architecture, conventions, issues |
 | `/requirements` | Interview in rounds over the frontier (facts looked up, decisions yours), then draft and validate requirements |
 | `/architecture` | Design with trade-offs and user journey |
+| `/learning` | Learning mode for a `/pilot-assist` build — notes written with each method, an explanation per slab read by a script, a pause for questions; off unless `learning=on` |
 | `/exam` | Optional exam for a `/pilot-assist` build — the user picks end-to-end workflows; at each precommit a separate agent writes new tests the builder cannot read, precommit runs them once and removes them |
 | `/implementation` | TDD — skeleton → slabs; fix, refactor, demo modes |
 | `/debug_tool` | Hypothesis-driven debugging with reproduction tests |

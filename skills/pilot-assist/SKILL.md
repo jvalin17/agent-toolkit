@@ -11,7 +11,7 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 
 ## Hard rules
 
-1. **Toolkit skills only.** Invoke exactly these and nothing else: `requirements`, `architecture`, `explore`, `exam`, `implementation`, `debug_tool`, `verify`, `reviewer`, `evaluate`, `assess`, `precommit`. No third-party skills, no ad-hoc editing between steps, no "I'll just fix this quickly".
+1. **Toolkit skills only.** Invoke exactly these and nothing else: `requirements`, `architecture`, `explore`, `exam`, `learning`, `implementation`, `debug_tool`, `verify`, `reviewer`, `evaluate`, `assess`, `precommit`. No third-party skills, no ad-hoc editing between steps, no "I'll just fix this quickly".
 2. **Invoke, don't read.** Run each skill through the host mechanism below so its stamp is recorded. A skill you only read did not run, and the gate will say so.
 3. **Push is always behind a fresh `/precommit`** on the committed tree, even when `gates.json` does not require it. While pilot-assist is active the git gate and `atk.py` enforce this on every host.
 4. **Never write** `.gates/`, `reports/` or `gates.json`. Only `finalize_report.py` unlocks a gate. Never lower a threshold to pass.
@@ -74,6 +74,10 @@ In the requirements step, write `.scratch/pilot-assist/role-checks.json` with on
 Implementation only; never in architecture, review, evaluation or planning. After the user approves the plan, run `python3 <toolkit>/scripts/atk.py pilot-assist slabs plan` and show them the schedule with its token estimate (a size-based guess, not a budget). The script, not you, decides which slabs are cheap: a slab that lists its exact `files`, says `"new_public_interface": false` and touches nothing in security, login, the data model or migrations. It puts them in waves of at most 5 whose files do not overlap and that do not depend on each other. Everything else you build yourself, one slab at a time, in plan order.
 
 For a wave: `slabs start --slab NAME` gives each slab its own git worktree; spawn one agent per slab on the cheapest model, each told to work only in its worktree, on the slab's files, test first, and to commit there. When an agent is done and its tests pass, run `slabs merge`: branches are merged in plan order, a branch that changed a file off its list is refused, and a conflict stops the merging with nothing changed (stop and tell the user). When a slab's tests fail, run `slabs return --slab NAME` and build it yourself; it is never given to a cheap agent again. On a host that cannot spawn agents, build the same schedule one slab at a time.
+
+## Learning mode
+
+Off unless the user writes `learning=on` with the task (then set `"learning": "on"` in the state file) or `gates.json` has `"pilot_assist_learning": true`. With it on, follow `/learning`: every plan item carries a `"reason"`, you write a note for each method as you write it (`atk.py pilot-assist learn note`), and after each slab and each set of architecture decisions you show the user what `atk.py pilot-assist learn explain` prints and wait for their questions or their go-ahead. That pause stays even with `auto`. Precommit blocks when a changed source file has no note or a plan item has no reason. With learning off none of this runs.
 
 ## Code check
 

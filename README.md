@@ -101,6 +101,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 | `/requirements` | Specs (front if missing) |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
+| `/learning` | Learning mode of a pilot-assist build: explains each method that was built, where, why and which tests cover it; a script does the reading; off unless asked for |
 | `/exam` | Optional end-to-end exam for a pilot-assist build, in any language: written new by a separate agent at each precommit, checked for rigging, run once, never kept |
 | `/implementation` | TDD build |
 | `/debug_tool` | Hypothesis debug on failure |

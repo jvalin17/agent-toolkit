@@ -6,6 +6,7 @@
 | requirements | Gather and scope requirements |
 | architecture | Design with trade-offs |
 | explore | Map codebase and conventions |
+| learning | Explains what a pilot-assist run built, method by method, from notes a script reads; off unless asked for |
 | exam | Optional end-to-end tests written new by a separate agent at each precommit, run once, never kept |
 | implementation | Build with TDD (stub + modules) |
 | debug_tool | Hypothesis-driven debugging |

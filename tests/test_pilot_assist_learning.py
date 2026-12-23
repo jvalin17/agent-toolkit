@@ -1,0 +1,228 @@
+"""Learning mode: notes written with each method, an explanation read by a script, and notes that went stale."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "hooks"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import atk  # noqa: E402
+import finalize_checks as fc  # noqa: E402
+import pilot_assist_learning as learning  # noqa: E402
+from next_steps import FALLBACK, specific_step  # noqa: E402
+from pilot_assist_record import start_run  # noqa: E402
+
+GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
+TOTAL = '''from decimal import Decimal
+
+
+def round_total(lines, places=2):
+    return sum(Decimal(str(line)) for line in lines).quantize(Decimal(10) ** -places)
+'''
+TESTS = '''from cart.total import round_total
+
+
+def test_three_prices_of_ten_cents_add_up_to_thirty_cents():
+    assert str(round_total([0.1, 0.1, 0.1])) == "0.30"
+'''
+WHY = "Money is rounded once, here, so every screen shows the same amount."
+CONCEPT = "Decimal instead of float: a float cannot hold 0.1 exactly, so sums of prices drift by a cent."
+
+
+def _git(project, *args):
+    return subprocess.run([*GIT, *args], cwd=str(project), check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def project(tmp_path):
+    """A committed shop; a run with learning on has just added cart/total.py and its test."""
+    project = tmp_path / "shop"
+    (project / "cart").mkdir(parents=True)
+    (project / "tests").mkdir()
+    (project / "README.md").write_text("# Shop\n")
+    (project / ".gitignore").write_text(".scratch/\n.session/\n")
+    _git(project, "init", "-q")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "start")
+    (project / ".scratch" / "pilot-assist").mkdir(parents=True)
+    start_run(project, "round totals learning=on", "prompt")
+    (project / ".scratch" / "pilot-assist" / "state.json").write_text(json.dumps({
+        "task": "round totals", "kind": "build", "status": "running", "learning": "on",
+        "steps": [{"name": "implementation", "status": "pending"}],
+    }))
+    (project / ".scratch" / "execution-plan.json").write_text(json.dumps({"feature": "totals", "slabs": [
+        {"name": "round totals", "reason": "Totals differed by a cent between the cart and the invoice."},
+    ]}))
+    (project / "cart" / "total.py").write_text(TOTAL)
+    (project / "tests" / "test_total.py").write_text(TESTS)
+    return project
+
+
+def _note(project, **change):
+    values = {"relative": "cart/total.py", "method": "round_total", "item": "round totals", "why": WHY, "concept": CONCEPT}
+    values.update(change)
+    return learning.add_note(project, **values)
+
+
+class TestTheSetting:
+    def test_it_is_off_unless_the_run_or_the_project_asks_for_it(self, project):
+        assert learning.is_on(project) is True
+        state = project / ".scratch" / "pilot-assist" / "state.json"
+        state.write_text(state.read_text().replace('"learning": "on", ', ""))
+        assert learning.is_on(project) is False
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": True}))
+        assert learning.is_on(project) is True
+
+    def test_learning_off_on_the_run_wins_over_the_projects_setting(self, project):
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": True}))
+        state = project / ".scratch" / "pilot-assist" / "state.json"
+        state.write_text(state.read_text().replace('"learning": "on"', '"learning": "off"'))
+
+        assert learning.is_on(project) is False
+        assert learning.precommit_reasons(project) == ([], [])
+
+
+class TestANote:
+    def test_it_is_kept_beside_the_feature_log_with_the_commit_it_was_written_on(self, project):
+        assert _note(project) == (True, "noted: cart/total.py:4 round_total")
+
+        entry = json.loads((project / "docs" / "feature-notes.jsonl").read_text())
+        assert (entry["file"], entry["method"], entry["item"], entry["why"], entry["concept"]) == (
+            "cart/total.py", "round_total", "round totals", WHY, CONCEPT)
+        assert entry["commit"] == _git(project, "rev-parse", "HEAD").strip() and entry["run"] == 1
+
+    def test_a_note_for_a_method_that_is_not_in_the_file_is_refused(self, project):
+        assert _note(project, method="round_tax") == (
+            False, "no note written: round_tax is not in cart/total.py; write the note when the method is there")
+        assert not (project / "docs" / "feature-notes.jsonl").exists()
+
+    @pytest.mark.parametrize("change, missing", [({"why": ""}, "--why"), ({"item": " "}, "--item"), ({"method": ""}, "--method")])
+    def test_a_note_without_its_reason_its_item_or_its_method_is_refused(self, project, change, missing):
+        assert _note(project, **change) == (False, f"no note written: give {missing}")
+
+    @pytest.mark.parametrize("name, source, method, line", [
+        ("web/total.ts", "export const roundTotal = (lines: number[], places = 2) => {\n  return 0;\n};\n", "roundTotal", 1),
+        ("cart/total.go", "package cart\n\nfunc RoundTotal(lines []float64) float64 {\n\treturn 0\n}\n", "RoundTotal", 3),
+        ("src/Total.java", "class Total {\n    static BigDecimal roundTotal(List<BigDecimal> lines) {\n        return null;\n    }\n}\n", "roundTotal", 2),
+    ])
+    def test_the_method_is_found_by_text_in_any_language(self, project, name, source, method, line):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(source)
+
+        assert learning.find_method(project, name, method)[0] == line
+
+
+class TestTheExplanation:
+    def test_it_gives_place_purpose_inputs_the_new_idea_the_plans_reason_and_the_covering_tests(self, project):
+        _note(project)
+
+        text = learning.explain(project, "round totals")
+
+        assert "## round totals\n" in text
+        assert "Why this is in the plan: Totals differed by a cent between the cart and the invoice." in text
+        assert "### `round_total` — cart/total.py:4" in text
+        assert f"- **What it is for:** {WHY}" in text
+        assert "- **What goes in:** lines, places=2" in text
+        assert f"- **New idea here:** {CONCEPT}" in text
+        assert "- **Tests that cover it:** `tests/test_total.py::test_three_prices_of_ten_cents_add_up_to_thirty_cents`" in text
+        assert text.rstrip().endswith("Ask about anything above, or say go on.")
+
+    def test_a_method_no_test_mentions_says_so_instead_of_naming_none(self, project):
+        (project / "tests" / "test_total.py").write_text("def test_nothing_about_totals():\n    assert 1 + 1 == 2\n")
+        _note(project)
+
+        assert "- **Tests that cover it:** none mention it by name" in learning.explain(project)
+
+    def test_a_later_note_for_the_same_method_replaces_the_earlier_one(self, project):
+        _note(project)
+        _note(project, why="Totals are rounded here and nowhere else.")
+
+        text = learning.explain(project)
+
+        assert text.count("### `round_total`") == 1 and "Totals are rounded here and nowhere else." in text and WHY not in text
+
+    def test_with_no_note_it_says_so(self, project):
+        assert learning.explain(project, "round totals") == 'Nothing to explain: no note was written for "round totals".\n'
+
+    def test_the_commands_write_a_note_and_print_the_explanation(self, project, capsys):
+        assert atk.main([
+            "--project", str(project), "pilot-assist", "learn", "note", "--file", "cart/total.py", "--method", "round_total",
+            "--item", "round totals", "--why", WHY,
+        ]) == 0
+        assert capsys.readouterr().out.strip() == "pilot-assist: noted: cart/total.py:4 round_total"
+        assert atk.main(["--project", str(project), "pilot-assist", "learn", "explain", "--item", "round totals"]) == 0
+        assert "### `round_total` — cart/total.py:4" in capsys.readouterr().out
+
+
+class TestAtPrecommit:
+    def test_with_learning_on_a_changed_source_file_with_no_note_blocks(self, project):
+        blocking, _notes = learning.precommit_reasons(project)
+
+        assert blocking == ["learning notes missing: learning is on and 1 of 1 changed source files have no note — cart/total.py"]
+
+    def test_a_plan_item_with_no_reason_blocks(self, project):
+        _note(project)
+        (project / ".scratch" / "execution-plan.json").write_text(json.dumps({"feature": "totals", "slabs": [{"name": "round totals"}]}))
+
+        assert learning.precommit_reasons(project)[0] == ["learning notes missing: these plan items give no reason — round totals"]
+
+    def test_notes_and_reasons_in_place_pass(self, project):
+        _note(project)
+
+        assert learning.precommit_reasons(project) == ([], ["LEARNING (non-blocking): on; 1 files have notes in this run"])
+
+    def test_it_reaches_precommit_and_has_a_next_step(self, project, tmp_path, monkeypatch):
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
+
+        blocking, _notes = fc._pilot_assist_reasons(project, True, True)
+
+        found = [reason for reason in blocking if reason.startswith("learning notes missing")]
+        assert len(found) == 1 and specific_step(found[0]) not in ("", None, FALLBACK)
+        assert "atk.py pilot-assist learn note" in specific_step(found[0])
+
+
+class TestStaleNotes:
+    def _committed_with_note(self, project):
+        _git(project, "add", "-A")
+        _git(project, "commit", "-q", "-m", "round totals")
+        _note(project)
+
+    def test_a_note_whose_method_was_changed_later_is_reported(self, project, capsys):
+        self._committed_with_note(project)
+        assert learning.stale(project) == []
+        (project / "cart" / "total.py").write_text(TOTAL.replace("places=2", "places=3"))
+        _git(project, "commit", "-q", "-am", "three places")
+
+        found = learning.stale(project)
+
+        assert len(found) == 1 and found[0].startswith("cart/total.py:4 round_total was changed in ")
+        assert atk.main(["--project", str(project), "pilot-assist", "learn", "stale"]) == 0
+        assert "round_total was changed in" in capsys.readouterr().out
+
+    def test_a_note_whose_method_is_gone_is_reported(self, project):
+        self._committed_with_note(project)
+        (project / "cart" / "total.py").write_text("def total(lines):\n    return sum(lines)\n")
+
+        assert learning.stale(project) == [f"cart/total.py: round_total is no longer there (note of {json.loads((project / 'docs' / 'feature-notes.jsonl').read_text())['date']})"]
+
+    def test_a_project_with_no_notes_reports_nothing(self, project, capsys):
+        assert learning.stale(project) == []
+        assert atk.main(["--project", str(project), "pilot-assist", "learn", "stale"]) == 0
+        assert capsys.readouterr().out.strip() == "pilot-assist: every note still matches the code."
+
+
+class TestTheSkill:
+    def test_it_is_listed_and_says_how_to_write_and_when_to_pause(self):
+        text = (ROOT / "skills" / "learning" / "SKILL.md").read_text()
+
+        assert "atk.py pilot-assist learn note" in text and "atk.py pilot-assist learn explain" in text
+        assert "This pause stays even with `auto`" in text and "DietrichGebert/ponytail" in text and "humanizer" not in text.lower()
+        for listing, row in (("README.md", "| `/learning` |"), ("docs/skills.md", "| `/learning` |"), ("rules/skills-index.md", "| learning |")):
+            assert row in (ROOT / listing).read_text()
+        assert "learn stale" in (ROOT / "skills" / "explore" / "SKILL.md").read_text()
+        assert "## Learning mode" in (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
