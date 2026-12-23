@@ -3,7 +3,8 @@
 
 A run leaves notes behind: requirement and architecture documents, plans,
 reports, decision logs, handoffs. When the user wants a clean project, this
-deletes every ``.md`` file in it except ``project-state.md``.
+deletes every ``.md`` file in it except ``project-state.md``, ``README.md``,
+``CLAUDE.md`` and ``AGENTS.md``.
 
 It is the user's choice each time, never the agent's:
 
@@ -12,7 +13,7 @@ It is the user's choice each time, never the agent's:
 - a hands-off run never deletes.
 
 What is left alone: the files named in ``"cleanup_keep"`` in gates.json
-(``["project-state.md"]`` when left out; a file name or a path), hidden
+(the four above when left out; a file name, kept wherever it is, or a path), hidden
 folders (``.git``, ``.claude``, ``.github``, ``.scratch`` ...: tool
 settings live there), dependency and build folders, and links. It refuses
 to run in the toolkit's own repository, whose skills are Markdown files.
@@ -34,7 +35,9 @@ from typing import List, Tuple
 import pilot_assist_record as work_record
 
 CONFIG_KEEP = "cleanup_keep"
-DEFAULT_KEEP = ("project-state.md",)
+STATE_FILE = "project-state.md"
+# The project state, the page people read first, and the rules the coding tools read.
+DEFAULT_KEEP = (STATE_FILE, "README.md", "CLAUDE.md", "AGENTS.md")
 SKIPPED_FOLDERS = frozenset({"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__", "site-packages", "Pods"})
 MAX_LISTED = 200
 
@@ -51,7 +54,7 @@ def _config(project_dir: Path) -> dict:
 def _kept_names(project_dir: Path) -> List[str]:
     setting = _config(project_dir).get(CONFIG_KEEP)
     names = [str(name).strip() for name in setting if str(name).strip()] if isinstance(setting, list) else list(DEFAULT_KEEP)
-    return list(dict.fromkeys(names + list(DEFAULT_KEEP)))  # the project state is kept whatever the setting says
+    return list(dict.fromkeys(names + [STATE_FILE]))  # the project state is kept whatever the setting says
 
 
 def is_the_toolkit(project_dir: Path) -> bool:
@@ -103,7 +106,7 @@ def describe(found: dict) -> str:
     lines += [f"  {name}" + ("   (not in git: gone for good)" if name in gone_for_good else "") for name in found["delete"][:MAX_LISTED]]
     if len(found["delete"]) > MAX_LISTED:
         lines.append(f"  and {len(found['delete']) - MAX_LISTED} more")
-    lines.append(f"Kept: {', '.join(found['keep']) or 'nothing (there is no project-state.md)'}")
+    lines.append(f"Kept: {', '.join(found['keep']) or 'nothing'}")
     lines.append(
         f"{len(found['delete']) - len(gone_for_good)} are in git and can be brought back until the deletion is committed; "
         f"{len(gone_for_good)} are not in git and cannot."

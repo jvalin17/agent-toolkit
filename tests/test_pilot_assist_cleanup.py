@@ -17,7 +17,7 @@ from pilot_assist_record import read_record, start_run  # noqa: E402
 
 GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
 FILES = {
-    "README.md": "# Shop\n", "project-state.md": "# Project state\n", "requirements/refunds.md": "# Refunds\n",
+    "README.md": "# Shop\n", "CLAUDE.md": "# Rules for Claude\n", "AGENTS.md": "# Rules for agents\n", "project-state.md": "# Project state\n", "requirements/refunds.md": "# Refunds\n",
     "architecture/refunds.md": "# Design\n", "docs/guide.md": "# Guide\n", "src/app.py": "print('shop')\n",
     "docs/feature-log.jsonl": "{}\n", "notes.txt": "milk\n", "CHANGELOG.MD": "# Changes\n",
 }
@@ -43,34 +43,40 @@ def project(tmp_path):
     return project
 
 
-DELETED = ["CHANGELOG.MD", "HANDOFF.md", "README.md", "architecture/refunds.md", "docs/guide.md", "pilot-assist-logs/decisions.md", "requirements/refunds.md"]
+KEPT = ["AGENTS.md", "CLAUDE.md", "README.md", "project-state.md"]
+DELETED = ["CHANGELOG.MD", "HANDOFF.md", "architecture/refunds.md", "docs/guide.md", "pilot-assist-logs/decisions.md", "requirements/refunds.md"]
 
 
 class TestWhatItWouldDelete:
-    def test_every_md_file_except_the_project_state(self, project):
+    def test_every_md_file_except_the_project_state_the_readme_and_the_tools_rules(self, project):
         found = cleanup.plan(project)
 
-        assert found["delete"] == DELETED and found["keep"] == ["project-state.md"]
+        assert found["delete"] == DELETED and sorted(found["keep"]) == KEPT
         assert found["untracked"] == ["HANDOFF.md", "pilot-assist-logs/decisions.md"]
 
     def test_listing_changes_nothing_and_says_which_files_are_gone_for_good(self, project, capsys):
         assert atk.main(["--project", str(project), "pilot-assist", "cleanup"]) == 0
 
         printed = capsys.readouterr().out
-        assert "The clean-up would delete 7 .md files:" in printed
-        assert "  HANDOFF.md   (not in git: gone for good)" in printed and "  README.md\n" in printed
-        assert "Kept: project-state.md" in printed
-        assert "5 are in git and can be brought back until the deletion is committed; 2 are not in git and cannot." in printed
+        assert "The clean-up would delete 6 .md files:" in printed
+        assert "  HANDOFF.md   (not in git: gone for good)" in printed and "  docs/guide.md\n" in printed and "  README.md" not in printed
+        assert "Kept: AGENTS.md, CLAUDE.md, README.md, project-state.md" in printed
+        assert "4 are in git and can be brought back until the deletion is committed; 2 are not in git and cannot." in printed
         assert "Nothing is deleted yet." in printed
         assert all((project / name).is_file() for name in DELETED)
 
-    def test_the_user_can_keep_more_and_the_project_state_is_kept_whatever_they_name(self, project):
+    def test_the_users_own_list_replaces_the_default_and_the_project_state_is_kept_whatever_it_says(self, project):
         (project / "gates.json").write_text(json.dumps({"cleanup_keep": ["README.md", "docs/guide.md"]}))
 
         found = cleanup.plan(project)
 
         assert sorted(found["keep"]) == ["README.md", "docs/guide.md", "project-state.md"]
-        assert "README.md" not in found["delete"] and "requirements/refunds.md" in found["delete"]
+        assert "CLAUDE.md" in found["delete"] and "AGENTS.md" in found["delete"] and "requirements/refunds.md" in found["delete"]
+
+    def test_a_readme_in_a_subfolder_is_kept_too(self, project):
+        (project / "docs" / "README.md").write_text("# Docs\n")
+
+        assert "docs/README.md" in cleanup.plan(project)["keep"]
 
     def test_hidden_folders_dependencies_and_links_are_left_alone(self, project):
         (project / "docs" / "link.md").symlink_to(project / ".claude" / "CLAUDE.md")
@@ -84,20 +90,20 @@ class TestDeleting:
     def test_with_the_users_yes_the_files_go_and_everything_else_stays(self, project, capsys):
         assert atk.main(["--project", str(project), "pilot-assist", "cleanup", "--yes"]) == 0
 
-        assert capsys.readouterr().out.strip() == "pilot-assist: 7 .md files deleted; kept: project-state.md"
+        assert capsys.readouterr().out.strip() == "pilot-assist: 6 .md files deleted; kept: AGENTS.md, CLAUDE.md, README.md, project-state.md"
         assert not any((project / name).exists() for name in DELETED)
-        for name in ("project-state.md", "src/app.py", "docs/feature-log.jsonl", "notes.txt", *HIDDEN):
+        for name in (*KEPT, "src/app.py", "docs/feature-log.jsonl", "notes.txt", *HIDDEN):
             assert (project / name).is_file(), name
         assert not (project / "requirements").exists() and not (project / "pilot-assist-logs").exists()  # folders left empty go too
         assert (project / "docs").is_dir()
-        assert [entry["deleted"] for entry in read_record(project) if entry["event"] == "cleanup"] == [7]
+        assert [entry["deleted"] for entry in read_record(project) if entry["event"] == "cleanup"] == [6]
 
     def test_a_file_in_git_can_be_brought_back_until_the_deletion_is_committed(self, project):
         cleanup.delete(project)
 
-        subprocess.run(["git", "checkout", "--", "README.md"], cwd=project, check=True)
+        subprocess.run(["git", "checkout", "--", "docs/guide.md"], cwd=project, check=True)
 
-        assert (project / "README.md").read_text() == "# Shop\n"
+        assert (project / "docs" / "guide.md").read_text() == "# Guide\n"
 
     def test_a_hands_off_run_never_deletes(self, project):
         (project / ".scratch" / "pilot-assist").mkdir(parents=True)
@@ -106,7 +112,7 @@ class TestDeleting:
         }))
 
         assert cleanup.delete(project) == (False, "nothing deleted: this run is hands-off, and the clean-up needs the user's yes")
-        assert (project / "README.md").is_file()
+        assert (project / "docs" / "guide.md").is_file()
 
     def test_it_refuses_in_the_toolkits_own_repository(self):
         found = cleanup.plan(ROOT)
@@ -127,6 +133,6 @@ class TestTheSkillSaysIt:
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
         section = text[text.index("## Clean-up (optional, the user's choice)"):text.index("## Step 3 — Finish")]
 
-        assert "every `.md` file in the project except `project-state.md`" in section and "a README included" in section
+        assert "every `.md` file in the project except `project-state.md`, `README.md`, `CLAUDE.md` and `AGENTS.md`" in section
         assert "atk.py pilot-assist cleanup" in section and "Never pass `--yes` on your own, never in a hands-off run" in section
         assert '"cleanup_keep"' in section
