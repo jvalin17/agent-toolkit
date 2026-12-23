@@ -238,6 +238,21 @@ def record(project_dir: Path, event: str, **fields: object) -> bool:
         return False
 
 
+def keep_out_of_git(folder: Path, names: tuple = ("*",)) -> None:
+    """Make git leave what the toolkit writes here alone: these files are for the user to read, not to commit.
+
+    A ``.gitignore`` inside the folder does it in every project, whatever the project's own ignore rules say.
+    """
+    try:
+        path = Path(folder) / ".gitignore"
+        have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        missing = [name for name in (*names, ".gitignore") if name not in have and "*" not in have]
+        if missing:
+            path.write_text("\n".join(have + missing) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def relative_path(project_dir: Path, file_path: str) -> str:
     try:
         return Path(file_path).resolve().relative_to(Path(project_dir).resolve()).as_posix()

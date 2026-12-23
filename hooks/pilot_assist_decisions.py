@@ -12,7 +12,9 @@ written to a file the user can read afterwards, with four things:
 
 The agent does not edit the file. It calls
 ``atk.py pilot-assist decide --decision "..." --reason "..."`` and this script
-writes the entry, so every entry has the same shape and a time.
+writes the entry, so every entry has the same shape and a time. The file is
+for the user to read and is never committed: the script tells git to leave it
+alone.
 
 The setting ``"pilot_assist_logs"`` in gates.json decides where: left out or
 ``true`` is the folder ``pilot-assist-logs`` in the project, a text is another
@@ -127,6 +129,7 @@ def log_decision(
         return False, "nothing logged: no plan says which stage this is; name it (--stage requirements, implementation, ...)"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        work_record.keep_out_of_git(path.parent, (LOG_NAME,))
         existing = path.read_text(encoding="utf-8") if path.is_file() else ""
         parts: List[str] = [] if existing else [TITLE]
         heading = _run_heading(project_dir)

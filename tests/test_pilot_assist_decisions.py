@@ -232,3 +232,38 @@ class TestTheSkillTellsTheAgentToLog:
         assert "Log every decision you take without asking" in text
         assert 'atk.py pilot-assist decide --requirement REQ-3 --decision "…" --reason "…"' in text
         assert "pilot-assist-logs/decisions.md" in text and '"pilot_assist_logs"' in text
+
+
+class TestTheLogIsNeverCommitted:
+    def _untracked(self, project):
+        import subprocess
+
+        subprocess.run(["git", "init", "-q"], cwd=str(project), check=True)
+        listed = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=all"], cwd=str(project), capture_output=True, text=True, check=True,
+        ).stdout
+        return [line[3:] for line in listed.splitlines()]
+
+    def test_git_does_not_see_the_decision_log_in_a_project_with_no_ignore_rules(self, project):
+        decisions.log_decision(project, DECISION, REASON)
+
+        assert (project / LOG).is_file()
+        assert not [name for name in self._untracked(project) if name.startswith("pilot-assist-logs")]
+
+    def test_in_a_shared_folder_only_the_log_is_hidden(self, project):
+        _configure(project, "docs")
+        (project / "docs").mkdir()
+        (project / "docs" / "guide.txt").write_text("How refunds work")
+
+        decisions.log_decision(project, DECISION, REASON)
+
+        names = self._untracked(project)
+        assert "docs/guide.txt" in names and "docs/decisions.md" not in names
+
+    def test_an_ignore_file_that_is_already_there_keeps_its_lines(self, project):
+        (project / "pilot-assist-logs").mkdir()
+        (project / "pilot-assist-logs" / ".gitignore").write_text("drafts/\n")
+
+        decisions.log_decision(project, DECISION, REASON)
+
+        assert (project / "pilot-assist-logs" / ".gitignore").read_text().splitlines() == ["drafts/", "decisions.md", ".gitignore"]

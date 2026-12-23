@@ -395,7 +395,7 @@ class TestCheckingTheResults:
     def test_when_every_workflow_passes_precommit_is_not_blocked(self, written, home):
         blocking, notes = _check(written, home, CORRECT)
 
-        report = "pilot-assist-reports/" + sorted((written / "pilot-assist-reports").iterdir())[0].name
+        report = "pilot-assist-reports/" + sorted((written / "pilot-assist-reports").glob("*.md"))[0].name
         assert blocking == []
         assert notes == [
             f"EXAM (non-blocking): 2 of 2 workflows passed; report: {report}",
@@ -413,7 +413,8 @@ class TestCheckingTheResults:
         )
         assert "assert 0 == 2" in blocking[0] and "stdout='refunded -5.00" in blocking[0]
         assert notes[0].startswith("EXAM (non-blocking): 1 of 2 workflows passed; report: pilot-assist-reports/")
-        report = next((written / "pilot-assist-reports").iterdir()).read_text()
+        report = next((written / "pilot-assist-reports").glob("*.md")).read_text()
+        assert (written / "pilot-assist-reports" / ".gitignore").read_text() == "*\n.gitignore\n"  # never committed
         assert "| WF-2 A negative refund is refused and nothing is recorded | failed: refunding -5 exits with code 2" in report
 
     def test_every_failed_workflow_is_named_once(self, written, home):
@@ -716,7 +717,8 @@ class TestAnExamThatPassesMustProveSomething:
 
         assert blocking == []
         assert notes[1] == "EXAM (non-blocking): every test fails where there is no app, as it should"
-        assert "- every test fails where there is no app, as it should" in next((written / "pilot-assist-reports").iterdir()).read_text()
+        assert "- every test fails where there is no app, as it should" in next((written / "pilot-assist-reports").glob("*.md")).read_text()
+        assert (written / "pilot-assist-reports" / ".gitignore").read_text() == "*\n.gitignore\n"  # never committed
 
     def test_a_failing_exam_is_not_run_a_second_time(self, written, home, monkeypatch):
         monkeypatch.setattr(honesty, "proves_nothing", lambda *args: 1 / 0)

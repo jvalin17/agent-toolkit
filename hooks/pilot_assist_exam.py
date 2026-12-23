@@ -322,6 +322,7 @@ def _write_report(
         lines += ["", "## Does the exam test anything", ""] + [f"- {line}" for line in remarks]
     folder = project_dir / REPORT_DIR
     folder.mkdir(parents=True, exist_ok=True)
+    work_record.keep_out_of_git(folder)
     path = folder / f"{time.strftime('%Y-%m-%d')}_{slug}.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return str(path.relative_to(project_dir))
