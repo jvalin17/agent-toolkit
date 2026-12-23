@@ -881,6 +881,39 @@ class TestReadOnlyListThirdRound:
         assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
 
 
+class TestBracketsThatAreNoGlobRange:
+    """`[patch.crates-io]` is a line of Cargo.toml, not a search pattern: `s-i` runs backwards, and
+    the standard library refuses such a range on some Python versions."""
+
+    @pytest.mark.parametrize("command", [
+        "cat >> Cargo.toml <<EOF\n[patch.crates-io]\nserde = { path = \"../serde\" }\nEOF",
+        "printf '%s\\n' [patch.crates-io] >> Cargo.toml",
+        "echo [patch.crates-io] >> Cargo.toml",
+        "grep -n [patch.crates-io] Cargo.toml",
+        "ls src/[z-a]bc/[patch.crates-io]",
+    ])
+    def test_a_backwards_range_in_brackets_is_judged_not_crashed_on(self, command):
+        blocked, _ = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is False, command
+
+    @pytest.mark.parametrize("command", [
+        "bash scripts/set-gate-mod[z-a].sh strict",
+        "python3 scripts/setup_mode[s-i].py --quick",
+    ])
+    def test_a_backwards_range_does_not_hide_the_setup_cli(self, command):
+        blocked, msg = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is True, command
+        assert "G-CONFIG-1" in msg
+
+    def test_glob_fits_falls_back_to_any_one_character(self):
+        from path_protection import _glob_fits
+
+        assert _glob_fits("setup_modes.py", "setup_mode[s-i].py") is True
+        assert _glob_fits("setup_modes.py", "[patch.crates-io]") is False
+        assert _glob_fits("setup_modes.py", "setup_mode[s].py") is True
+        assert _glob_fits("setup_modes.py", "setup_mode[x].py") is False
+
+
 class TestOlderGateScriptsAreTheSetupCommandToo:
     """set-gate-mode.sh forwards to agent-toolkit-setup; setup-signed-gates.sh rewrites the gate settings."""
 

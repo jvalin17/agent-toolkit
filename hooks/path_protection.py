@@ -243,6 +243,15 @@ DISGUISE_MESSAGE = (
 )
 
 
+def _glob_fits(name: str, pattern: str) -> bool:
+    """``fnmatchcase`` that cannot fail. `[s-i]` runs backwards and is no range; some Python versions
+    refuse it. Then every bracket counts as any one character: more than the shell allows, never less."""
+    try:
+        return fnmatchcase(name, pattern)
+    except re.error:
+        return fnmatchcase(name, BRACKET_GLOB.sub("?", pattern))
+
+
 def _is_setup_cli(token: str) -> bool:
     name = token.rsplit("/", 1)[-1]
     if not any(char in name for char in GLOB_CHARACTERS):
@@ -251,7 +260,7 @@ def _is_setup_cli(token: str) -> bool:
     spelled_out = re.sub(r"[*?\[\]!^]", "", name)
     if len(name) > MAX_SETUP_GLOB_LENGTH or len(spelled_out) < MIN_SETUP_GLOB_LETTERS or name.count("[") > 2:
         return False
-    return any(fnmatchcase(program, name) for program in SETUP_CLI_PROGRAMS)
+    return any(_glob_fits(program, name) for program in SETUP_CLI_PROGRAMS)
 
 
 def _setup_cli_arguments(tokens: list) -> Optional[list]:
