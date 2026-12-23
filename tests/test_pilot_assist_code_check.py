@@ -388,3 +388,79 @@ class TestFalseAlarmsFoundInReview:
         findings, _checked = code_check.check_project(project)
 
         assert [(name, number) for name, number, _message in findings] == [("limits.py", 5)]
+
+
+class TestSecondReviewOfTheFixes:
+    """The first round of fixes went too far in places; each case here slipped through after it."""
+
+    @pytest.mark.parametrize("name, head", [
+        ("orders/names.py", "# wrap names in `backticks\n"),
+        ("orders/names.py", "MARK = \"'''\"\n"),
+        ("orders/names.py", '# docstrings use """ here\n'),
+        ("web/cart.js", "// the user`s cart\n"),
+        ("web/cart.js", "const note = 'a ` in a plain string';\n"),
+    ])
+    def test_a_quote_mark_in_a_comment_or_a_plain_string_does_not_switch_the_check_off_for_the_rest_of_the_file(self, tmp_path, name, head):
+        project = tmp_path / "shop"
+        (project / name).parent.mkdir(parents=True)
+        (project / name).write_text(head + "total = eval(expression)\n")
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        start_run(project, "names", "prompt")
+
+        findings, _checked = code_check.check_project(project)
+
+        assert [(found[0], found[1]) for found in findings] == [(name, 2)]
+
+    def test_the_lines_that_open_and_close_a_long_string_are_still_code(self, tmp_path):
+        project = tmp_path / "shop"
+        project.mkdir()
+        (project / "orders.py").write_text(
+            'def load(cur, uid):\n    cur.execute(f"""SELECT * FROM users WHERE id = {uid}\n        ORDER BY name\n    """)\n'
+            '    subprocess.run("""\n        ls\n    """, shell=True)\n'
+        )
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        start_run(project, "orders", "prompt")
+
+        findings, _checked = code_check.check_project(project)
+
+        assert [(number, message.split(".")[0][:24]) for _name, number, message in findings] == [
+            (2, "SQL built by putting val"), (7, "shell=True lets a value "),
+        ]
+
+    @pytest.mark.parametrize("path, line, finding", [
+        ("orders/settings.py", 'DB_PASSWORD = "correcthorsebattery"', "a password, key or token is written into the code"),
+        ("web/auth.js", "const apiKey = 'sk-live-abcdefghijklmnop';", "a password, key or token is written into the code"),
+        ("web/roles.ts", "const label = ROLES.find(r => r.id === id).label;", "find()/match() gives nothing"),
+        ("web/roles.ts", "const name = getUsers().find(u => u.id === id).name;", "find()/match() gives nothing"),
+        ("db/users.py", "    sql = \"update users set role = '\" + role + \"'\"", "SQL built by putting values into the text"),
+        ("db/users.py", '    q = f"select name from {table}"', "SQL built by putting values into the text"),
+        ("orders/settings.py", '    host = config_manager.get("db")["host"]', ".get() gives None when the key is missing"),
+        ("orders/auth.py", "    reset_tokens = [str(random.random()) for _ in users]", "a secret made with an ordinary random generator"),
+    ])
+    def test_a_flaw_the_narrowed_patterns_let_through_is_found_again(self, path, line, finding):
+        found = code_check.check_line(path, line)
+
+        assert len(found) == 1 and found[0].startswith(finding), found
+
+    @pytest.mark.parametrize("name", ['we"ird.py', "back\\slash.py"])
+    def test_a_file_name_git_puts_in_quotes_is_not_skipped(self, tmp_path, name):
+        project = tmp_path / "shop"
+        project.mkdir()
+        (project / name).write_text("RATE = 0.2\n")
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+        subprocess.run([*GIT, "commit", "-q", "-m", "start"], cwd=project, check=True)
+        (project / name).write_text("RATE = 0.2\ntotal = eval(expression)\n")
+
+        assert code_check.added_lines(project) == {name: {2: "total = eval(expression)"}}
+
+    def test_a_lone_carriage_return_does_not_hide_the_code_after_it(self, tmp_path):
+        project = tmp_path / "shop"
+        project.mkdir()
+        (project / "prices.py").write_bytes(b"RATE = 0.2\n")
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+        subprocess.run([*GIT, "commit", "-q", "-m", "start"], cwd=project, check=True)
+        (project / "prices.py").write_bytes(b"RATE = 0.2\nx = 2\rv = eval(user)\n")
+
+        assert code_check.added_lines(project) == {"prices.py": {2: "x = 2\rv = eval(user)"}}

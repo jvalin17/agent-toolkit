@@ -42,7 +42,7 @@ COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*|--\s|<!--)")
 OUTSIDE = "An end-to-end test uses the real app from outside"
 STORE_WRITE = re.compile(r"\b(?:INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|DROP\s+TABLE|TRUNCATE\s+TABLE)\b")
 STORE_WRITE_ANY_CASE = re.compile(STORE_WRITE.pattern, re.IGNORECASE)
-TALKS_TO_A_STORE = re.compile(r"execute|cursor|query|\bsql|sqlite|psql|mysql|mongo|\bdb\b|\bconn", re.IGNORECASE)
+TALKS_TO_A_STORE = re.compile(r"execute|cursor|\bquery\b|\bsql|sqlite|psql|mysql|mongo|\bdb\b|\bconn|\bseed|\bvalues\s*\(|\bwhere\b", re.IGNORECASE)
 
 
 def _writes_to_the_store(line: str) -> bool:
@@ -55,7 +55,7 @@ def _writes_to_the_store(line: str) -> bool:
 
 RIGGING: List[Tuple[object, str]] = [
     (re.compile(
-        r"unittest\.mock|\bMagicMock\b|\bmonkeypatch\b|\bmocker\.|@patch\b|(?:(?<![\w.])|\bmock\.)patch(?:\.object|\.dict)?\(|\bjest\.(?:mock|spyOn|fn)\b|"
+        r"unittest\.mock|\bMagicMock\b|\bmonkeypatch\b|\bmocker\.|@patch\b|\.patch(?:\.object)?\(\s*[\"'][A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)+[\"']\s*[,)]|(?:(?<![\w.])|\bmock\.)patch(?:\.object|\.dict)?\(|\bjest\.(?:mock|spyOn|fn)\b|"
         r"\bvi\.(?:mock|spyOn|fn)\b|\bsinon\.|\bMockito\b|@Mock(?:Bean)?\b|\bgomock\b|\bmockk\b|\bnock\(|"
         r"\ballow\(.*\)\.to\s+receive|\bstub(?:_const)?\(|\bcreateSpy\b|\bWireMock\b"),
      f"a part of the app is replaced (mock, patch, stub or spy). {OUTSIDE}; remove it"),

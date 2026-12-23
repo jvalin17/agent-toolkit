@@ -1107,3 +1107,34 @@ class TestHolesFoundInReview:
         time.sleep(0.3)
         with pytest.raises(OSError):
             os.kill(pid, 0)
+
+
+class TestSecondReviewOfTheFixes:
+    @pytest.mark.parametrize("name, line, why", [
+        ("test_orders.py", '    with m.patch("app.billing.charge", return_value=True):', "a part of the app is replaced"),
+        ("test_orders.py", '    seed = "insert into orders (id, paid) values (1, 1)"', "the test writes to the app's store itself"),
+    ])
+    def test_rigging_the_narrowed_rules_let_through_is_refused_again(self, project, name, line, why):
+        problems = honesty.rigged(project, {name: (line + "\n").encode()})
+
+        assert len(problems) == 1 and problems[0].startswith(f"{name}: line 1: {why}")
+
+    def test_a_button_called_delete_from_cart_found_with_queryselector_is_honest(self, project):
+        line = "  await page.querySelector('text=Delete from cart').click();\n"
+
+        assert honesty.rigged(project, {"cart.spec.ts": line.encode()}) == []
+
+    @pytest.mark.parametrize("run", [
+        "bash -ec 'exit 0' {exam}/test_refunds.py", "sh -xc true {exam}/test_refunds.py", "python3.12 -c 'print(1)' {exam}/test_refunds.py",
+        "php -r 'exit(0);' {exam}/test_refunds.py", "node -pe 1 {exam}/test_refunds.py", "node --eval=1 {exam}/test_refunds.py",
+        "timeout 5 sh -c true {exam}/test_refunds.py",
+    ])
+    def test_every_way_of_handing_code_to_an_interpreter_is_refused(self, run):
+        assert "carries its own code" in exam._command_problem(run, {"test_refunds.py": b""})
+
+    @pytest.mark.parametrize("run", [
+        "{python} {exam}/test_refunds.py -e staging", "bash {exam}/test_refunds.py -c conf.ini",
+        "{python} -m pytest {exam}/test_refunds.py -q -p no:cacheprovider", "npx playwright test {exam}/test_refunds.py -c playwright.config.ts",
+    ])
+    def test_an_option_of_the_test_itself_is_not_taken_for_code(self, run):
+        assert exam._command_problem(run, {"test_refunds.py": b""}) == ""

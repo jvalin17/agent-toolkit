@@ -75,11 +75,15 @@ NOT_A_SECRET_NAME = re.compile(
 SQL_TEXT = re.compile(r"select\s.+\sfrom\s|insert\s+into\s|update\s+\S+\s+set\s|delete\s+from\s", re.IGNORECASE)
 SQL_WORDS_IN_CAPITALS = re.compile(r"SELECT\s.+\sFROM\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s")
 # What a sentence that happens to hold "select ... from" does not have.
-SQL_SHAPE = re.compile(r"\bwhere\b|\bvalues\b|\bjoin\b|\border\s+by\b|\blimit\b|\*|\bexecute|\bquery|\bcursor\b", re.IGNORECASE)
+SQL_SHAPE = re.compile(
+    r"\bwhere\b|\bvalues\b|\bjoin\b|\border\s+by\b|\blimit\b|\*|\bexecute|\bquery|\bcursor\b|\bset\s+\w+\s*=|\binto\s+\w+\s*\(|"
+    r"\bfrom\s+(?:\$?\{|#\{|%s|[\"']\s*\+)|\bsql\b|\bq\b\s*=",
+    re.IGNORECASE,
+)
 # `$1` is a placeholder (the safe way); `$name` is a PHP or shell value put into the text.
 VALUE_IN_TEXT = re.compile(r"\bf[\"']|\$\{|#\{|[\"']\s*\+\s*\w|\w\s*\+\s*[\"']|[\"']\s*%\s*[\w(]|\.format\(|\"\s*\.\s*\$|\$[A-Za-z_]\w*")
 # An HTTP call, or a lookup that raises when there is nothing (Django's objects.get), not one that gives None.
-HTTP_OWNER = re.compile(r"(requests|httpx|session|client|http|api|app|router|axios|fetch|objects|queryset|manager)\s*$", re.IGNORECASE)
+HTTP_OWNER = re.compile(r"(requests|httpx|session|client|http|api|app|router|axios|fetch|objects|queryset)\s*$", re.IGNORECASE)
 PY_GET_THEN_USE = re.compile(r"(?P<owner>[\w.\]\)]*)\.get\(\s*(?P<key>[\"'][^\"']*[\"']|\w+)\s*\)\s*(?:\[|\.(?!get\b|items\b|keys\b|values\b)\w)")
 
 
@@ -90,8 +94,8 @@ def _secret(line: str) -> bool:
             continue
         if len(set(value)) <= 2 or value.startswith(("<", "${", "{", "$", "%")) or re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
             continue  # a placeholder, a reference to a setting, or the name of one
-        if re.fullmatch(r"[A-Za-z_\-./: ]+", value):
-            continue  # a word, a label or a path ("auth_token", "Password", "/oauth/token"): the name of a thing, not a secret
+        if re.fullmatch(r"[A-Za-z_\-./: ]+", value) and re.search(SECRET_NAME, value, re.IGNORECASE):
+            continue  # the name of the thing, not the thing ("auth_token", "Password", "/oauth/token")
         if re.search(r"(getenv|environ|process\.env|ENV\[|config\.|settings\.)", line):
             continue
         return True
@@ -107,7 +111,7 @@ def _sql_from_values(line: str) -> bool:
 JS_FIND_THEN_USE = re.compile(
     r"(?P<owner>[\w$.\]\)]*)\.(?P<call>find|match|exec)\((?P<args>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*(?:\.(?!then\b|catch\b|finally\b)\w|\[)"
 )
-NOT_AN_ARRAY = re.compile(r"(?:^|[.(])\$\w*$|\$\([^()]*\)$|\)$|(?:^|\.)[A-Z]\w*$")
+NOT_AN_ARRAY = re.compile(r"(?:^|[.(])\$\w*$|\$\([^()]*\)$|(?:^|\.)[A-Z][a-z]\w*$")  # a page selection, or a Model (not a CONSTANT)
 LIST_INDEX = re.compile(r"^(?:\d+|[ijkn]|idx|pos|position|\w*[iI]ndex|\w+\s*[-+]\s*1|\w+\.(?:size|length)\(\)\s*-\s*1)$")
 JAVA_GET_THEN_USE = re.compile(r"\.get\(\s*(?P<key>[\"\w.+\- ()]+?)\s*\)\s*\.(?!get\b)\w+\(")
 GO_ERROR_DROPPED = re.compile(r"^\s*\w+\s*,\s*_\s*:?=\s*.+\(.*\)\s*$")
@@ -117,7 +121,7 @@ WEAK_RANDOM_SECRET = re.compile(
     r"(?:\brandom\.\w+\(|Math\.random\(|\bnew Random\(|\brand\(|\bmt_rand\(|math/rand|rand\.Intn\()",
     re.IGNORECASE,
 )
-A_COUNT = re.compile(r"^(?:num|n|count|max|min|len|total)_|_(?:count|length|len|size|limit)$|tokens$", re.IGNORECASE)
+A_COUNT = re.compile(r"^(?:num|n|count|max|min|len|total)_|_(?:count|length|len|size|limit)$", re.IGNORECASE)
 
 
 def _js_find_then_use(line: str) -> bool:
@@ -144,6 +148,34 @@ def _weak_random_secret(line: str) -> bool:
     return any(not A_COUNT.search(found.group("name")) for found in WEAK_RANDOM_SECRET.finditer(line))
 
 
+PLAIN_HTTP = re.compile(
+    r"\b(?:fetch|get|post|put|patch|delete|request|axios|urlopen|curl|connect|open|base_?url|api_?url|endpoint|host|url|uri|webhook)\w*\b"
+    r"[^\"'`]*[\"'`]http://(?!localhost\b|127\.|0\.0\.0\.0|\[::1\]|host\.docker\.internal|[\w.-]*\.(?:local|test|internal)\b|www\.w3\.org|"
+    r"schemas\.|xmlns|json-schema\.org|example\.)",
+    re.IGNORECASE,
+)
+LOG_CALL = re.compile(r"\b(?:log(?:ger|ging)?|console|print\w*|println|puts|fmt\.Print\w*|System\.out|Log)\b\s*[.(]", re.IGNORECASE)
+PERSONAL = re.compile(
+    r"\b\w*(?:password|passwd|ssn|social_?security|card_?number|credit_?card|cvv|iban|date_?of_?birth|\bdob)\w*\b", re.IGNORECASE)
+INTERPOLATED = re.compile(r"\$?\{[^{}]*\}|#\{[^{}]*\}")
+
+
+def _plain_http(line: str) -> bool:
+    return bool(PLAIN_HTTP.search(line))
+
+
+def _personal_data_logged(line: str) -> bool:
+    """A personal value handed to a log call: as a variable, or put into the text. The word in a message is not one."""
+    call = LOG_CALL.search(line)
+    if not call:
+        return False
+    rest = line[call.start():]
+    for found in PERSONAL.finditer(rest):
+        if not _in_quotes(rest, found.start()):
+            return True
+    return any(PERSONAL.search(part) for part in INTERPOLATED.findall(rest))
+
+
 IS_LITERAL = re.compile(r"\bis\s+(?:not\s+)?(?:[\"']|-?\d)")
 
 
@@ -156,24 +188,57 @@ def _is_with_a_literal(line: str) -> bool:
     return any(not _in_quotes(line, found.start()) for found in IS_LITERAL.finditer(line))
 
 
-LONG_STRING_MARKS = ('"""', "'''", "`")
+TRIPLE_QUOTES = ('"""', "'''")
+LONG_MARKS = {
+    (".py",): TRIPLE_QUOTES, (".kt", ".kts", ".swift", ".java", ".scala", ".cs"): ('"""',),
+    (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".go"): ("`",),
+}
 
 
-def in_long_strings(lines: List[str]) -> set:
-    """Numbers of the lines that are text, not code: inside a string that runs over several lines, or opening or closing one."""
+def in_long_strings(lines: List[str], relative: str = "") -> set:
+    """Numbers of the lines that are text, not code: wholly inside a string that runs over several lines.
+
+    The line that opens such a string and the line that closes it hold code
+    too, so they are not in the set. A quote mark inside a comment or inside
+    an ordinary string opens nothing: each line is read character by
+    character, the way the language reads it.
+    """
+    marks: Tuple[str, ...] = next((found for endings, found in LONG_MARKS.items() if relative.endswith(endings)), ())
+    if not marks:
+        return set()
+    comment = "#" if relative.endswith(HASH_COMMENTS) else "//"
     inside: set = set()
     open_mark = ""
     for number, line in enumerate(lines, start=1):
-        if open_mark:
-            inside.add(number)
-            if line.count(open_mark) % 2:
-                open_mark = ""
-            continue
-        for mark in LONG_STRING_MARKS:
-            if line.count(mark) % 2:
-                open_mark = mark
-                inside.add(number)
+        started_inside = bool(open_mark)
+        position, plain = 0, ""  # plain: the quote of an ordinary one-line string we are in
+        while position < len(line):
+            if open_mark:
+                end = line.find(open_mark, position)
+                if end < 0:
+                    break
+                position, open_mark = end + len(open_mark), ""
+                continue
+            char = line[position]
+            if plain:
+                if char == "\\":
+                    position += 2
+                    continue
+                if char == plain:
+                    plain = ""
+                position += 1
+                continue
+            if line.startswith(comment, position):
                 break
+            mark = next((found for found in marks if line.startswith(found, position)), "")
+            if mark:
+                open_mark, position = mark, position + len(mark)
+            else:
+                if char in "\"'":
+                    plain = char
+                position += 1
+        if started_inside and open_mark:
+            inside.add(number)
     return inside
 
 
@@ -246,6 +311,8 @@ CHECKS: List[Check] = [
      "this switches the certificate check off, so anyone on the network can read or change the traffic. Remove it"),
     (JS, re.compile(r"\.(?:innerHTML|outerHTML)\s*\+?=(?!=)(?!\s*[\"'`][^\"'`$+]*[\"'`]\s*;?\s*$)|\bdocument\.write\((?!\s*[\"'][^\"']*[\"']\s*\))|dangerouslySetInnerHTML|\bv-html\s*="),
      "a page built from an unescaped value lets that value run script in the visitor's browser. Use textContent, or escape the value"),
+    (None, _plain_http, "traffic over plain http can be read and changed on the way. Use https"),
+    (None, _personal_data_logged, "personal data is written to a log, where it stays in plain text. Log an ID, or mask the value"),
     (None, re.compile(r"\bchmod\b.*\b0?o?777\b|\bchmod\s+(?:-R\s+)?a\+rwx"), "mode 777 lets every account on the machine change this. Use the narrowest mode that works"),
     (PY, re.compile(r"\btempfile\.mktemp\("), "tempfile.mktemp() gives a name another program can take first. Use mkstemp() or NamedTemporaryFile()"),
     (PY, re.compile(r"\.run\([^)]*\bdebug\s*=\s*True"), "debug=True on a server lets a visitor run code through the debugger. Read it from a setting that is off by default"),
@@ -262,13 +329,38 @@ Finding = Tuple[str, int, str]
 def _git(project_dir: Path, *args: str) -> Optional[str]:
     try:
         # File names as they are on disk, not quoted or escaped, whatever the user's git is set to.
-        done = subprocess.run(
-            ["git", "-c", "core.quotepath=off", *args], cwd=str(project_dir), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=30,
-        )
+        done = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=str(project_dir), capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout if done.returncode == 0 else None
+    # Bytes decoded here, not text mode: text mode would turn a lone carriage return into a line end.
+    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+
+
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\"": "\"", "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}
+
+
+def _unquoted(name: str) -> str:
+    """A file name as it is on disk. Git puts a name with a quote or a backslash in it between quotes and escapes it."""
+    if not (len(name) >= 2 and name.startswith("\"") and name.endswith("\"")):
+        return name
+    out = bytearray()
+    text = name[1:-1]
+    position = 0
+    while position < len(text):
+        char = text[position]
+        if char == "\\" and position + 1 < len(text):
+            following = text[position + 1]
+            if following in "01234567":
+                digits = re.match(r"[0-7]{1,3}", text[position + 1:]).group(0)  # type: ignore[union-attr]
+                out.append(int(digits, 8) & 0xFF)
+                position += 1 + len(digits)
+                continue
+            out += ESCAPES.get(following, following).encode("utf-8")
+            position += 2
+            continue
+        out += char.encode("utf-8")
+        position += 1
+    return out.decode("utf-8", errors="replace")
 
 
 def _lines(text: str) -> List[str]:
@@ -290,7 +382,7 @@ def _whole_file(project_dir: Path, relative: str) -> Dict[int, str]:
 
 
 def _untracked(project_dir: Path) -> List[str]:
-    return [name for name in (_git(project_dir, "ls-files", "--others", "--exclude-standard") or "").split("\n") if name]
+    return [_unquoted(name) for name in (_git(project_dir, "ls-files", "--others", "--exclude-standard") or "").split("\n") if name]
 
 
 def added_lines(project_dir: Path) -> Dict[str, Dict[int, str]]:
@@ -305,7 +397,7 @@ def added_lines(project_dir: Path) -> Dict[str, Dict[int, str]]:
         "--src-prefix=a/", "--dst-prefix=b/", "HEAD",
     )
     if diff is None:  # not a git project, or no commit yet: every file the project or the run has counts as new
-        names = [name for name in (_git(project_dir, "ls-files") or "").split("\n") if name] + _untracked(project_dir)
+        names = [_unquoted(name) for name in (_git(project_dir, "ls-files") or "").split("\n") if name] + _untracked(project_dir)
         names += list(work_record.summary(project_dir).get("source_files_edited", []))
         return {name: _whole_file(project_dir, name) for name in dict.fromkeys(names) if name}
     added: Dict[str, Dict[int, str]] = {}
@@ -321,7 +413,8 @@ def added_lines(project_dir: Path) -> Dict[str, Dict[int, str]]:
             continue
         if line.startswith("+++ "):
             # A name with a space in it is followed by a tab.
-            current = line[6:].split("\t")[0] if line.startswith("+++ b/") else ""
+            name = _unquoted(line[4:].split("\t")[0])
+            current = name[2:] if name.startswith("b/") else ""
         elif line.startswith("@@"):
             found = HUNK.match(line)
             if found:
@@ -377,7 +470,7 @@ def check_project(project_dir: Path) -> Tuple[List[Finding], int]:
         if not _is_source(relative) or not lines:
             continue
         checked += 1
-        text_lines = in_long_strings(list(_whole_file(Path(project_dir), relative).values()))
+        text_lines = in_long_strings(list(_whole_file(Path(project_dir), relative).values()), relative)
         for number, text in sorted(lines.items()):
             findings += [(relative, number, message) for message in check_line(relative, text, text_only=number in text_lines)]
     return findings, checked

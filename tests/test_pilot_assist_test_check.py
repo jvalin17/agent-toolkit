@@ -377,11 +377,12 @@ class TestOnlyCodeIsBroken:
         ("const QUERY = `\n  SELECT id FROM orders\n  WHERE total >= 50 and express = false\n`;\n", 3),
     ])
     def test_a_line_inside_a_string_over_several_lines_is_not_broken(self, shop, source, line):
-        (shop / "shipping.py").write_text(source)
+        name = "queries.js" if source.startswith("const") else "shipping.py"  # each language has its own long strings
+        (shop / name).write_text(source)
 
         chosen = test_check.choose(shop, 50, random.Random(1))
 
-        assert line not in [number for relative, number, *_rest in chosen if relative == "shipping.py"]
+        assert line not in [number for relative, number, *_rest in chosen if relative == name]
 
     def test_code_after_the_string_ends_is_still_broken(self, shop):
         (shop / "shipping.py").write_text('def is_free(total, express):\n    """Free from 50 and not express."""\n    return total >= 50 and not express\n')
@@ -402,3 +403,22 @@ class TestOnlyCodeIsBroken:
     def test_a_true_or_false_the_code_itself_decides_is_still_broken(self):
         assert [found for *_rest, found, _becomes in test_check.breaks_of("shipping.py", 1, "    is_free = True")] == ["True"]
         assert [found for *_rest, found, _becomes in test_check.breaks_of("shipping.py", 1, "        return False")] == ["False"]
+
+
+class TestSecondReviewOfTheFixes:
+    def test_after_a_kill_the_right_line_is_put_back_when_the_same_text_is_elsewhere_in_the_file(self, shop):
+        original = "def is_free(total):\n    if total >= 50:\n        return True\n    return False\n"
+        broken = original.replace("return True", "return False")
+        later = "import math\n" + broken + "\n\ndef surcharge():\n    return False\n"
+        (shop / "shipping.py").write_text(later)
+        note = shop / test_check.RESTORE_RELATIVE
+        note.parent.mkdir(parents=True, exist_ok=True)
+        test_check._write_note(note, "shipping.py", original.encode(), broken.encode(), 0)
+
+        assert test_check.restore_leftover(shop) is True
+        assert (shop / "shipping.py").read_text() == "import math\n" + original + "\n\ndef surcharge():\n    return False\n"
+
+    def test_a_quote_mark_in_a_comment_does_not_stop_the_rest_of_the_file_from_being_broken(self, shop):
+        (shop / "shipping.py").write_text("# wrap names in `backticks\n" + SHIPPING)
+
+        assert test_check.choose(shop, 50, random.Random(1)) != []

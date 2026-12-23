@@ -101,7 +101,7 @@ def choose(project_dir: Path, count: int, rng: random.Random) -> List[Break]:
         if not code_check._is_source(relative):
             continue
         text = code_check._lines(_read_bytes(project_dir / relative).decode("utf-8", errors="replace"))
-        prose = code_check.in_long_strings(text)
+        prose = code_check.in_long_strings(text, relative)
         per_line += [
             found for found in (breaks_of(relative, number, line) for number, line in sorted(lines.items()) if number not in prose)
             if found
@@ -156,10 +156,21 @@ def restore_leftover(project_dir: Path) -> bool:
             before, after = original.split(b"\n"), broken.split(b"\n")
             changed = [index for index in range(min(len(before), len(after))) if before[index] != after[index]]
             lines = current.split(b"\n")
-            if len(changed) == 1 and lines.count(after[changed[0]]) == 1:
-                lines[lines.index(after[changed[0]])] = before[changed[0]]
-                target.write_bytes(b"\n".join(lines))
-                restored = True
+            if len(changed) == 1:
+                # The broken line may have moved and its text may be in the file more than once: the one
+                # nearest to where it was, counted from the lines around it, is the one to put back.
+                at = changed[0]
+                around = (before[at - 1] if at else None, before[at + 1] if at + 1 < len(before) else None)
+                places = [index for index, line in enumerate(lines) if line == after[at]]
+                fitting = [
+                    index for index in places
+                    if (lines[index - 1] if index else None, lines[index + 1] if index + 1 < len(lines) else None) == around
+                ]
+                chosen = fitting or (places if len(places) == 1 else [])
+                if chosen:
+                    lines[min(chosen, key=lambda index: abs(index - at))] = before[at]
+                    target.write_bytes(b"\n".join(lines))
+                    restored = True
     except OSError:
         return False  # the note stays: the next call tries again
     except (KeyError, TypeError, ValueError):

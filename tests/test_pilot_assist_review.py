@@ -382,3 +382,18 @@ class TestTheReviewerReallyCallsIt:
     def test_with_no_gap_the_reviewer_gate_opens(self, project, monkeypatch):
         assert self._finalize(project, monkeypatch) == 0
         assert (project / ".gates" / "reviewer-passed").is_file()
+
+
+class TestSecondReviewOfTheFixes:
+    def test_making_the_plan_file_look_old_does_not_remove_a_gap_the_review_already_saw(self, project):
+        import os
+        import time
+
+        _write_plan(project, _slab("full refund", "REQ-1"))
+        assert len(scripted.review(project)["gaps"]) == 1
+        an_hour_ago = time.time() - 3600
+        os.utime(project / ".scratch" / "execution-plan.json", (an_hour_ago, an_hour_ago))
+
+        expected = ["plan gap: 1 of 2 requirements are built by no slab of the plan — REQ-2 (A refund cannot be larger than what was paid)"]
+        assert scripted.review(project)["gaps"] == expected
+        assert scripted.checked_at_precommit(project)[0] == expected and scripted.checked_at_reviewer(project) == expected

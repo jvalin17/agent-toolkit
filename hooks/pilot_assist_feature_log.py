@@ -257,13 +257,14 @@ def write_markdown(project_dir: Path, out: str, feature: str = "") -> Tuple[bool
         relative = target.relative_to(project_dir)
     except ValueError:
         return False, f"not written: {out} is not inside the project"
-    if KEPT_OUT[0] in relative.parts or any(part in KEPT_OUT for part in relative.parts) or target.suffix.lower() != ".md":
+    if any(part.lower() in KEPT_OUT for part in relative.parts) or target.suffix.lower() != ".md":
         return False, f"not written: {out} must be a .md file outside {', '.join(KEPT_OUT)}"
     try:
         if target.exists() and not (target.is_file() and target.read_text(encoding="utf-8", errors="replace").startswith(RENDER_TITLE)):
             return False, f"not written: {out} is there already and is not a feature log this command wrote"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(render(project_dir, feature), encoding="utf-8")
+        text = render(project_dir, feature)
+        target.write_text(text if text.startswith(RENDER_TITLE) else RENDER_TITLE + "\n" + text, encoding="utf-8")
     except OSError as exc:
         return False, f"not written: {exc}"
     return True, f"the feature log is written to {relative.as_posix()}"

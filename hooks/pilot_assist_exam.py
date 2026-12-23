@@ -165,11 +165,11 @@ def _read_files(draft: Path) -> Tuple[Dict[str, bytes], List[str]]:
     return files, problems
 
 
-RUNS_INLINE_CODE = frozenset({
-    "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "pwsh", "python", "python3", "node", "deno", "bun",
-    "ruby", "perl", "php", "env",
-})
-INLINE_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "--print", "/c", "-Command", "-command"})
+INTERPRETER = re.compile(
+    r"^(sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh|python|pypy|node|deno|bun|ruby|perl|php)[\d.]*(?:\.exe)?$"
+)
+# -c, -e, also joined with other letters (-ec, -xc, -pe), --eval, --print, cmd's /c, PowerShell's -Command.
+INLINE_CODE = re.compile(r"^(?:-[A-Za-z]*[cep]|--eval(?:=.*)?|--print(?:=.*)?|--command(?:=.*)?|/c|-[Cc]ommand)$")
 
 
 def _command_problem(run: str, files: Dict[str, bytes]) -> str:
@@ -182,10 +182,15 @@ def _command_problem(run: str, files: Dict[str, bytes]) -> str:
     if not words or not named:
         return f"its command does not run a file of the exam; name it as {runner.EXAM_PLACE}/<file>"
     # The test must be in the exam's files, where it is read for rigging: not written into the command itself.
-    program = Path(words[0]).name.lower()
-    options = words[1:words.index("-m")] if "-m" in words else words[1:]  # after `-m pytest` the flags are the test runner's own
-    if any(word in INLINE_CODE_FLAGS for word in options) and (program in RUNS_INLINE_CODE or words[0] == runner.PYTHON_PLACE):
-        return "its command carries its own code (-c, -e); put the test in a file of the exam and run that file"
+    for index, word in enumerate(words):
+        program = INTERPRETER.match(Path(word).name.lower())
+        if not program and word != runner.PYTHON_PLACE:
+            continue
+        for option in words[index + 1:]:
+            if not option.startswith(("-", "/c")) or option == "-m":
+                break  # the first thing that is not an option of the interpreter is what it runs
+            if INLINE_CODE.match(option) or (program and program.group(1) == "php" and option == "-r"):
+                return "its command carries its own code (-c, -e); put the test in a file of the exam and run that file"
     for name in named:
         if ".." in Path(name).parts:
             return f"its command names {runner.EXAM_PLACE}/{name}, which points outside the exam"

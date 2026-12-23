@@ -89,7 +89,11 @@ def read_plan(project_dir: Path) -> Tuple[Optional[List[dict]], str, str]:
 
     project_dir = Path(project_dir)
     path = project_dir / PLAN_RELATIVE
+    kept = _read(project_dir / KEPT_PLAN_RELATIVE)
+    kept_now = kept if kept and kept.get("run") == _run_number(project_dir) and isinstance(kept.get("slabs"), list) else None
     if path.is_file() and not _written_in_this_run(project_dir, PLAN_RELATIVE):
+        if kept_now:  # this run's plan was seen before: a file made to look old does not take it away
+            return kept_now["slabs"], "", ""
         return None, "", f"REVIEW (non-blocking): {PLAN_RELATIVE} was written before this run started, so it is not this run's plan"
     if path.is_file():
         plan = _read(path)
@@ -108,9 +112,8 @@ def read_plan(project_dir: Path) -> Tuple[Optional[List[dict]], str, str]:
         except OSError:
             pass
         return slabs, "", ""
-    kept = _read(project_dir / KEPT_PLAN_RELATIVE)
-    if kept and kept.get("run") == _run_number(project_dir) and isinstance(kept.get("slabs"), list):
-        return kept["slabs"], "", ""
+    if kept_now:
+        return kept_now["slabs"], "", ""
     return None, "", ""
 
 

@@ -280,7 +280,7 @@ class TestTheSkillTellsTheAgent:
 class TestHolesFoundInReview:
     @pytest.mark.parametrize("out", [
         ".session/pilot-assist/requirements-frozen.json", ".scratch/pilot-assist/requirements.json", "../features.md",
-        ".git/hooks/pre-commit", "gates.json",
+        ".git/hooks/pre-commit", "gates.json", ".session/pilot-assist/log.md", ".SESSION/pilot-assist/log.md", ".scratch/notes.md",
     ])
     def test_out_cannot_write_over_the_toolkits_or_the_projects_files(self, project, capsys, out):
         feature_log.add_entry(project, CHANGE, "REQ-1", run_tests=PASSED)
@@ -334,3 +334,12 @@ class TestHolesFoundInReview:
 
         row = [line for line in feature_log.render(project).splitlines() if "Status is" in line][0]
         assert "<!--" not in row and row.count(" | ") == 5
+
+
+class TestSecondReviewOfTheFixes:
+    def test_a_render_of_an_empty_log_can_be_replaced_by_the_next_render(self, project):
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", "docs/features.md"]) == 0
+        feature_log.add_entry(project, CHANGE, "REQ-1", run_tests=PASSED)
+
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", "docs/features.md"]) == 0
+        assert CHANGE in (project / "docs" / "features.md").read_text()
