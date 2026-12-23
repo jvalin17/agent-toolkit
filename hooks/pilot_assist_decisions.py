@@ -70,7 +70,7 @@ def log_path(project_dir: Path, config: Optional[dict] = None) -> Tuple[Optional
 
 
 def _clean(value: object) -> str:
-    text = " ".join(str(value or "").split())
+    text = " ".join(str(value or "").split()).replace("<!--", "&lt;!--")  # a comment opener would hide the rest of the log
     return text if len(text) <= MAX_TEXT_CHARS else text[: MAX_TEXT_CHARS - 1] + "…"
 
 

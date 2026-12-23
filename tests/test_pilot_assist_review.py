@@ -295,3 +295,90 @@ class TestTheSkillsSayIt:
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
 
         assert "## Scripted review" in text and '"pilot_assist_review": false' in text
+
+
+class TestHolesFoundInReview:
+    def test_emptying_the_list_after_the_freeze_is_a_gap_not_a_way_out(self, project):
+        scripted.review(project)
+        _write_list(project, [])
+        (project / "tests" / "test_refunds.py").write_text(TESTS.replace("    # REQ-1\n", "").replace("    # REQ-2\n", ""))
+
+        expected = "requirement list changed after it was frozen, and /requirements was not run again — REQ-1 removed; REQ-2 removed"
+        assert scripted.checked_at_reviewer(project) == [expected]
+        assert scripted.checked_at_precommit(project)[0] == [expected]
+
+    def test_a_requirement_dropped_before_the_first_review_is_caught_because_the_first_source_edit_froze_the_list(self, project):
+        from pilot_assist_record import record_edit
+
+        (project / "refunds.py").write_text("def refund(amount, paid):\n    return amount\n")
+        record_edit(project, str(project / "refunds.py"))
+        _write_list(project, REQUIREMENTS[:1])
+        _write_plan(project, _slab("full refund", "REQ-1"))
+
+        assert scripted.review(project)["gaps"] == [
+            "requirement list changed after it was frozen, and /requirements was not run again — REQ-2 removed"
+        ]
+
+    def test_editing_a_test_or_a_note_does_not_freeze_the_list(self, project):
+        from pilot_assist_record import record_edit
+
+        record_edit(project, str(project / "tests" / "test_refunds.py"))
+        record_edit(project, str(project / ".scratch" / "pilot-assist" / "requirements.json"))
+
+        assert not (project / ".session" / "pilot-assist" / "requirements-frozen.json").exists()
+
+    def test_a_plan_left_by_an_earlier_task_is_not_taken_for_this_ones(self, project):
+        import os
+        import time
+
+        an_hour_ago = time.time() - 3600
+        os.utime(project / ".scratch" / "execution-plan.json", (an_hour_ago, an_hour_ago))
+
+        found = scripted.review(project)
+
+        assert found["requirements"]["REQ-1"]["slabs"] == []
+        assert "REVIEW (non-blocking): .scratch/execution-plan.json was written before this run started, so it is not this run's plan" in found["notes"]
+
+    def test_the_command_does_nothing_and_writes_nothing_outside_a_run(self, project, capsys):
+        close_run(project, "the user ended it")
+        (project / ".scratch" / "pilot-assist" / "state.json").unlink()
+        _write_plan(project, _slab("full refund", "REQ-1"))
+
+        assert atk.main(["--project", str(project), "pilot-assist", "review"]) == 0
+        assert capsys.readouterr().out.strip() == "pilot-assist: no run is going, so nothing was reviewed."
+        assert not (project / ".session" / "pilot-assist" / "coverage.json").exists()
+        assert not (project / ".session" / "pilot-assist" / "requirements-frozen.json").exists()
+
+
+class TestTheReviewerReallyCallsIt:
+    def _finalize(self, project, monkeypatch):
+        from unittest.mock import patch
+
+        import finalize_report as fr
+        from gate.attest import CheckResult
+
+        (project / ".scratch" / "reviewer_refunds").mkdir(parents=True)
+        findings = project / ".scratch" / "reviewer_refunds" / "findings.json"
+        findings.write_text(json.dumps({
+            "skill": "reviewer", "slug": "refunds", "topic": "refunds", "findings": {"high": 0, "medium": 0, "low": 0},
+            "areas_reviewed": ["code quality"],
+        }))
+        stamps = project / ".gates" / "stamps"
+        stamps.mkdir(parents=True, exist_ok=True)
+        (stamps / "reviewer").write_text('{"skill":"reviewer","timestamp":"2026-12-23T00:00:00Z"}')
+        monkeypatch.chdir(project)
+        with patch.object(fc, "detect_and_run_tests", return_value=CheckResult("tests", True)), \
+                patch.object(fc, "detect_and_run_lint", return_value=CheckResult("lint", True)):
+            return fr.finalize_reviewer(project, findings)
+
+    def test_a_plan_gap_blocks_the_reviewer_gate_in_a_run(self, project, monkeypatch):
+        _write_plan(project, _slab("full refund", "REQ-1"))
+
+        assert self._finalize(project, monkeypatch) == 1
+        assert not (project / ".gates" / "reviewer-passed").exists()
+        report = next((project / "reports" / "reviewer").glob("review_*.md")).read_text()
+        assert "plan gap: 1 of 2 requirements are built by no slab of the plan" in report
+
+    def test_with_no_gap_the_reviewer_gate_opens(self, project, monkeypatch):
+        assert self._finalize(project, monkeypatch) == 0
+        assert (project / ".gates" / "reviewer-passed").is_file()

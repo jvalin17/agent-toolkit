@@ -275,3 +275,62 @@ class TestTheSkillTellsTheAgent:
         assert "One line per finished step and per implementation slab" in text
         assert "atk.py pilot-assist summary --requirement REQ-3 --change" in text
         assert "docs/feature-log.jsonl" in text and '"pilot_assist_feature_log"' in text
+
+
+class TestHolesFoundInReview:
+    @pytest.mark.parametrize("out", [
+        ".session/pilot-assist/requirements-frozen.json", ".scratch/pilot-assist/requirements.json", "../features.md",
+        ".git/hooks/pre-commit", "gates.json",
+    ])
+    def test_out_cannot_write_over_the_toolkits_or_the_projects_files(self, project, capsys, out):
+        feature_log.add_entry(project, CHANGE, "REQ-1", run_tests=PASSED)
+        (project / "gates.json").write_text("{}")
+        before = (project / ".scratch" / "pilot-assist" / "requirements.json").read_text()
+
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", out]) == 1
+        assert "not written" in capsys.readouterr().out
+        assert (project / ".scratch" / "pilot-assist" / "requirements.json").read_text() == before
+        assert (project / "gates.json").read_text() == "{}"
+        assert not (project.parent / "features.md").exists() and not (project / ".session" / "pilot-assist" / "requirements-frozen.json").exists()
+
+    def test_out_refuses_an_absolute_path_outside_the_project(self, project, tmp_path, capsys):
+        feature_log.add_entry(project, CHANGE, "REQ-1", run_tests=PASSED)
+
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", str(tmp_path / "elsewhere.md")]) == 1
+        assert not (tmp_path / "elsewhere.md").exists()
+
+    def test_out_may_replace_its_own_earlier_render_and_nothing_else(self, project):
+        feature_log.add_entry(project, CHANGE, "REQ-1", run_tests=PASSED)
+        (project / "docs" / "guide.md").write_text("# How refunds work\n")
+
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", "docs/features.md"]) == 0
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", "docs/features.md"]) == 0
+        assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", "docs/guide.md"]) == 1
+        assert (project / "docs" / "guide.md").read_text() == "# How refunds work\n"
+
+    def test_an_odd_line_someone_wrote_into_the_log_does_not_crash_the_next_summary(self, project):
+        (project / "docs").mkdir()
+        (project / LOG).write_text('{"run": 1, "feature": "refunds", "tests_added": null, "change": "by hand"}\n[1, 2]\nnot json\n')
+
+        written, line = feature_log.add_entry(project, CHANGE, "REQ-1", run_tests=PASSED)
+
+        assert written is True and line.startswith(f"REQ-1 · {CHANGE}")
+        assert "by hand" in feature_log.render(project)
+
+    def test_a_requirement_taken_off_the_list_cannot_be_summarised(self, project):
+        import pilot_assist_requirements as requirements
+
+        requirements.sync(project)
+        (project / ".scratch" / "pilot-assist" / "requirements.json").write_text(json.dumps({"feature": "refunds", "requirements": [
+            {"id": "REQ-1", "text": "A paid invoice can be refunded in full"},
+        ]}))
+        requirements.sync(project)
+
+        assert feature_log.add_entry(project, CHANGE, "REQ-2", run_tests=PASSED) == (
+            False, "nothing logged: REQ-2 is not in this run's requirement list")
+
+    def test_a_backslash_or_a_comment_opener_in_the_sentence_cannot_break_the_rendered_table(self, project):
+        feature_log.add_entry(project, "Status is paid \\| refunded <!-- hidden", "REQ-1", run_tests=PASSED)
+
+        row = [line for line in feature_log.render(project).splitlines() if "Status is" in line][0]
+        assert "<!--" not in row and row.count(" | ") == 5

@@ -131,7 +131,11 @@ def cmd_summary(project_dir: Path, args) -> int:
 def cmd_review(project_dir: Path) -> int:
     """The scripted review: requirements, plan and tests matched by code. Exit 1 on a gap."""
     import pilot_assist_review as scripted
+    from pilot_assist_state import run_is_going
 
+    if not run_is_going(project_dir):
+        print("pilot-assist: no run is going, so nothing was reviewed.")
+        return 0
     found = scripted.review(project_dir)
     print(json.dumps(found, indent=2))
     print(f"pilot-assist: {len(found['gaps'])} gaps" + ("" if found["gaps"] else "; role agents may be spawned"))
@@ -142,15 +146,12 @@ def cmd_feature_log(project_dir: Path, args) -> int:
     """The feature log as Markdown: printed, or written to --out."""
     import pilot_assist_feature_log as feature_log
 
-    text = feature_log.render(project_dir, args.feature)
     if not args.out:
-        print(text, end="")
+        print(feature_log.render(project_dir, args.feature), end="")
         return 0
-    target = Path(args.out) if Path(args.out).is_absolute() else project_dir / args.out
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
-    print(f"pilot-assist: the feature log is written to {target}")
-    return 0
+    written, message = feature_log.write_markdown(project_dir, args.out, args.feature)
+    print(f"pilot-assist: {message}")
+    return 0 if written else 1
 
 
 def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=None) -> int:

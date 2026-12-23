@@ -146,7 +146,8 @@ def read_entries(project_dir: Path) -> List[dict]:
     if path is None or not path.is_file():
         return []
     entries = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    # Lines as git counts them (ended by a line feed only), so that each entry keeps the number git blames.
+    for line in path.read_bytes().decode("utf-8", errors="replace").split("\n"):
         try:
             entry = json.loads(line)
         except ValueError:
@@ -186,7 +187,8 @@ def add_entry(
     text = ""
     if requirement:
         listed = requirements.read_agent_list(project_dir)[0] or {}
-        text = listed.get(requirement) or str(requirements.read_kept(project_dir).get(requirement, {}).get("text", ""))
+        row = requirements.read_kept(project_dir).get(requirement, {})
+        text = listed.get(requirement) or ("" if row.get("removed_at") else str(row.get("text", "")))
         if not text:
             return False, f"nothing logged: {requirement} is not in this run's requirement list"
     stage = _stage(project_dir, _clean(stage, 40))
@@ -195,8 +197,8 @@ def add_entry(
     run = (work_record._read_run(project_dir) or {}).get("number", 0)
     feature = _feature(project_dir)
     earlier = read_entries(project_dir)
-    already = {name for entry in earlier if entry.get("run") == run and entry.get("feature") == feature
-               for name in entry.get("tests_added", [])}
+    already = {str(name) for entry in earlier if entry.get("run") == run and entry.get("feature") == feature
+               for name in (entry.get("tests_added") if isinstance(entry.get("tests_added"), list) else [])}
     added = [name for name in tests_added(project_dir) if name not in already]
     covered: List[str] = []
     if not added and requirement:
@@ -239,7 +241,32 @@ def _commits(project_dir: Path, path: Path) -> Dict[int, str]:
 
 
 def _cell(value: object) -> str:
-    return str(value or "").replace("|", "\\|")
+    """Text that stays inside one table cell and cannot open a comment that hides the rest of the page."""
+    return str(value or "").replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;")
+
+
+RENDER_TITLE = "# Feature log\n"
+KEPT_OUT = (".git", ".session", ".gates", ".scratch")
+
+
+def write_markdown(project_dir: Path, out: str, feature: str = "") -> Tuple[bool, str]:
+    """Write the rendered log to a file in the project. It replaces only a file this command wrote before."""
+    project_dir = Path(project_dir).resolve()
+    target = (project_dir / out).resolve()
+    try:
+        relative = target.relative_to(project_dir)
+    except ValueError:
+        return False, f"not written: {out} is not inside the project"
+    if KEPT_OUT[0] in relative.parts or any(part in KEPT_OUT for part in relative.parts) or target.suffix.lower() != ".md":
+        return False, f"not written: {out} must be a .md file outside {', '.join(KEPT_OUT)}"
+    try:
+        if target.exists() and not (target.is_file() and target.read_text(encoding="utf-8", errors="replace").startswith(RENDER_TITLE)):
+            return False, f"not written: {out} is there already and is not a feature log this command wrote"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(render(project_dir, feature), encoding="utf-8")
+    except OSError as exc:
+        return False, f"not written: {exc}"
+    return True, f"the feature log is written to {relative.as_posix()}"
 
 
 def render(project_dir: Path, feature: str = "") -> str:
@@ -260,14 +287,15 @@ def render(project_dir: Path, feature: str = "") -> str:
         by_feature.setdefault(name, []).append((entry, commits.get(number) or NOT_COMMITTED))
     if not by_feature:
         return "No entries in the feature log" + (f' for "{feature}"' if feature else "") + ".\n"
-    out = ["# Feature log\n"]
+    out = [RENDER_TITLE]
     for name, rows in by_feature.items():
         out.append(f"\n## {name}\n\n| Date | Requirement | What changed | Tests | Suite | Commit |\n|---|---|---|---|---|---|")
         for entry, commit in rows:
             who = entry.get("requirement") or f"step {entry.get('stage', '?')}"
             if entry.get("requirement_text"):
                 who = f"{who}: {entry['requirement_text']}"
-            added, covered = entry.get("tests_added") or [], entry.get("covered_by") or []
+            added = entry.get("tests_added") if isinstance(entry.get("tests_added"), list) else []
+            covered = entry.get("covered_by") if isinstance(entry.get("covered_by"), list) else []
             tests = ", ".join(f"`{test}`" for test in added) if added else (
                 "none added; covered by " + ", ".join(f"`{test}`" for test in covered) if covered else "none added")
             out.append(

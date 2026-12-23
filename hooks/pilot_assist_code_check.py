@@ -39,7 +39,7 @@ CONFIG_SWITCH = "pilot_assist_code_check"
 MAX_LISTED = 10
 MAX_FILE_BYTES = 1_000_000
 MAX_LINE_CHARS = 2000
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*|--\s|<!--)")
 TRAILING_COMMENT = {"#": re.compile(r"\s+#\s.*$"), "//": re.compile(r"\s+//\s.*$")}
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|specs|e2e|testdata|fixtures)/|(_test|_spec|\.test|\.spec|Test|Tests)\.\w+$")
@@ -178,10 +178,22 @@ Finding = Tuple[str, int, str]
 
 def _git(project_dir: Path, *args: str) -> Optional[str]:
     try:
-        done = subprocess.run(["git", *args], cwd=str(project_dir), capture_output=True, text=True, errors="replace", timeout=30)
+        # File names as they are on disk, not quoted or escaped, whatever the user's git is set to.
+        done = subprocess.run(
+            ["git", "-c", "core.quotepath=off", *args], cwd=str(project_dir), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None
+
+
+def _lines(text: str) -> List[str]:
+    """Lines as git counts them: ended by a line feed only (a form feed inside a line does not start a new one)."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
 
 
 def _whole_file(project_dir: Path, relative: str) -> Dict[int, str]:
@@ -189,33 +201,52 @@ def _whole_file(project_dir: Path, relative: str) -> Dict[int, str]:
     try:
         if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
             return {}
-        return dict(enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1))
+        return dict(enumerate(_lines(path.read_bytes().decode("utf-8", errors="replace")), start=1))
     except OSError:
         return {}
 
 
+def _untracked(project_dir: Path) -> List[str]:
+    return [name for name in (_git(project_dir, "ls-files", "--others", "--exclude-standard") or "").split("\n") if name]
+
+
 def added_lines(project_dir: Path) -> Dict[str, Dict[int, str]]:
-    """The lines this work added, per file (relative path): line number to text."""
+    """The lines this work added, per file (path from the project's folder): line number to text.
+
+    The diff is asked for in one fixed form, so that a user's git settings
+    (other prefixes, an external diff tool) cannot hide a file from the checks.
+    """
     project_dir = Path(project_dir)
-    diff = _git(project_dir, "diff", "-U0", "--no-color", "HEAD")
+    diff = _git(
+        project_dir, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--relative",
+        "--src-prefix=a/", "--dst-prefix=b/", "HEAD",
+    )
     if diff is None:  # not a git project, or no commit yet: every file the project or the run has counts as new
-        names = (_git(project_dir, "ls-files") or "").splitlines() + (_git(project_dir, "ls-files", "--others", "--exclude-standard") or "").splitlines()
+        names = [name for name in (_git(project_dir, "ls-files") or "").split("\n") if name] + _untracked(project_dir)
         names += list(work_record.summary(project_dir).get("source_files_edited", []))
         return {name: _whole_file(project_dir, name) for name in dict.fromkeys(names) if name}
     added: Dict[str, Dict[int, str]] = {}
-    current, number = "", 0
-    for line in diff.splitlines():
+    current, number, left_new, left_old = "", 0, 0, 0
+    for line in diff.split("\n"):
+        if left_new or left_old:  # inside a hunk: only its own count of lines belongs to it, whatever they look like
+            if line.startswith("+") and left_new:
+                if current:
+                    added.setdefault(current, {})[number] = line[1:-1] if line.endswith("\r") else line[1:]
+                number, left_new = number + 1, left_new - 1
+            elif line.startswith("-") and left_old:
+                left_old -= 1
+            continue
         if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else ""
+            # A name with a space in it is followed by a tab.
+            current = line[6:].split("\t")[0] if line.startswith("+++ b/") else ""
         elif line.startswith("@@"):
             found = HUNK.match(line)
-            number = int(found.group(1)) if found else 0
-        elif current and line.startswith("+"):
-            added.setdefault(current, {})[number] = line[1:]
-            number += 1
-    for name in (_git(project_dir, "ls-files", "--others", "--exclude-standard") or "").splitlines():
-        if name:
-            added[name] = _whole_file(project_dir, name)
+            if found:
+                left_old = int(found.group(1)) if found.group(1) is not None else 1
+                number = int(found.group(2))
+                left_new = int(found.group(3)) if found.group(3) is not None else 1
+    for name in _untracked(project_dir):
+        added[name] = _whole_file(project_dir, name)
     return added
 
 

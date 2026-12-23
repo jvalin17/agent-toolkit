@@ -277,3 +277,56 @@ class TestTheSkill:
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text(encoding="utf-8")
 
         assert "## Code check" in text and "the same way for every language" in text
+
+
+class TestEveryAddedLineIsFoundWhateverGitIsSetTo:
+    """Found in review: a file the diff parser skips is a file no check looks at."""
+
+    @pytest.fixture
+    def committed(self, tmp_path):
+        project = tmp_path / "shop"
+        project.mkdir()
+        (project / "README.md").write_text("# Shop\n")
+        (project / "prices.py").write_text("RATE = 0.2\n")
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+        subprocess.run([*GIT, "commit", "-q", "-m", "start"], cwd=project, check=True)
+        return project
+
+    @pytest.mark.parametrize("setting", ["diff.mnemonicPrefix=true", "diff.noprefix=true"])
+    def test_a_users_git_setting_for_how_diffs_look_changes_nothing(self, committed, setting):
+        subprocess.run(["git", "config", *setting.split("=")], cwd=committed, check=True)
+        (committed / "prices.py").write_text("RATE = 0.2\ntotal = eval(expression)\n")
+
+        assert code_check.added_lines(committed) == {"prices.py": {2: "total = eval(expression)"}}
+
+    @pytest.mark.parametrize("name", ["price list.py", "précios.py"])
+    def test_a_file_name_with_a_space_or_an_accent_is_kept_as_it_is(self, committed, name):
+        (committed / name).write_text("RATE = 0.2\n")
+        subprocess.run(["git", "add", "-A"], cwd=committed, check=True)
+        subprocess.run([*GIT, "commit", "-q", "-m", "more"], cwd=committed, check=True)
+        (committed / name).write_text("RATE = 0.2\ntotal = eval(expression)\n")
+        (committed / ("new " + name)).write_text("total = eval(other)\n")
+
+        assert code_check.added_lines(committed) == {
+            name: {2: "total = eval(expression)"}, "new " + name: {1: "total = eval(other)"},
+        }
+
+    def test_an_added_line_that_looks_like_a_file_header_does_not_end_the_file(self, committed):
+        (committed / "prices.py").write_text('RATE = 0.2\n++ counter\nPASSWORD = "shop-admin-7Qm2xLp9"\n')
+
+        assert code_check.added_lines(committed) == {"prices.py": {2: "++ counter", 3: 'PASSWORD = "shop-admin-7Qm2xLp9"'}}
+
+    def test_a_project_in_a_subfolder_of_the_repository_gets_paths_from_its_own_folder(self, committed):
+        service = committed / "services" / "billing"
+        service.mkdir(parents=True)
+        (service / "invoice.py").write_text("TAX = 0.2\n")
+        (committed / "prices.py").write_text("RATE = 0.2\nelsewhere = eval(x)\n")
+        subprocess.run(["git", "add", "services"], cwd=committed, check=True)
+        subprocess.run([*GIT, "commit", "-q", "-m", "billing"], cwd=committed, check=True)
+        (service / "invoice.py").write_text("TAX = 0.2\ntotal = eval(expression)\n")
+        (service / "refund.py").write_text("amount = eval(other)\n")
+
+        assert code_check.added_lines(service) == {
+            "invoice.py": {2: "total = eval(expression)"}, "refund.py": {1: "amount = eval(other)"},
+        }

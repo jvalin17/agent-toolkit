@@ -266,7 +266,17 @@ def record_edit(project_dir: Path, file_path: str) -> bool:
     from strict_mode import is_test_file
 
     relative = relative_path(project_dir, file_path)
-    return record(project_dir, "edit", file=relative, test=bool(is_test_file("/" + relative)))
+    written = record(project_dir, "edit", file=relative, test=bool(is_test_file("/" + relative)))
+    try:
+        from pilot_assist_code_check import _is_source
+
+        if written and _is_source(relative):
+            from pilot_assist_review import freeze_if_due
+
+            freeze_if_due(project_dir)  # the code is being built against the list from here on
+    except Exception:  # noqa: BLE001 — recording must never break the hook that calls it
+        pass
+    return written
 
 
 def record_skill(project_dir: Path, skill: str, source: str = "hook") -> bool:

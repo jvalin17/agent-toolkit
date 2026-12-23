@@ -3,7 +3,9 @@
 
 Code only, no model. Three files are set side by side:
 
-- the requirement list (every requirement by ID), frozen once the plan is there;
+- the requirement list (every requirement by ID), frozen when the first source
+  file is edited (or, where no hook sees edits, the first time it is seen
+  beside a plan);
 - the execution plan, where every slab names the requirements it builds;
 - the tests, where a test carries the ID of the requirement it proves.
 
@@ -77,17 +79,22 @@ def _run_number(project_dir: Path) -> int:
 # --- The plan -------------------------------------------------------------------------------
 
 
-def read_plan(project_dir: Path) -> Tuple[Optional[List[dict]], str]:
-    """(slabs as [{"name", "requirements"}], problem). The agent's plan when it is there, else the hooks' copy of it.
+def read_plan(project_dir: Path) -> Tuple[Optional[List[dict]], str, str]:
+    """(slabs as [{"name", "requirements"}], problem, note). The agent's plan when it is there, else the hooks' copy of it.
 
-    None when this run has no plan at all.
+    None when this run has no plan at all. A plan file written before this run
+    started belongs to an earlier task and is not used.
     """
+    from pilot_assist_exam import _written_in_this_run
+
     project_dir = Path(project_dir)
     path = project_dir / PLAN_RELATIVE
+    if path.is_file() and not _written_in_this_run(project_dir, PLAN_RELATIVE):
+        return None, "", f"REVIEW (non-blocking): {PLAN_RELATIVE} was written before this run started, so it is not this run's plan"
     if path.is_file():
         plan = _read(path)
         if plan is None or not isinstance(plan.get("slabs"), list):
-            return None, f'{PLAN_RELATIVE} cannot be used (it must be an object with a "slabs" list)'
+            return None, f'{PLAN_RELATIVE} cannot be used (it must be an object with a "slabs" list)', ""
         slabs = []
         for position, slab in enumerate(plan["slabs"], start=1):
             slab = slab if isinstance(slab, dict) else {}
@@ -100,11 +107,11 @@ def read_plan(project_dir: Path) -> Tuple[Optional[List[dict]], str]:
             _write(project_dir / KEPT_PLAN_RELATIVE, {"run": _run_number(project_dir), "slabs": slabs})
         except OSError:
             pass
-        return slabs, ""
+        return slabs, "", ""
     kept = _read(project_dir / KEPT_PLAN_RELATIVE)
     if kept and kept.get("run") == _run_number(project_dir) and isinstance(kept.get("slabs"), list):
-        return kept["slabs"], ""
-    return None, ""
+        return kept["slabs"], "", ""
+    return None, "", ""
 
 
 def plan_gaps(active: Dict[str, str], slabs: List[dict]) -> List[str]:
@@ -149,11 +156,29 @@ def _freeze(project_dir: Path, active: Dict[str, str]) -> None:
     })
 
 
-def frozen_gaps(project_dir: Path, active: Dict[str, str]) -> Tuple[List[str], List[str]]:
-    """(gaps, notes). Freezes the list the first time it is seen beside a plan; later it must still be the same."""
+def _frozen(project_dir: Path) -> Optional[dict]:
+    frozen = _read(Path(project_dir) / FROZEN_RELATIVE)
+    return frozen if frozen and frozen.get("run") == _run_number(project_dir) else None
+
+
+def freeze_if_due(project_dir: Path) -> None:
+    """Freeze the list when the first source file is edited: from then on the code is being built against it."""
+    try:
+        if _frozen(project_dir) is None:
+            listed = requirements.read_agent_list(project_dir)[0]
+            if listed:
+                _freeze(project_dir, dict(sorted(listed.items())))
+    except Exception:  # noqa: BLE001 — called from a hook that records an edit; it must never break that
+        pass
+
+
+def frozen_gaps(project_dir: Path, active: Dict[str, str], may_freeze: bool) -> Tuple[List[str], List[str]]:
+    """(gaps, notes). Once frozen (at the first source edit, or the first time it is seen beside a plan) the list must stay the same."""
     project_dir = Path(project_dir)
-    frozen = _read(project_dir / FROZEN_RELATIVE)
-    if not frozen or frozen.get("run") != _run_number(project_dir):
+    frozen = _frozen(project_dir)
+    if frozen is None:
+        if not may_freeze:
+            return [], []
         _freeze(project_dir, active)
         return [], [f"REVIEW (non-blocking): the requirement list is frozen now, with {len(active)} requirements"]
     if frozen.get("hash") == _hash(active):
@@ -182,17 +207,20 @@ def review(project_dir: Path, with_tests: bool = True) -> dict:
     active = {key: str(kept.get(key, {}).get("text", "")) for key in sorted(active)}
     gaps: List[str] = []
     notes: List[str] = []
-    slabs, problem = read_plan(project_dir)
+    slabs, problem, plan_note = read_plan(project_dir)
     if problem:
         gaps.append(f"plan gap: {problem}")
-    if not active:
+    if plan_note:
+        notes.append(plan_note)
+    if not active and _frozen(project_dir) is None:
         notes.append("REVIEW (non-blocking): this run has no requirement list, so there is nothing to match the plan against")
-    elif slabs is None and not problem:
+    elif slabs is None and not problem and not plan_note:
         notes.append("REVIEW (non-blocking): this run has no execution plan yet, so the plan was not matched")
-    elif slabs is not None:
+    elif slabs is not None and active:
         gaps += plan_gaps(active, slabs)
-        more_gaps, more_notes = frozen_gaps(project_dir, active)
-        gaps, notes = gaps + more_gaps, notes + more_notes
+    # A list that was frozen must still be the same, also when it was emptied or the plan is gone.
+    more_gaps, more_notes = frozen_gaps(project_dir, active, may_freeze=bool(active) and slabs is not None)
+    gaps, notes = gaps + more_gaps, notes + more_notes
     suite = [entry for entry in work_record.read_record(project_dir) if entry["event"] == "suite"]
     if with_tests:
         if result["problem"]:
