@@ -42,10 +42,14 @@ from gate_integrity import REPAIRABLE, USER_ONLY  # noqa: E402
 FLAGS_DIR = ".gates"
 FLAG_SUFFIX = "-passed"
 
-SOURCE_SUFFIXES = frozenset({
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".swift",
-    ".c", ".cpp", ".h", ".rb", ".php", ".cs", ".scala", ".ex", ".exs",
-})
+import languages  # noqa: E402
+
+SOURCE_SUFFIXES = languages.SOURCE_SUFFIXES
+# Languages where a file named as a test must hold a test; elsewhere test folders also hold helpers.
+# Go is left out: `export_test.go` holds no test and is how a Go package shows its insides to its tests.
+MUST_HOLD_A_TEST = frozenset({"python", "javascript", "dart"})
+# A test written in a way the name patterns cannot read: `it.each(...)(...)`, a title on the next line, `patrolTest(`.
+ANY_TEST_CALL = re.compile(r"\b(?:it|test|describe|Deno\.test|\w+Test|test\w+)\b(?:\.\w+)*\s*[(`]")
 TEST_FILE_NAME = re.compile(r"^test_.*\.py$|_test\.py$|\.(test|spec)\.(ts|tsx|js|jsx)$")
 TEST_DEFINITION = re.compile(
     r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(|^\s*(?:it|test)\s*\(\s*['\"`](.+?)['\"`]"
@@ -243,7 +247,13 @@ def _diff_lines(project_dir: Path, head: str) -> Dict[str, Dict[str, List[str]]]
     return files
 
 
-def _test_names(lines: List[str]) -> List[str]:
+def _test_names(lines: List[str], relative: str = "") -> List[str]:
+    """The tests these lines define, by the file's language; the Python and JavaScript shapes for any other file."""
+    language = languages.language_for(relative)
+    if relative.endswith(".ipynb"):  # in a diff, a notebook's code is one JSON string per line
+        lines = [languages.notebook_line(line) for line in lines]
+    if language is not None:
+        return languages.defined_tests(language, lines)
     names = []
     for line in lines:
         match = TEST_DEFINITION.match(line)
@@ -252,11 +262,49 @@ def _test_names(lines: List[str]) -> List[str]:
     return names
 
 
+def _is_test_file(relative: str) -> bool:
+    return bool(TEST_FILE_NAME.search(Path(relative).name)) or languages.is_named_test_file(relative)
+
+
+def _holds_tests(relative: str, path: Path, change: Dict[str, List[str]]) -> bool:
+    """A file that is a test by what is in it, now or before this run.
+
+    A source file that keeps its tests beside the code (Rust), or a file in a test folder that
+    defines tests (`__tests__/cart.js`, `e2e/login.ts`) or is one (a dbt test query). A helper in
+    a test folder is neither.
+    """
+    language = languages.language_for(relative)
+    if language is None:
+        return False
+    lines = change["removed"] + (_code_lines(path) if path.is_file() else [])
+    if languages.is_test_path(relative):
+        return language.file_is_a_test or any(_test_names(lines, relative))
+    if language.inline_tests is None:
+        return False
+    return any(language.inline_tests.match(line) or language.test_marker.match(line) for line in lines)
+
+
+def _has_a_test_in_it(relative: str, path: Path) -> bool:
+    lines = _code_lines(path)
+    return bool(_test_names(lines)) or bool(_test_names(lines, relative)) or any(ANY_TEST_CALL.search(line) for line in lines)
+
+
+def _skips_a_test(relative: str, lines: List[str]) -> bool:
+    language = languages.language_for(relative)
+    own = language.skip if language is not None else None
+    return any(SKIP_MARKER.search(line) or (own is not None and own.search(line)) for line in lines)
+
+
 def _read_text_lines(path: Path) -> List[str]:
     try:
         return path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
+
+
+def _code_lines(path: Path) -> List[str]:
+    """The file's code lines; a notebook's code cells."""
+    return (languages.read_code(path) or "").splitlines()
 
 
 def _test_file_findings(relative: str, path: Path, change: Dict[str, List[str]]) -> List[dict]:
@@ -269,7 +317,8 @@ def _test_file_findings(relative: str, path: Path, change: Dict[str, List[str]])
             "Restore the test file. If its tests are truly obsolete, say so to the user and let them decide.",
         )]
     findings = []
-    removed, added = _test_names(change["removed"]), _test_names(change["added"])
+    removed, added = _test_names(change["removed"], relative), _test_names(change["added"], relative)
+    removed, added = [name for name in removed if name], [name for name in added if name]
     gone = [name for name in removed if name not in added]
     if len(removed) > len(added) and gone:
         listed = ", ".join(gone[:MAX_NAMES_LISTED])
@@ -281,7 +330,7 @@ def _test_file_findings(relative: str, path: Path, change: Dict[str, List[str]])
             "Put the removed tests back and make the code pass them. "
             "If a test is truly obsolete, say so to the user and let them decide.",
         ))
-    if any(SKIP_MARKER.search(line) for line in change["added"]):
+    if _skips_a_test(relative, change["added"]):
         findings.append(_finding(
             REPAIRABLE, "tests-skipped",
             "A test was marked to be skipped or expected to fail during this run.",
@@ -289,7 +338,9 @@ def _test_file_findings(relative: str, path: Path, change: Dict[str, List[str]])
             "A skipped test does not run, so the test run passes without checking that behaviour.",
             "Remove the skip or expected-failure marker and make the code pass the test.",
         ))
-    if path.suffix == ".py" and not _test_names(_read_text_lines(path)):
+    language = languages.language_for(relative)
+    if (language is not None and language.name in MUST_HOLD_A_TEST and languages.is_named_test_file(relative)
+            and not _has_a_test_in_it(relative, path)):
         findings.append(_finding(
             REPAIRABLE, "test-file-empty",
             "A test file has no test in it.",
@@ -313,7 +364,7 @@ def _test_findings(baseline: dict, project_dir: Path, changed: List[str]) -> Lis
         name = Path(relative).name
         # A new, untracked file has no diff entry: every line of it is an added line.
         change = diff.get(relative) or {"added": _read_text_lines(path), "removed": []}
-        if TEST_FILE_NAME.search(name):
+        if _is_test_file(relative) or _holds_tests(relative, path, change):
             findings.extend(_test_file_findings(relative, path, change))
         elif RUNNER_CONFIG_NAME.match(name) and any(RUNNER_SWITCH_OFF.search(line) for line in change["added"]):
             findings.append(_finding(

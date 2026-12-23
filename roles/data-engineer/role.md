@@ -3,9 +3,9 @@ name: data-engineer
 scope: Pipelines, ETL/ELT, warehouses, streaming, data quality, orchestration
 not_scope: Database server tuning, ML models, application code, UI
 detect:
-  files: ["dags/*.py", "airflow.cfg", "dbt_project.yml", "*.parquet"]
+  files: ["dags/*.py", "airflow.cfg", "dbt_project.yml", "databricks.yml", "*.parquet"]
   dirs: ["dags", "pipelines", "etl", "dbt"]
-  deps: ["apache-airflow", "dagster", "prefect", "dbt-core", "pyspark", "kafka-python", "confluent-kafka"]
+  deps: ["apache-airflow", "dagster", "prefect", "dbt-core", "pyspark", "kafka-python", "confluent-kafka", "databricks-sdk", "databricks-connect", "delta-spark", "dlt"]
 duties:
   - Build and maintain data pipelines (batch and streaming)
   - Design warehouse schemas (star, snowflake)
@@ -41,6 +41,7 @@ You are working on data pipelines. Apply these principles:
 - Hardcoded file paths or connection strings
 - Missing retry logic on external source fetches
 - No partition pruning on large analytical queries
+- Databricks: logic that lives only in notebook cells, `spark.sql(f"…")` built from input, `append` writes in a job that retries, tokens in a notebook or `databricks.yml` (see `shared/languages.md`)
 
 ## Quality Checks
 

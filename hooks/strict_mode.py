@@ -3,8 +3,14 @@
 Extracted from session_monitor.py to keep each module focused on one concern.
 """
 
+import os
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from languages import is_test_path  # noqa: E402
 
 # Real-system query patterns (strict mode drift detection)
 REAL_SYSTEM_QUERY_PATTERNS = re.compile(
@@ -21,9 +27,14 @@ TEST_RUNNER_PATTERNS = re.compile(
     r"\b(pytest|py\.test|python3?\s+-m\s+pytest)\b"
     r"|\b(jest|vitest|mocha)\b"
     r"|\bgo\s+test\b"
-    r"|\bcargo\s+test\b"
-    r"|\bnpm\s+(run\s+)?test\b"
-    r"|\byarn\s+test\b",
+    r"|\bcargo\s+(nextest\s+run|test)\b"
+    r"|\b(npm|pnpm|yarn|bun)\s+(run\s+)?test\b"
+    r"|\b(deno|bun|swift|dart|flutter|sbt|dbt|dotnet)\s+test\b"
+    r"|\b(playwright\s+test|cypress\s+run)\b"
+    r"|\b(mvn|mvnw)\b[^|;&]*\b(test|verify)\b"
+    r"|\b(gradle|gradlew)\b[^|;&]*\b(test|check|connectedAndroidTest)\b"
+    r"|\bdbt\s+build\b"
+    r"|\bxcodebuild\b[^|;&]*\btest\b",
     re.IGNORECASE,
 )
 
@@ -32,9 +43,16 @@ TEST_FAILURE_PATTERNS = re.compile(
     r"\bFAILED\b|\bFAILURE\b|\bERROR\b.*test"
     r"|\bfailed\b.*\btests?\b"
     r"|\bAssertionError\b"
-    r"|\bExpect.*received\b",
-    re.IGNORECASE,
+    r"|\bExpect.*received\b"
+    r"|^--- FAIL\b|^FAIL\s"            # go test
+    r"|\bpanicked at\b"                # cargo test
+    r"|\bTests run:.*(Failures|Errors): [1-9]"  # Maven, Gradle
+    r"|\bSome tests failed\b",          # dart, flutter
+    re.IGNORECASE | re.MULTILINE,
 )
+
+
+NOTHING_FAILED = re.compile(r"\b0\s+(?:failed|failures|errors)\b|\b(?:failures|errors):\s*0\b", re.IGNORECASE)
 
 
 def is_real_system_query(command: str) -> bool:
@@ -55,7 +73,22 @@ def is_test_failure(output: str) -> bool:
     """Check if tool output indicates test failure."""
     if not output:
         return False
-    return bool(TEST_FAILURE_PATTERNS.search(output))
+    # `4 passed; 0 failed` (cargo) and `Failures: 0, Errors: 0` (Maven) report success
+    return bool(TEST_FAILURE_PATTERNS.search(NOTHING_FAILED.sub("", output)))
+
+
+def _inside_project(file_path: str) -> str:
+    """The path from the project folder (hooks run in it); only the file's name for a file outside it.
+
+    The folders above the project say nothing about the file: `/Users/ana/e2e/shop/src/app.py` is not a test.
+    """
+    root = os.path.realpath(os.getcwd())
+    real = os.path.realpath(os.path.join(root, file_path))
+    if real.startswith(root + os.sep):
+        return real[len(root) + 1:].replace(os.sep, "/")
+    if not os.path.isabs(file_path) and not file_path.startswith(".."):
+        return file_path
+    return os.path.basename(file_path)
 
 
 def is_test_file(file_path: str) -> bool:
@@ -63,6 +96,8 @@ def is_test_file(file_path: str) -> bool:
     if not file_path:
         return False
     name = Path(file_path).name
+    if is_test_path(_inside_project(str(file_path).replace("\\", "/"))):
+        return True
     return (
         name.startswith("test_")
         or name.endswith("_test.py")

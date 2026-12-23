@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -104,7 +105,7 @@ def run_command(cmd: list[str], cwd: Path, timeout: int = 600) -> CheckResult:
         ok = proc.returncode == 0
         detail = (proc.stderr or proc.stdout or "").strip()[:500]
         return CheckResult(name=" ".join(cmd), passed=ok, detail=detail)
-    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+    except (subprocess.TimeoutExpired, OSError) as exc:
         return CheckResult(name=" ".join(cmd), passed=False, detail=str(exc))
 
 
@@ -131,7 +132,42 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
             return run_command([sys.executable, "-m", "pytest", "-q"], cwd)
     if (cwd / "package.json").exists():
         return run_command(["npm", "test", "--if-present"], cwd)
+    by_project_file = _test_command_for(cwd)
+    if by_project_file:
+        tool = by_project_file[0]
+        if not tool.startswith("./") and shutil.which(tool) is None:
+            return CheckResult(name="tests", passed=True, detail=(
+                f"{tool} is not installed — tests skipped; set test_command in gates.json to make them count"))
+        return run_command(by_project_file, cwd)
     return CheckResult(name="tests", passed=True, detail="no test runner detected — skipped")
+
+
+def _can_run(wrapper: Path) -> bool:
+    return wrapper.is_file() and os.access(wrapper, os.X_OK)
+
+
+def _test_command_for(cwd: Path) -> list[str] | None:
+    """The test command of a Rust, Go, JVM, Swift or Dart project, from the file that marks it."""
+    if (cwd / "Cargo.toml").exists():
+        return ["cargo", "test"]
+    if (cwd / "go.mod").exists():
+        return ["go", "test", "./..."]
+    if (cwd / "pom.xml").exists():
+        return ["./mvnw" if _can_run(cwd / "mvnw") else "mvn", "-q", "test"]
+    if (cwd / "build.gradle.kts").exists() or (cwd / "build.gradle").exists():
+        return ["./gradlew" if _can_run(cwd / "gradlew") else "gradle", "test"]
+    if (cwd / "build.sbt").exists():
+        return ["sbt", "test"]
+    if (cwd / "Package.swift").exists():
+        return ["swift", "test"]
+    pubspec = cwd / "pubspec.yaml"
+    if pubspec.exists():
+        try:
+            flutter = "sdk: flutter" in pubspec.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            flutter = False
+        return ["flutter" if flutter else "dart", "test"]
+    return None
 
 
 def detect_and_run_lint(cwd: Path, config: dict) -> CheckResult:
@@ -143,6 +179,8 @@ def detect_and_run_lint(cwd: Path, config: dict) -> CheckResult:
         return run_command([sys.executable, "-m", "ruff", "check", "."], cwd)
     if (cwd / "package.json").exists():
         return run_command(["npm", "run", "lint", "--if-present"], cwd)
+    if (cwd / "go.mod").exists() and shutil.which("go") is not None:
+        return run_command(["go", "vet", "./..."], cwd)  # ships with Go; other linters are named in gates.json
     return CheckResult(name="lint", passed=True, detail="no linter configured — skipped")
 
 

@@ -33,6 +33,7 @@ from compliance import (  # noqa: E402
 from finalize_render import compose_precommit_markdown  # noqa: E402
 from finalize_schema import read_findings, validate_precommit_findings  # noqa: E402
 from gate_hook import load_gate_config  # noqa: E402
+from languages import is_test_path  # noqa: E402
 
 CheckResult = checks.CheckResult
 
@@ -174,11 +175,11 @@ def _changed_source_files(diff_text: str) -> list[str]:
     for line in diff_text.split("\n"):
         if not line.startswith("diff --git"):
             continue
-        match = re.search(r"b/(.+)$", line)
+        match = re.search(r" b/(.+)$", line)  # the last ` b/`, not the `b/` inside `lib/`
         if not match:
             continue
         filepath = match.group(1)
-        if _TEST_FILE_RE.search(filepath) or _TEST_PLAN_EXEMPT.search(filepath):
+        if _TEST_FILE_RE.search(filepath) or is_test_path(filepath) or _TEST_PLAN_EXEMPT.search(filepath):
             continue
         if _NON_SOURCE_EXTENSIONS.search(filepath):
             continue

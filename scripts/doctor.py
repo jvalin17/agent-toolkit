@@ -26,6 +26,7 @@ import install_check
 from gate_hook import load_gate_config
 from host_config import load_host_config
 from install_host_hooks import HOST_DEST
+from languages import suggested_commands
 from mode_resolver import MODES, STRICTEST_MODE, resolve_mode_from_config
 from setup_modes_io import refused_commands
 
@@ -209,6 +210,19 @@ def check_hosts(project_dir: Path, toolkit: Path) -> list:
 # --- Project settings and gates ----------------------------------------------
 
 
+def _command_findings(config: dict, project_dir: Path) -> list:
+    """Say which test and lint commands suit the project when gates.json names none."""
+    suggestion = suggested_commands(project_dir)
+    missing = [key for key in ("test_command", "lint_command") if not config.get(key)]
+    if not suggestion or not missing:
+        return []
+    kind, test_command, lint_command = suggestion
+    flags = {"test_command": f'--test-command "{test_command}"', "lint_command": f'--lint-command "{lint_command}"'}
+    return [Finding(
+        NOTE, f"Commands: this looks like a {kind} project and gates.json names no {' or '.join(missing)}",
+        "agent-toolkit-setup " + " ".join(flags[key] for key in missing))]
+
+
 def check_settings(project_dir: Path) -> list:
     config = load_gate_config(project_dir)
     if config.get("_no_config"):
@@ -233,6 +247,7 @@ def check_settings(project_dir: Path) -> list:
     for key, reason in refused_commands(config):
         findings.append(Finding(
             PROBLEM, f"{key}: the gate refuses to run it ({reason})", f'agent-toolkit-setup --{key.replace("_", "-")} "<command>"'))
+    findings += _command_findings(config, project_dir)
     if dev_mode.is_on(str(TOOLKIT_ROOT / "hooks" / "dev_mode.py"), cwd=project_dir):
         findings.append(Finding(NOTE, "Developer mode is on: no hook checks or blocks anything in this session"))
     return findings

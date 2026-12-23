@@ -257,6 +257,32 @@ class TestProjectSettings:
 
         assert doctor.toolkit_version(bundle) == "0.2.0"
 
+    def test_a_rust_project_with_no_commands_is_told_which_to_set(self, tmp_path):
+        self._write(tmp_path, {"mode": "default"})
+        (tmp_path / "Cargo.toml").write_text("[package]\n")
+
+        [note] = [f for f in doctor.check_settings(tmp_path) if f.text.startswith("Commands:")]
+
+        assert note.level == NOTE
+        assert note.text == "Commands: this looks like a Rust project and gates.json names no test_command or lint_command"
+        assert note.fix == (
+            'agent-toolkit-setup --test-command "cargo test" --lint-command "cargo clippy --all-targets -- -D warnings"')
+
+    def test_only_the_missing_command_is_suggested(self, tmp_path):
+        self._write(tmp_path, {"mode": "default", "test_command": "go test ./..."})
+        (tmp_path / "go.mod").write_text("module shop\n")
+
+        [note] = [f for f in doctor.check_settings(tmp_path) if f.text.startswith("Commands:")]
+
+        assert note.text.endswith("names no lint_command") and note.fix == 'agent-toolkit-setup --lint-command "go vet ./..."'
+
+    def test_a_project_with_both_commands_or_no_known_project_file_gets_no_suggestion(self, tmp_path):
+        self._write(tmp_path, {"mode": "default"})
+        assert [f for f in doctor.check_settings(tmp_path) if f.text.startswith("Commands:")] == []
+        (tmp_path / "Cargo.toml").write_text("[package]\n")
+        self._write(tmp_path, {"mode": "default", "test_command": "cargo test", "lint_command": "cargo clippy"})
+        assert [f for f in doctor.check_settings(tmp_path) if f.text.startswith("Commands:")] == []
+
     def test_a_misspelt_mode_is_a_problem_with_the_command_that_fixes_it(self, tmp_path):
         self._write(tmp_path, {"mode": "gaurded"})
 

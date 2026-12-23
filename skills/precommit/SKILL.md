@@ -28,5 +28,6 @@ Quick mode (&lt;3 files, no new features): steps 1–4 only. Full mode: pull mod
 | Full step-by-step + a11y/security/git | `get_module("precommit", "workflow")` |
 | Gate rules | `shared/GATE-RULES.md` |
 | Test patterns | `references/test-quality.md` |
+| Rust, Go, JVM, front-end, Databricks, SQL | `shared/languages.md` |
 
 Block on sloppy tests, unaddressed instructions, or failed suite. Never say "fixed" without verification.

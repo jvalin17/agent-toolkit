@@ -39,6 +39,12 @@ TRUSTED_RUNNERS: dict[str, frozenset[str]] = {
     "gradle": frozenset(),
     "./gradlew": frozenset(),
     "mvn": frozenset({"exec:java", "exec:exec"}),
+    "./mvnw": frozenset({"exec:java", "exec:exec"}),
+    # these four have too many ways to run or publish to list: see ONLY_THESE_SUBCOMMANDS
+    "sbt": frozenset(),
+    "flutter": frozenset(),
+    "dart": frozenset(),
+    "dbt": frozenset(),
     "dotnet": frozenset({"run", "tool"}),
     "bundle": frozenset({"exec"}),
     "rspec": frozenset(),
@@ -58,6 +64,24 @@ TRUSTED_SCRIPT_TARGETS = frozenset({"test", "lint", "typecheck", "check", "test:
 # make targets considered safe.
 TRUSTED_MAKE_TARGETS = frozenset({"test", "lint", "check", "typecheck", "unit", "ci"})
 
+# Runners where only named subcommands are accepted, not everything outside a short refusal list.
+# `dbt test` still runs the project's hooks and SQL against whatever the user's own profile points at.
+ONLY_THESE_SUBCOMMANDS = {
+    "flutter": frozenset({"test", "analyze"}),
+    "dart": frozenset({"test", "analyze"}),
+    "dbt": frozenset({"test", "parse", "ls", "list"}),
+}
+# The repository must not choose which warehouse and credentials dbt runs against, or have it write tables.
+DBT_REFUSED_FLAGS = ("--target", "-t", "--profiles-dir", "--profile", "--store-failures")
+# sbt reads every argument as a command, so each one must be a known task, alone.
+SBT_TASKS = frozenset({
+    "test", "testQuick", "compile", "Test/compile", "scalafmtCheck", "scalafmtCheckAll", "scalafmtSbtCheck",
+})
+SBT_TEST_ONLY = re.compile(r"^testOnly(?: [A-Za-z0-9_.*]+)+$")
+
+# Build-tool wrappers a project keeps at its root; the only runners accepted as a path.
+PROJECT_WRAPPERS = frozenset({"./gradlew", "./mvnw"})
+
 SHELL_META = re.compile(r"[;&|`$<>(){}\\]|\n")
 # argv[0] may be a path, so backslashes are allowed there (Windows venvs); no other shell characters.
 RUNNER_TOKEN = re.compile(r"^[A-Za-z0-9_.\-/\\]+$")
@@ -75,7 +99,7 @@ PROJECT_LOCAL_HINT = "project-local .venv/bin/<runner> or node_modules/.bin/<run
 
 def _runner_name(token: str) -> str | None:
     """Bare runner name for argv[0], or None when it is a path we do not trust."""
-    if token == "./gradlew":
+    if token in PROJECT_WRAPPERS:
         return token
     match = PROJECT_TOOL_DIR.match(token.replace("\\", "/"))
     if match:
@@ -122,6 +146,24 @@ def check_command(argv: Sequence[str]) -> Tuple[bool, str]:
             target = next((t for t in rest[rest.index(sub) + 1:] if not t.startswith("-")), "")
         if target not in TRUSTED_SCRIPT_TARGETS:
             return False, f"{runner} script {target!r} is not a trusted test/lint target"
+    elif runner == "sbt":
+        stranger = next((t for t in rest if t not in SBT_TASKS and not SBT_TEST_ONLY.match(t)), None)
+        if stranger is not None or not rest:
+            return False, (
+                f"sbt {stranger or ''} is not a test or check task".replace("  ", " ")
+                + f" (accepted: {', '.join(sorted(SBT_TASKS))}, testOnly <names>)")
+    elif runner in ONLY_THESE_SUBCOMMANDS:
+        accepted = ONLY_THESE_SUBCOMMANDS[runner]
+        spaced = next((t for t in rest if any(ch.isspace() for ch in t)), None)
+        if spaced is not None:
+            return False, f"{runner} argument {spaced!r} has a space in it"
+        sub = next((t for t in rest if not t.startswith("-")), "")
+        if sub not in accepted:
+            return False, f"{runner} {sub} is not a test or check command (accepted: {', '.join(sorted(accepted))})".replace("  ", " ")
+        if runner == "dbt":
+            flag = next((t for t in rest if t.split("=")[0] in DBT_REFUSED_FLAGS), None)
+            if flag is not None:
+                return False, f"dbt {flag.split('=')[0]} is the user's choice, not the repository's"
     elif runner == "make":
         targets = [t for t in rest if not t.startswith("-") and "=" not in t]
         if any(t not in TRUSTED_MAKE_TARGETS for t in targets):
