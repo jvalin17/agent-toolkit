@@ -417,3 +417,37 @@ class TestStubDescribesTheRecordAndTheRequirementList:
     def test_the_skills_that_write_requirements_and_tests_know_about_the_ids(self, skill):
         text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
         assert "REQ-1" in text and "/pilot-assist" in text
+
+
+class TestOnePipelineAutoModeIsGone:
+    """Auto mode was folded into pilot-assist (2026-12-23): one pipeline, with what was worth keeping."""
+
+    def test_the_old_protocol_and_its_setting_are_gone(self):
+        import json as _json
+
+        assert not (ROOT / "shared" / "orchestrator.md").exists()
+        for name in ("gates.json", "hooks/gates.json", "templates/gates.json"):
+            assert "auto" not in _json.loads((ROOT / name).read_text())
+        for path in list((ROOT / "skills").rglob("*.md")) + list((ROOT / "shared").glob("*.md")) + list((ROOT / "docs").glob("*.md")) + [ROOT / "README.md"]:
+            text = path.read_text(encoding="utf-8")
+            assert "orchestrator.md" not in text and "G-AUTO-1" not in text, path
+
+    def test_a_project_that_still_has_the_old_setting_is_not_broken_by_it(self, tmp_path):
+        import json as _json
+
+        from session_init import load_session_config
+
+        (tmp_path / "gates.json").write_text(_json.dumps({"mode": "default", "auto": True}))
+
+        config = load_session_config(tmp_path)
+
+        assert config["mode"] == "default" and "auto" not in config
+
+    def test_pilot_assist_keeps_what_was_worth_keeping(self):
+        text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
+
+        assert "PAUSED at <step>, slab <N of M>" in text and "What I need: <one question or one decision>" in text
+        assert "## A whole app from one line" in text and "functional-researcher" in text
+        assert "### Hands-off" in text and "a dump of everything" in text
+        assert "install a package the plan does not name" in text
+        assert 'agent-toolkit-continue "<task>"' in text and "the single skills do not chain on their own" in text

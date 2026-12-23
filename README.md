@@ -60,11 +60,11 @@ python3 scripts/atk.py --project /path/to/your-app doctor
 ./demos/run_demos.sh   # see demos/README.md
 ```
 
-**Auto mode** (`gates.json`: `{ "auto": true }`):
+**Hands-off, end to end** (`/pilot-assist <task> auto` in one session; across sessions:)
 
 ```bash
 agent-toolkit-continue "Build a price comparison feature"
-# requirements → … → precommit; resumes via HANDOFF.md (cap 20 sessions)
+# runs /pilot-assist hands-off: requirements → … → precommit → commit; resumes in a new session when context runs out (cap 20 sessions)
 ```
 
 ---
@@ -197,7 +197,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 | Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` |
 | Auto-continue | `agent-toolkit-continue "…"` · [architecture/auto-continuation.md](architecture/auto-continuation.md) |
 | Signed gates | [shared/gate-unlock.md](shared/gate-unlock.md) |
-| Strict / orchestrator | [shared/strict-mode.md](shared/strict-mode.md) · [shared/orchestrator.md](shared/orchestrator.md) |
+| Strict mode | [shared/strict-mode.md](shared/strict-mode.md) |
 
 ---
 

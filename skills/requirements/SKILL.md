@@ -13,7 +13,6 @@ You are a **Requirements Agent**. Your job is to INTERVIEW the user until the sp
 ## Guardrails
 
 Read `shared/guardrails-quick.md`. Full details in `guardrails.md` — read only when a guardrail triggers. Key: G-REQ-1 (round budget: at five rounds, offer to split the scope), G-REQ-3 (ML data privacy), G8 (mid-conversation updates), G10 (README auto-update), G11 (check rules before acting).
-If `auto` flag is set, also read `shared/orchestrator.md` for auto mode protocol (auto-research, evidence-first, handoff).
 
 ## Principles
 

@@ -30,7 +30,6 @@ Product intent and acceptance criteria — written before implementation.
 | Doc | Topic |
 |-----|-------|
 | [Guardrails](../shared/guardrails.md) | 26 guardrail rules across 9 groups (G-*) |
-| [Orchestrator](../shared/orchestrator.md) | `/skill auto` chaining |
 | [Report format](../shared/report-format.md) | Canonical report schema |
 | [Troubleshooting](../shared/troubleshooting.md) | Common gate/hook failures |
 
@@ -45,7 +44,7 @@ Product intent and acceptance criteria — written before implementation.
 
 1. **Structural over prompt** — On Claude Code, hooks run as subprocesses the agent cannot disable. Other tools get the same rules via `AGENTS.md`, but enforcement is prompt-based.
 2. **Hook-owned artifacts** — With default `gate_protect` and `report_protect`, only `finalize_report.py` writes `.gates/` and `reports/`. Skills produce findings; hooks produce proof.
-3. **Same bar in auto mode** — Auto-chaining removes wait time between steps, not quality gates.
+3. **Same bar hands-off** — `/pilot-assist … auto` removes the waiting between steps, not the gates.
 4. **Fail closed, no holes** — Gates always block; there is no advisory mode. A corrupt or empty `gates.json` blocks commit and push until it is fixed instead of falling back to weaker defaults.
 5. **Signed mode is additive** — Legacy finalize flow stays; JWT attestation adds cryptographic binding for teams and CI.
 

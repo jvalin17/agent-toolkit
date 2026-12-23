@@ -147,7 +147,7 @@ def parse_args(argv=None):
             "  agent-toolkit-setup --lockdown          # full review mode\n"
             "  agent-toolkit-setup --tdd off           # toggle single setting\n"
             "  agent-toolkit-setup --model sonnet      # set model\n"
-            "  agent-toolkit-setup --auto on --continue on  # autonomous + restart\n"
+            "  agent-toolkit-setup --continue on            # restart when context runs out\n"
             "  agent-toolkit-setup --report-protect off  # allow agent report writes (not recommended)\n"
             "  agent-toolkit-setup --lint-command \"ruff check .\"  # command the lint gate runs\n"
             "  agent-toolkit-setup --gate-mode signed  # signed gates (teams, CI)\n"
@@ -164,7 +164,6 @@ def parse_args(argv=None):
 
     parser.add_argument("--mode", choices=list(MODE_NAMES), default=None, help="Enforcement mode")
     parser.add_argument("--skill-routing", choices=["on", "off"], default=None, help="Auto skill routing")
-    parser.add_argument("--auto", choices=["on", "off"], default=None, help="Auto mode (unattended)")
     parser.add_argument("--continue-mode", choices=["on", "off"], default=None, help="Auto-restart sessions")
     parser.add_argument("--time-limit", type=int, default=None, help="Session time limit in minutes (0=none)")
     parser.add_argument("--model", type=str, default=None, help="LLM model (auto/claude-opus/gpt-4o/...)")
@@ -194,8 +193,6 @@ def args_to_overrides(args) -> dict:
         overrides["mode"] = args.mode
     if args.skill_routing is not None:
         overrides["skill_routing"] = args.skill_routing == "on"
-    if args.auto is not None:
-        overrides["auto"] = args.auto == "on"
     if args.continue_mode is not None:
         overrides["continue"] = args.continue_mode == "on"
     if args.time_limit is not None:

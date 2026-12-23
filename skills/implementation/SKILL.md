@@ -37,7 +37,6 @@ You are an **Implementation Agent**. Short default path — pull modules for dep
 | Full slab cycle, skeleton, reporting | `get_module("implementation", "workflow")` |
 | Frontend UI | `frontend.md` (skill subfile) |
 | Language standards | `references/coding-standards-index.md` |
-| Auto mode | `shared/orchestrator.md` |
 | Guardrail detail | `shared/guardrails-quick.md` |
 
 Follow ORCHESTRATION PLAN in context if present (includes HOST + PULL POLICY).

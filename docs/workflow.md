@@ -16,7 +16,7 @@ When you ask to build a feature, the orchestrator typically chains:
 8. `/precommit` → plan compliance + finalize
 9. On failure → `/debug_tool` (hypothesis-driven)
 
-Roles inject foundational (SOLID, DDD, OWASP, …) and practical (95+ repos) knowledge. Details: [orchestrator](../shared/orchestrator.md).
+Roles inject foundational (SOLID, DDD, OWASP, …) and practical (95+ repos) knowledge.
 
 ## Pick a starting skill
 
@@ -27,7 +27,7 @@ Roles inject foundational (SOLID, DDD, OWASP, …) and practical (95+ repos) kno
 | Existing repo | `/explore .` → `/implementation` |
 | Bug | "fix …" or `/debug_tool` |
 | Before release | `/reviewer` → `/evaluate` |
-| Hands-off pipeline | `/requirements auto my-app` — see [orchestrator](../shared/orchestrator.md) |
+| Hands-off, end to end | `/pilot-assist <task> auto`; across sessions `agent-toolkit-continue "<task>"` |
 
 ## Commit (default: minimal profile)
 

@@ -45,8 +45,8 @@ class TestTheRulesFile:
     def test_a_fixed_template_keeps_its_fields(self):
         flat = " ".join(TEXT.split())
         assert "keep every field of the template" in flat
-        orchestrator = (ROOT / "shared" / "orchestrator.md").read_text(encoding="utf-8")
-        assert "use this template with every field. `shared/reply-style.md` decides the wording inside it" in orchestrator
+        pilot_assist = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text(encoding="utf-8")
+        assert "A pause is written in this shape, every field filled" in pilot_assist
 
 
 class TestEverySkillReachesIt:

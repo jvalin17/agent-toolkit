@@ -39,7 +39,7 @@ This guides wording only. No hook checks it: a script cannot judge whether a
 reply reads well. A project's own writing rules come first (G14).
 
 Where a skill gives a fixed template for a message (the pause message in
-shared/orchestrator.md), keep every field of the template. These rules decide
+`/pilot-assist`), keep every field of the template. These rules decide
 the wording inside it, and the shape above is for messages with no template.
 
 ## Credit

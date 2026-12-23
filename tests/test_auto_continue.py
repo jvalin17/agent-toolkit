@@ -73,14 +73,13 @@ class TestBuildPrompt:
     def test_first_session_prompt(self, runner):
         runner.session_count = 1
         prompt = runner._build_prompt()
-        assert "HANDOFF.md" in prompt
-        assert runner.goal in prompt
+        assert prompt == f"/pilot-assist {runner.goal} auto"  # the one pipeline, hands-off
 
     def test_continuation_prompt(self, runner):
         runner.session_count = 3
         prompt = runner._build_prompt()
-        assert "HANDOFF.md" in prompt
-        assert "continue" in prompt.lower()
+        assert prompt.startswith("/pilot-assist resume")
+        assert "HANDOFF.md" in prompt and "pilot_assist_status" in prompt and "hands-off (auto)" in prompt
 
 
 # --- Completion detection ---

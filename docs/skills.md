@@ -2,7 +2,7 @@
 
 16 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
 
-`/pilot-assist <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. Append **`auto`** to any skill to chain without stopping: `/requirements auto my-app`. Protocol: [orchestrator.md](../shared/orchestrator.md).
+`/pilot-assist <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. Add **`auto`** for hands-off, from a one-line idea to a commit: `/pilot-assist build an inventory app auto`. It is the one pipeline of the toolkit; the single skills do not chain on their own.
 
 | Skill | Purpose |
 |-------|---------|

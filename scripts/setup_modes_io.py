@@ -89,7 +89,6 @@ def build_full_config(settings: dict) -> dict:
         "mode": settings.get("mode", "default"),
         "eval_threshold": settings.get("eval_threshold", 95),
         "max_session_minutes": settings.get("max_session_minutes", 0),
-        "auto": settings.get("auto", False),
         "continue": settings.get("continue", False),
         "skill_routing": settings.get("skill_routing", True),
         "model": settings.get("model", "auto"),

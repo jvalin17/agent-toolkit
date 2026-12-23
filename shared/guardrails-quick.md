@@ -34,9 +34,6 @@ One-line summaries. Read full `guardrails.md` only when a guardrail triggers or 
 ## Session Integrity
 - **G-SESSION-1:** Never read, write, edit, or delete files in `.session/` directory. Session state is managed exclusively by hooks. Any attempt is blocked by the harness.
 
-## Auto Mode
-- **G-AUTO-1:** Every change must cite its evidence source (requirement ID, test result, code grep, research output). Never change code based on assumption. If evidence is missing, stop and ask.
-
 ## Skill-specific
 - **G-REQ-1/2/3:** round budget (at five rounds offer to split the scope), estimation disclaimers, ML data privacy
 - **G-ARCH-1/2/3/4:** 2 backtracks, OWASP refs, OWASP LLM, 20 decisions max

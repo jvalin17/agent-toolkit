@@ -11,7 +11,7 @@
 - **Skill:** [which skill ran last]
 - **Date:** [when]
 - **Status:** [outcome summary]
-- **Mode:** [interactive / auto]
+- **Mode:** [interactive / hands-off]
 
 ## Key Decisions
 <!-- Updated by each skill as decisions are made. Use typed IDs: D-REQ-, D-ARCH-, D-IMPL-, D-SEC-, D-AUTO- -->
@@ -56,10 +56,3 @@
 
 ### /implementation -> /reviewer
 <!-- Built: X. Tests: Y. Known gaps: Z. -->
-
-## Resume (auto mode only)
-<!-- Filled by orchestrator when context limit is approaching. New session reads this to continue. -->
-- **Resume from:** [phase / slab number / step]
-- **Next slab plan:** [reference to code change plan above or HANDOFF.md]
-- **Tokens used:** [estimated]
-- **Command:** [exact skill invocation to continue, e.g., `/implementation auto slab-3`]

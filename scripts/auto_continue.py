@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Auto-continuation wrapper — manages Claude Code session lifecycle.
+"""Continuation wrapper — runs /pilot-assist hands-off across as many Claude Code sessions as the goal needs.
 
 Outer loop that launches Claude Code sessions in headless mode (claude -p),
 detects when context is exhausted (via HANDOFF.md), and relaunches fresh
@@ -129,12 +129,12 @@ class AutoContinue:
     def _build_prompt(self) -> str:
         """Build the prompt for the Claude session."""
         if self.session_count == 1:
-            return (
-                f"Read HANDOFF.md. The goal is: {self.goal}. Begin working."
-            )
+            return f"/pilot-assist {self.goal} auto"
+        # The run's own record says what is done; /pilot-assist resumes from it.
         return (
-            "Read HANDOFF.md and continue from where the previous "
-            "session left off."
+            "/pilot-assist resume: read HANDOFF.md if it is there, run "
+            'run_function("pilot_assist_status"), and carry on hands-off (auto) '
+            "from where the previous session left off."
         )
 
     def _launch_session(self, prompt: str) -> int:

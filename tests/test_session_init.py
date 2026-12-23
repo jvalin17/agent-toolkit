@@ -414,7 +414,6 @@ class TestLoadSessionConfig:
             "mode": "safe",
             "max_session_minutes": 30,
             "skill_routing": False,
-            "auto": True,
             "continue": True,
             "model": "gpt-4o",
         }
@@ -424,7 +423,6 @@ class TestLoadSessionConfig:
         assert config["mode"] == "safe"
         assert config["max_session_minutes"] == 30
         assert config["skill_routing"] is False
-        assert config["auto"] is True
         assert config["continue"] is True
         assert config["model"] == "gpt-4o"
 

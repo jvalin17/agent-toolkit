@@ -95,7 +95,7 @@ jobs:
           echo "" >> /tmp/audit-report.md
 
           # Files with justified exemptions (documented reasons for exceeding 250 lines)
-          EXEMPT_FILES="skills/precommit/SKILL.md shared/guardrails.md shared/orchestrator.md"
+          EXEMPT_FILES="skills/precommit/SKILL.md shared/guardrails.md"
 
           over_count=0
           while IFS= read -r file; do

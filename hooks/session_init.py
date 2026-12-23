@@ -71,7 +71,6 @@ def load_session_config(project_dir: Path) -> dict:
         "compact_at_minutes": get_config_value(config, "compact_at_minutes", 70),
         "max_session_minutes": get_config_value(config, "max_session_minutes", 200),
         "skill_routing": get_config_value(config, "skill_routing", True),
-        "auto": get_config_value(config, "auto", False),
         "continue": get_config_value(config, "continue", False),
         "model": get_config_value(config, "model", "auto"),
         "gate_protect": get_config_value(config, "gate_protect", True),
