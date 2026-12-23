@@ -44,7 +44,7 @@ Read the target code. Understand its purpose, public API, dependencies, and cons
 3. **Detect tech stack** — scan for package.json, pyproject.toml, Cargo.toml, go.mod, etc.
 4. **Read existing tests** — understand test framework, patterns, naming, coverage.
 5. **Read user requests** — call `get_user_requests()` from `compliance.py` to see what the user actually asked for this session. Compare delivered code against these requests. Flag anything asked for but not implemented, or implemented but not asked for.
-6. **Role-based review** — detect applicable roles, then spawn each as a reviewer. In a `/pilot-assist` run, first run `python3 <toolkit>/scripts/atk.py pilot-assist review` (a script matches requirements, plan and tests, with no model) and spawn no role agent until it reports no gap; the finalize step blocks on a gap either way. Outside a pilot-assist run nothing changes:
+6. **Role-based review** — detect applicable roles, then spawn each as a reviewer. In a `/pilot-assist` run, first run `python3 <toolkit>/scripts/atk.py pilot-assist review` (a script matches requirements, plan and tests, with no model) and spawn no role agent until it reports no gap; the finalize step blocks on a gap either way. Then run `atk.py pilot-assist roles` and spawn exactly the agents it prints (roles grouped under `role_agent_cap`, `dedicated_roles` alone); each agent writes its roles' verdict into `.scratch/pilot-assist/role-checks.json`. Outside a pilot-assist run nothing changes:
 
    a. Read "ACTIVE ROLES" from session context (already detected by `detect_role.py`)
    b. For each detected role, spawn an Agent subagent (parallel, model=haiku for speed):

@@ -142,6 +142,26 @@ def cmd_review(project_dir: Path) -> int:
     return 1 if found["gaps"] else 0
 
 
+def cmd_slabs(project_dir: Path, what: str, args) -> int:
+    """Parallel cheap slabs: the schedule, a worktree for one slab, merging the finished ones, handing one back."""
+    import pilot_assist_slabs as slabs
+
+    if what == "plan":
+        found = slabs.schedule(project_dir)
+        print(json.dumps(found, indent=2))
+        return 1 if found["problem"] else 0
+    if what == "merge":
+        found = slabs.merge(project_dir)
+        print(json.dumps(found, indent=2))
+        return 1 if found["stopped"] else 0
+    if what not in ("start", "return") or not args.slab:
+        print("pilot-assist: use `slabs plan`, `slabs start --slab NAME`, `slabs merge` or `slabs return --slab NAME`")
+        return 1
+    done, message = (slabs.start if what == "start" else slabs.give_back)(project_dir, args.slab)
+    print(f"pilot-assist: {message}")
+    return 0 if done else 1
+
+
 def cmd_feature_log(project_dir: Path, args) -> int:
     """The feature log as Markdown: printed, or written to --out."""
     import pilot_assist_feature_log as feature_log
@@ -164,6 +184,15 @@ def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args
         return cmd_summary(project_dir, args)
     if action == "review":
         return cmd_review(project_dir)
+    if action == "slabs":
+        return cmd_slabs(project_dir, exam_action or "plan", args)
+    if action == "roles":
+        import pilot_assist_roles as role_agents
+
+        found = role_agents.plan(project_dir)
+        print(json.dumps(found, indent=2))
+        print("pilot-assist: " + (f"spawn {len(found['agents'])} role agents" if found["may_spawn"] else "spawn no role agent yet: the scripted review has gaps"))
+        return 0 if found["may_spawn"] else 1
     if action == "feature-log":
         return cmd_feature_log(project_dir, args)
 
@@ -217,10 +246,12 @@ def main(argv=None) -> int:
         "pilot-assist",
         help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision; "
              "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown; "
-             "`review` matches requirements, plan and tests",
+             "`review` matches requirements, plan and tests; `roles` says which role agents to spawn; "
+             "`slabs plan|start|merge|return` runs cheap slabs side by side",
     )
-    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review"))
-    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear"))
+    p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "merge", "return"))
+    p_run.add_argument("--slab", default="", help="slabs start, slabs return: the slab's name")
     p_run.add_argument("--decision", default="", help="decide: what was decided")
     p_run.add_argument("--reason", default="", help="decide: why")
     p_run.add_argument("--stage", default="", help="decide, summary: the stage of the flow (default: the plan's current step)")

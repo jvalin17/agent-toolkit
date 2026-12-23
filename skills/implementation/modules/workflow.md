@@ -153,12 +153,16 @@ reviewers = recommend_reviewers(build_role="frontend", slab_name="auth-screen", 
    "review_roles": ["<role1>", "<role2>"],
    "skills": ["reviewer", "evaluate", "precommit"],
    "seams": ["POST /checkout", "Cart.total()"],
-   "requirements": ["REQ-1", "REQ-2"]}
+   "requirements": ["REQ-1", "REQ-2"],
+   "files": ["src/cart/total.py", "tests/test_cart_total.py"],
+   "new_public_interface": false, "depends_on": []}
 ], "created_at": "<ISO date>"}
 ```
 Precommit reads this file and blocks if any planned skill was skipped.
 
 `requirements` (per slab, needed in a `/pilot-assist` run with a requirement list): the IDs of the requirements this slab builds. There a script matches the plan with the list: every requirement needs a slab, every slab names at least one requirement, and only IDs on the list count. A gap blocks precommit and `/reviewer`.
+
+`files`, `new_public_interface`, `depends_on` (optional per slab; used in a `/pilot-assist` run): the exact files the slab changes, whether it adds anything other code can call, and the slabs that must be built first. A script (`atk.py pilot-assist slabs plan`) uses them to decide which slabs a cheap agent may build side by side; a slab without them is built by the main implementer.
 
 `seams` (optional per slab): the public boundaries this slab's tests observe behaviour through, agreed with the user before any test is written. Prefer existing seams, as few as possible, the highest you can reach. The TDD module writes tests only there; `/reviewer` and `/precommit` flag tests at unagreed seams.
 
