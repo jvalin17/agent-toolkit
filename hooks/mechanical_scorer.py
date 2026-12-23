@@ -11,9 +11,17 @@ can be read (and tuned) in one place.
 from __future__ import annotations
 
 import ast
+import os
 import re
+import sys
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from languages import (  # noqa: E402
+    SKIPPED_FOLDERS, Language, count_tests, function_lengths, is_test_path, language_for, read_code,
+)
 
 # --- Thresholds ---------------------------------------------------------------
 LONG_FUNCTION_LINES = 30        # code_quality: a function longer than this is "long"
@@ -52,59 +60,52 @@ EFFICIENCY_SCORE_NO_SOURCE = 90  # nothing to measure; not a perfect 100
 COMPLETENESS_WITH_TESTS = 100
 COMPLETENESS_WITHOUT_TESTS = 30
 
-# Patterns that indicate security problems
-SHELL_TRUE_PATTERN = re.compile(r"shell\s*=\s*True")
+# A secret written into the code: `password = "..."`, Go's `:=`, a typed `val apiKey: String = "..."`
 SECRET_PATTERNS = re.compile(
     r"""(?:password|secret|api_key|apikey|token|auth_token)"""
-    r"""\s*=\s*['"][^'"]{4,}['"]""",
+    r"""(?:\s*:\s*[\w&<>\[\]?' ]+)?\s*:?=\s*['"][^'"]{4,}['"]""",
     re.IGNORECASE,
 )
 
-# Sloppy test assertion patterns
+# Assertions that check next to nothing, in each test framework's spelling
 SLOPPY_ASSERTIONS = re.compile(
-    r"assert\s+True\b|assertTrue\s*\(\s*True\s*\)|"
-    r"assertIsNotNone|toBeTruthy"
+    r"assert\s+True\b|assertTrue\s*\(\s*[Tt]rue\s*\)|assertIsNotNone|toBeTruthy"
+    r"|assert!\(\s*true\s*\)|assertNotNull\s*\(|assert\.True\(\s*t\s*,\s*true\s*\)|assert\.NotNil\("
+    r"|XCTAssert(?:True)?\(\s*true\s*\)|XCTAssertNotNil\(|expect\(\s*true\s*,\s*(?:isTrue|true)\s*\)"
 )
 
-# Test function detection
-TEST_FUNCTION = re.compile(r"^\s*def\s+(test_\w+)", re.MULTILINE)
 
-BARE_EXCEPT = re.compile(r"except\s*:")
+def _code_files(project_dir: Path) -> List[Tuple[Path, str, Language]]:
+    """Every file the language table has rules for: (path, path from the project, language).
 
-
-def _python_files(project_dir: Path) -> List[Path]:
-    """Find all .py files, excluding hidden dirs and __pycache__."""
-    results = []
-    for path in project_dir.rglob("*.py"):
-        parts = path.relative_to(project_dir).parts
-        if any(p.startswith(".") or p == "__pycache__" for p in parts):
-            continue
-        results.append(path)
-    return results
-
-
-def _is_test_file(path: Path) -> bool:
-    name = path.name
-    return (
-        name.startswith("test_")
-        or name.endswith("_test.py")
-        or "tests/" in str(path)
-        or "test/" in str(path)
-    )
+    Hidden folders and folders of generated or third-party code are left out.
+    """
+    found = []
+    for folder, subfolders, names in os.walk(project_dir):
+        subfolders[:] = sorted(d for d in subfolders if not d.startswith(".") and d not in SKIPPED_FOLDERS)
+        for name in sorted(names):
+            language = language_for(name)
+            if language is None or name.startswith("."):
+                continue
+            path = Path(folder) / name
+            found.append((path, path.relative_to(project_dir).as_posix(), language))
+    return found
 
 
-def _read_source(path: Path) -> str | None:
+def _source_files(project_dir: Path) -> List[Tuple[Path, Language]]:
+    return [(path, language) for path, relative, language in _code_files(project_dir) if not is_test_path(relative)]
+
+
+def _count_long_functions(path: Path, language: Language, threshold: int = LONG_FUNCTION_LINES) -> int:
+    """Count functions longer than threshold lines: Python by its syntax tree, brace languages by their braces."""
+    content = read_code(path)
+    if content is None:
+        return 0
+    if language.name != "python":
+        return sum(1 for length in function_lengths(language, content) if length > threshold)
     try:
-        return path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
-def _count_long_functions(path: Path, threshold: int = LONG_FUNCTION_LINES) -> int:
-    """Count functions longer than threshold lines using AST."""
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (SyntaxError, UnicodeDecodeError):
+        tree = ast.parse(content)
+    except SyntaxError:
         return 0
     count = 0
     for node in ast.walk(tree):
@@ -114,6 +115,10 @@ def _count_long_functions(path: Path, threshold: int = LONG_FUNCTION_LINES) -> i
     return count
 
 
+def _matches(pattern, content: str) -> int:
+    return len(pattern.findall(content)) if pattern is not None else 0
+
+
 def _capped(count: int, per_item: int, cap: int) -> int:
     """Penalty or bonus for `count` items at `per_item` each, capped at `cap`."""
     return min(count * per_item, cap)
@@ -121,20 +126,20 @@ def _capped(count: int, per_item: int, cap: int) -> int:
 
 def check_code_quality(project_dir: Path) -> dict:
     """Scan for code quality signals. Returns score and details."""
-    source_files = [f for f in _python_files(project_dir) if not _is_test_file(f)]
+    source_files = _source_files(project_dir)
     if not source_files:
         return {"score": 100, "long_functions": 0, "large_files": 0,
                 "bare_excepts": 0, "source_files": 0}
 
     long_functions = large_files = bare_excepts = 0
-    for path in source_files:
-        long_functions += _count_long_functions(path)
-        content = _read_source(path)
+    for path, language in source_files:
+        long_functions += _count_long_functions(path, language)
+        content = read_code(path)
         if content is None:
             continue
         if content.count("\n") > LARGE_FILE_LINES:
             large_files += 1
-        bare_excepts += len(BARE_EXCEPT.findall(content))
+        bare_excepts += _matches(language.swallowed_error, content)
 
     score = 100
     score -= _capped(long_functions, PENALTY_PER_LONG_FUNCTION, MAX_PENALTY_LONG_FUNCTIONS)
@@ -153,13 +158,11 @@ def check_code_quality(project_dir: Path) -> dict:
 def check_security(project_dir: Path) -> dict:
     """Scan for security issues. Returns score and details."""
     shell_true_count = hardcoded_secrets = 0
-    for path in _python_files(project_dir):
-        if _is_test_file(path):
-            continue
-        content = _read_source(path)
+    for path, language in _source_files(project_dir):
+        content = read_code(path)
         if content is None:
             continue
-        shell_true_count += len(SHELL_TRUE_PATTERN.findall(content))
+        shell_true_count += _matches(language.shell, content)
         hardcoded_secrets += len(SECRET_PATTERNS.findall(content))
 
     score = 100
@@ -174,26 +177,30 @@ def check_security(project_dir: Path) -> dict:
 
 
 def check_test_quality(project_dir: Path) -> dict:
-    """Scan test files for quality signals. Returns score and details."""
-    files = _python_files(project_dir)
-    test_files = [f for f in files if _is_test_file(f)]
-    source_files = [f for f in files if not _is_test_file(f)]
+    """Scan tests for quality signals, wherever the language keeps them. Returns score and details."""
+    files = _code_files(project_dir)
+    source_count = sum(1 for _, relative, _ in files if not is_test_path(relative))
+    languages_seen = sorted({language.name for _, _, language in files})
 
-    if not test_files:
-        return {"score": 0, "test_count": 0, "test_files": 0,
-                "sloppy_assertions": 0, "source_files": len(source_files)}
-
-    test_count = sloppy_assertions = 0
-    for path in test_files:
-        content = _read_source(path)
+    test_count = sloppy_assertions = files_with_tests = 0
+    for path, relative, language in files:
+        in_test_file = is_test_path(relative)
+        content = read_code(path)
         if content is None:
             continue
-        test_count += len(TEST_FUNCTION.findall(content))
-        sloppy_assertions += len(SLOPPY_ASSERTIONS.findall(content))
+        found = count_tests(language, content, in_test_file)
+        test_count += found
+        if in_test_file or found:  # a Rust source file with a test module carries assertions too
+            files_with_tests += 1
+            sloppy_assertions += len(SLOPPY_ASSERTIONS.findall(content))
+
+    if not files_with_tests:
+        return {"score": 0, "test_count": 0, "test_files": 0, "sloppy_assertions": 0,
+                "source_files": source_count, "languages": languages_seen}
 
     score = TEST_BASE_SCORE
-    if source_files:
-        density = test_count / len(source_files)
+    if source_count:
+        density = test_count / source_count
         score += min(int(density * DENSITY_POINTS_PER_TEST_PER_FILE), MAX_DENSITY_BONUS)
     score += min(test_count // TESTS_PER_COUNT_BONUS_POINT, MAX_COUNT_BONUS)
     score -= _capped(sloppy_assertions, PENALTY_PER_SLOPPY_ASSERTION, MAX_PENALTY_SLOPPY_ASSERTIONS)
@@ -201,20 +208,21 @@ def check_test_quality(project_dir: Path) -> dict:
     return {
         "score": max(0, min(100, score)),
         "test_count": test_count,
-        "test_files": len(test_files),
+        "test_files": files_with_tests,
         "sloppy_assertions": sloppy_assertions,
-        "source_files": len(source_files),
+        "source_files": source_count,
+        "languages": languages_seen,
     }
 
 
 def check_efficiency(project_dir: Path) -> dict:
     """Check for efficiency issues. Returns score and details."""
-    source_files = [f for f in _python_files(project_dir) if not _is_test_file(f)]
+    source_files = _source_files(project_dir)
     if not source_files:
         return {"score": EFFICIENCY_SCORE_NO_SOURCE, "very_long_functions": 0, "source_files": 0}
 
     very_long_functions = sum(
-        _count_long_functions(path, threshold=VERY_LONG_FUNCTION_LINES) for path in source_files
+        _count_long_functions(path, language, threshold=VERY_LONG_FUNCTION_LINES) for path, language in source_files
     )
     score = 100 - _capped(
         very_long_functions, PENALTY_PER_VERY_LONG_FUNCTION, MAX_PENALTY_VERY_LONG_FUNCTIONS

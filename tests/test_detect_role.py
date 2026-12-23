@@ -397,6 +397,20 @@ class TestAllRolesDiscoverable:
         role_names = [r["name"] for r in result]
         assert "data-engineer" in role_names
 
+    def test_detects_data_engineer_from_a_databricks_bundle(self, tmp_path):
+        from detect_role import detect_roles
+
+        (tmp_path / "databricks.yml").write_text("bundle:\n  name: orders\n")
+
+        assert "data-engineer" in [role["name"] for role in detect_roles(tmp_path, max_roles=20)]
+
+    def test_detects_data_engineer_from_databricks_dependencies(self, tmp_path):
+        from detect_role import detect_roles
+
+        (tmp_path / "requirements.txt").write_text("databricks-connect==15.4.0\ndelta-spark==3.2.0\n")
+
+        assert "data-engineer" in [role["name"] for role in detect_roles(tmp_path, max_roles=20)]
+
     def test_detects_data_scientist_from_notebook(self, tmp_path):
         from detect_role import detect_roles
 

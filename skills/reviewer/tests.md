@@ -52,7 +52,7 @@ Include redundancy findings in the review report. This is a **medium** severity 
 
 ## Step 1: Coverage Analysis
 
-Detect the test framework (jest, vitest, pytest, go test, cargo test, etc.) and existing test patterns.
+Detect the test framework (jest, vitest, pytest, go test, cargo test, etc.) and existing test patterns. Where each language keeps its tests and how to run them: `shared/languages.md`.
 
 For each file in the target, build a coverage table:
 

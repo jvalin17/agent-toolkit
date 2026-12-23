@@ -96,6 +96,8 @@ agent-toolkit-continue "Build a price comparison feature"
 
 Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Factor) + practical (85+ repos). Coding standards: C, C++, C#, Go, Java, Kotlin, MATLAB, Python, Rust, Swift, TypeScript.
 
+Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md).
+
 ### Skills (15)
 
 | Skill | Role |

@@ -51,7 +51,7 @@ You are reviewing database aspects of this project. Apply these principles:
 - Functions in WHERE clauses that prevent index usage
 - Unbounded queries (no LIMIT) — always paginate
 - Long-running transactions holding connections open
-- String concatenation for SQL — use parameterized queries
+- String concatenation for SQL — use parameterized queries (the same holds for Cypher, KQL, GraphQL and Mongo filters: `shared/languages.md`)
 - Missing connection pooling (every request opens a new connection)
 
 ## Quality Checks

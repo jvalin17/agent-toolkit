@@ -84,10 +84,11 @@ ROLE_SIGNALS = {
         "min_signals": 2,  # needs at least 2 signals to activate
     },
     "data-engineer": {
-        "files": ["dags/*.py", "airflow.cfg", "dbt_project.yml"],
+        "files": ["dags/*.py", "airflow.cfg", "dbt_project.yml", "databricks.yml"],
         "dirs": ["dags", "pipelines", "etl", "dbt"],
         "deps": ["apache-airflow", "dagster", "prefect", "dbt-core",
-                 "pyspark", "kafka-python", "confluent-kafka"],
+                 "pyspark", "kafka-python", "confluent-kafka", "databricks-sdk", "databricks-connect",
+                 "delta-spark", "dlt"],
         "dep_files": ["requirements.txt", "pyproject.toml"],
     },
     "data-scientist": {
