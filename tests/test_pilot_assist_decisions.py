@@ -266,4 +266,21 @@ class TestTheLogIsNeverCommitted:
 
         decisions.log_decision(project, DECISION, REASON)
 
-        assert (project / "pilot-assist-logs" / ".gitignore").read_text().splitlines() == ["drafts/", "decisions.md", ".gitignore"]
+        assert (project / "pilot-assist-logs" / ".gitignore").read_text().splitlines() == ["drafts/", "decisions.md"]
+
+    @pytest.mark.parametrize("already, expected", [
+        (b"*\n!decisions.md\n", b"*\n!decisions.md\ndecisions.md\n"),   # an earlier exception for the log is overruled
+        (b"/decisions.md\n", b"/decisions.md\n"),                        # already ignored: nothing is added twice
+        (b"drafts/\r\n", b"drafts/\r\ndecisions.md\r\n"),               # line endings stay as they were
+        (b"*\n", b"*\n"),                                                # everything is ignored already
+        (b"drafts/", b"drafts/\ndecisions.md\n"),                        # a last line with no line end is not glued to ours
+    ])
+    def test_a_users_own_ignore_file_is_added_to_and_never_rewritten(self, project, already, expected):
+        (project / "pilot-assist-logs").mkdir()
+        (project / "pilot-assist-logs" / ".gitignore").write_bytes(already)
+
+        decisions.log_decision(project, DECISION, REASON)
+        decisions.log_decision(project, "Amounts are kept in cents", "Floats lose cents when added")
+
+        assert (project / "pilot-assist-logs" / ".gitignore").read_bytes() == expected
+        assert not [name for name in self._untracked(project) if name.endswith("decisions.md")]

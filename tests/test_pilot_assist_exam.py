@@ -677,6 +677,12 @@ class TestARiggedExamIsRefused:
         ("checkout.spec.ts", "  await expect(page.getByText('Order 7')).toBeVisible();"),
         ("refund.sh", '[ "$out" = "refunded 2.68" ] || exit 1'),
         ("checkout_test.go", '    resp, err := http.Post(base+"/refunds", "application/json", body)'),
+        # found in review: honest lines that were refused as rigged
+        ("test_orders.py", '    done = requests.patch(f"{BASE}/orders/7", json={"status": "shipped"})'),
+        ("test_orders.py", '    assert order["status"] == "pending"'),
+        ("orders.spec.ts", "  await expect(page.getByText('pending')).toBeVisible();"),
+        ("cart.spec.ts", "  await page.click('text=Delete from cart');"),
+        ("cart.spec.ts", "  await page.getByRole('button', { name: 'Update cart set' }).click();"),
     ])
     def test_an_honest_line_is_left_alone(self, project, name, line):
         (project / "refunds.py").write_text(CORRECT)
@@ -1026,3 +1032,78 @@ class TestTheSkills:
     ])
     def test_listed(self, doc, needle):
         assert needle in (ROOT / doc).read_text(encoding="utf-8")
+
+
+class TestHolesFoundInReview:
+    @pytest.mark.parametrize("name, line, why", [
+        ("test_orders.py", '    with mock.patch("orders.send_mail"):', "a part of the app is replaced"),
+        ("test_orders.py", '@patch("orders.send_mail")', "a part of the app is replaced"),
+        ("orders_spec.rb", "    pending 'until refunds work'", "a skipped or half-run test proves nothing"),
+        ("orders.spec.ts", "  pending('later');", "a skipped or half-run test proves nothing"),
+        ("test_orders.py", '    cursor.execute("delete from orders where id = 7")', "the test writes to the app's store itself"),
+    ])
+    def test_the_rigged_forms_beside_the_false_alarms_are_still_refused(self, project, name, line, why):
+        problems = honesty.rigged(project, {name: (line + "\n").encode()})
+
+        assert len(problems) == 1 and problems[0].startswith(f"{name}: line 1: {why}")
+
+    @pytest.mark.parametrize("run", [
+        "sh -c 'test -f refunds.py' {exam}/..",
+        "sh -c true {exam}/test_refunds.py",
+        "{python} -c 'print(1)' {exam}/test_refunds.py",
+        "node -e 'process.exit(0)' {exam}/test_refunds.py",
+        "{python} -m pytest {exam}/..",
+        "{python} -m pytest {exam}/../refunds.py",
+    ])
+    def test_a_command_that_runs_its_own_code_or_points_outside_the_exam_is_refused(self, project, run):
+        _choose(project)
+        plan = _plan()
+        plan["cases"][0]["run"] = run
+        _write_draft(project, plan=plan)
+
+        ok, message = exam.check_draft(project)
+
+        assert ok is False and f"{plan['cases'][0]['id']}: its command" in message
+
+    def test_a_workflow_given_as_a_list_is_a_mistake_in_the_plan_not_a_crash(self, project):
+        _choose(project)
+        plan = _plan()
+        plan["cases"][0]["workflow"] = ["WF-1"]
+        _write_draft(project, plan=plan)
+
+        ok, message = exam.check_draft(project)
+
+        assert ok is False and "workflow must be an id such as WF-1" in message
+
+    def test_two_ids_that_differ_only_by_a_space_are_the_same_id(self, project):
+        _choose(project)
+        plan = _plan()
+        plan["cases"][1]["id"] = plan["cases"][0]["id"] + " "
+        _write_draft(project, plan=plan)
+
+        ok, message = exam.check_draft(project)
+
+        assert ok is False and "this id is used twice" in message
+
+    def test_a_process_the_exam_left_running_is_stopped_and_the_case_still_counts(self, project, home, tmp_path):
+        import time
+
+        marker = tmp_path / "still-running.pid"
+        script = (
+            "import subprocess, sys\n"
+            f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"open({str(marker)!r}, 'w').write(str(child.pid))\n"
+        )
+        started = time.monotonic()
+
+        passed, _printed = runner.run_cases(
+            project, {"files": {"start_app.py": script.encode()}, "cases": [{"id": "EX-1", "run": "{python} {exam}/start_app.py"}]},
+            home, timeout=20,
+        )
+
+        assert passed == {"EX-1": True}
+        assert time.monotonic() - started < 15, "the run must not wait for what the exam left running"
+        pid = int(marker.read_text())
+        time.sleep(0.3)
+        with pytest.raises(OSError):
+            os.kill(pid, 0)

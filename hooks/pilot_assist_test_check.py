@@ -21,6 +21,7 @@ the file before doing anything else.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import random
@@ -65,6 +66,8 @@ LEFT_ALONE = re.compile(
     re.IGNORECASE,
 )
 
+FLAG_BEFORE = re.compile(r"\w=$|\w:\s*$")
+
 Break = Tuple[str, int, str, str, str]  # file, line number, the line as it becomes, what was found, what it became
 Result = Tuple[bool, str]  # tests passed, detail
 
@@ -81,6 +84,8 @@ def breaks_of(relative: str, number: int, line: str) -> List[Break]:
     found: List[Break] = []
     for pattern, becomes in BREAKS:
         for hit in pattern.finditer(line):
+            if hit.group(0).lower() in ("true", "false") and FLAG_BEFORE.search(line[:hit.start()]):
+                continue  # a flag handed to a call (`exist_ok=True`, `{ recursive: true }`): rarely what a test is about
             if not _in_quotes(line, hit.start()):
                 changed = line[:hit.start()] + becomes + line[hit.end():]
                 found.append((relative, number, changed, hit.group(0), becomes))
@@ -90,58 +95,120 @@ def breaks_of(relative: str, number: int, line: str) -> List[Break]:
 
 def choose(project_dir: Path, count: int, rng: random.Random) -> List[Break]:
     """Up to ``count`` breaks drawn at random from the lines the run added, at most one for a line."""
+    project_dir = Path(project_dir)
     per_line: List[List[Break]] = []
-    for relative, lines in sorted(code_check.added_lines(Path(project_dir)).items()):
-        if code_check._is_source(relative):
-            per_line += [found for found in (breaks_of(relative, number, text) for number, text in sorted(lines.items())) if found]
+    for relative, lines in sorted(code_check.added_lines(project_dir).items()):
+        if not code_check._is_source(relative):
+            continue
+        text = code_check._lines(_read_bytes(project_dir / relative).decode("utf-8", errors="replace"))
+        prose = code_check.in_long_strings(text)
+        per_line += [
+            found for found in (breaks_of(relative, number, line) for number, line in sorted(lines.items()) if number not in prose)
+            if found
+        ]
     rng.shuffle(per_line)
     return [rng.choice(options) for options in per_line[:count]]
 
 
 # --- Breaking a line and putting it back ----------------------------------------------------
+#
+# Files are read and written as bytes: the check changes one line and nothing else, so line
+# endings and letters that are not UTF-8 come back exactly as they were.
+
+
+def _read_bytes(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _write_note(note: Path, relative: str, original: bytes, broken: bytes, mtime: float) -> None:
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(json.dumps({
+        "file": relative, "mtime": mtime,
+        "original": base64.b64encode(original).decode("ascii"), "broken": base64.b64encode(broken).decode("ascii"),
+    }), encoding="utf-8")
 
 
 def restore_leftover(project_dir: Path) -> bool:
-    """Put back a file that a killed check left broken. True when there was one."""
+    """Put back a file that a killed check left broken. True when something was put back.
+
+    Only what the check changed is undone. A file that was worked on since
+    keeps that work: only the broken line is put back in it.
+    """
     note = Path(project_dir) / RESTORE_RELATIVE
     try:
         kept = json.loads(note.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    restored = False
     try:
         target = Path(project_dir) / kept["file"]
-        target.write_text(kept["content"], encoding="utf-8")
-        os.utime(target, (kept["mtime"], kept["mtime"]))
-    except (OSError, KeyError, TypeError):
-        return False
+        original, broken = base64.b64decode(kept["original"]), base64.b64decode(kept["broken"])
+        current = target.read_bytes()
+        if current == broken:
+            target.write_bytes(original)
+            if kept.get("mtime"):
+                os.utime(target, (kept["mtime"], kept["mtime"]))
+            restored = True
+        elif current != original:
+            before, after = original.split(b"\n"), broken.split(b"\n")
+            changed = [index for index in range(min(len(before), len(after))) if before[index] != after[index]]
+            lines = current.split(b"\n")
+            if len(changed) == 1 and lines.count(after[changed[0]]) == 1:
+                lines[lines.index(after[changed[0]])] = before[changed[0]]
+                target.write_bytes(b"\n".join(lines))
+                restored = True
+    except OSError:
+        return False  # the note stays: the next call tries again
+    except (KeyError, TypeError, ValueError):
+        pass  # a note that cannot be used says nothing; the file is left as it is
     note.unlink(missing_ok=True)
-    return True
+    return restored
 
 
 def _stop_cleanly(signum, frame):  # noqa: ARG001 — the signature a signal handler has
     raise SystemExit(143)
 
 
-def _tests_with(project_dir: Path, chosen: Break, run_tests: Callable[[], Result]) -> Optional[Result]:
-    """Run the tests with this one line broken, then put the file back. None when the line is no longer there."""
-    relative, number, changed, _found, _becomes = chosen
-    target = Path(project_dir) / relative
-    original = target.read_text(encoding="utf-8")
-    lines = original.splitlines(keepends=True)
+def _broken_copy(original: bytes, chosen: Break) -> Optional[bytes]:
+    """The file with this one line broken. None when the line is no longer the one the break was chosen for."""
+    _relative, number, changed, found, becomes = chosen
+    lines = original.split(b"\n")  # as git counts lines; a form feed does not start a new one
     if number > len(lines):
         return None
-    ending = lines[number - 1][len(lines[number - 1].rstrip("\r\n")):]
-    lines[number - 1] = changed + ending
+    raw = lines[number - 1]
+    ending = b"\r" if raw.endswith(b"\r") else b""
+    try:
+        line = raw[: len(raw) - len(ending)].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    for hit in re.finditer(re.escape(found), line):
+        if line[:hit.start()] + becomes + line[hit.end():] == changed:
+            lines[number - 1] = changed.encode("utf-8") + ending
+            return b"\n".join(lines)
+    return None
+
+
+def _tests_with(project_dir: Path, chosen: Break, run_tests: Callable[[], Result]) -> Optional[Result]:
+    """Run the tests with this one line broken, then put the file back. None when the line is no longer there."""
+    target = Path(project_dir) / chosen[0]
+    try:
+        original = target.read_bytes()
+    except OSError:
+        return None
+    broken = _broken_copy(original, chosen)
+    if broken is None:
+        return None
     mtime = target.stat().st_mtime
-    note = Path(project_dir) / RESTORE_RELATIVE
-    note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text(json.dumps({"file": relative, "content": original, "mtime": mtime}), encoding="utf-8")
+    _write_note(Path(project_dir) / RESTORE_RELATIVE, chosen[0], original, broken, mtime)
     try:
         previous = signal.signal(signal.SIGTERM, _stop_cleanly)
     except ValueError:  # not the main thread
         previous = None
     try:
-        target.write_text("".join(lines), encoding="utf-8")
+        target.write_bytes(broken)
         # A later time, so that nothing takes a compiled copy of the unbroken file for this one.
         os.utime(target, (mtime + 2, mtime + 2))
         return run_tests()

@@ -112,22 +112,28 @@ def _end(process: subprocess.Popen) -> None:
 
 
 def _run_one(command: List[str], cwd: Path, environment: Dict[str, str], seconds: float, label: str) -> Tuple[bool, str]:
-    try:
-        process = subprocess.Popen(
-            command, cwd=str(cwd), env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace", start_new_session=True,
-        )
-    except OSError as exc:
-        raise ExamNotRun(f"the command of {label} could not be started ({exc})") from exc
-    try:
-        output, _ = process.communicate(timeout=max(seconds, 1))
-    except subprocess.TimeoutExpired:
-        raise ExamNotRun("timeout") from None
-    finally:
-        if process.poll() is None:
+    # What the command prints goes to a file, not a pipe: a pipe stays open for as long as anything the
+    # command started is still running, and the run would wait for that instead of for the command.
+    with tempfile.TemporaryFile() as printed:
+        try:
+            process = subprocess.Popen(
+                command, cwd=str(cwd), env=environment, stdin=subprocess.DEVNULL, stdout=printed, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise ExamNotRun(f"the command of {label} could not be started ({exc})") from exc
+        try:
+            code = process.wait(timeout=max(seconds, 1))
+        except subprocess.TimeoutExpired:
+            raise ExamNotRun("timeout") from None
+        finally:
+            # Always, also after a clean exit: a test may have started the app and left it running.
             _end(process)
             process.wait()
-    return process.returncode == 0, (output or "")[-MAX_OUTPUT_CHARS:]
+        size = printed.seek(0, os.SEEK_END)
+        printed.seek(max(size - 4 * MAX_OUTPUT_CHARS, 0))
+        output = printed.read().decode("utf-8", errors="replace")
+    return code == 0, output[-MAX_OUTPUT_CHARS:]
 
 
 def run_cases(

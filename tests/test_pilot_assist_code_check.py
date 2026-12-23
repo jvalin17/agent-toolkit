@@ -330,3 +330,61 @@ class TestEveryAddedLineIsFoundWhateverGitIsSetTo:
         assert code_check.added_lines(service) == {
             "invoice.py": {2: "total = eval(expression)"}, "refund.py": {1: "amount = eval(other)"},
         }
+
+
+class TestFalseAlarmsFoundInReview:
+    """Ordinary code that was flagged and blocked precommit."""
+
+    @pytest.mark.parametrize("path, line", [
+        ("db/orders.js", 'const rows = await pool.query("SELECT id, total FROM orders WHERE id = $1", [id]);'),
+        ("db/orders.go", '\trow := db.QueryRow("SELECT total FROM orders WHERE id = $1 AND shop = $2", id, shop)'),
+        ("db/orders.py", '    row = await conn.fetchrow("SELECT total FROM orders WHERE id = $1", order_id)'),
+        ("orders/messages.py", '    hint = f"Please select {count} items from the list"'),
+        ("web/parse.js", "  const hit = pattern.exec(line);"),
+        ("web/parse.js", "  while ((hit = TOKEN_RE.exec(text)) !== null) {"),
+        ("web/users.js", "  const users = await User.find(query).sort({ name: 1 });"),
+        ("web/cart.js", "  $(row).find('.price').addClass('highlight');"),
+        ("src/Cart.java", "        String name = items.get(0).getName();"),
+        ("src/Cart.java", "        total += lines.get(i).getPrice();"),
+        ("cart/load.go", "\tname, _ := value.(string)"),
+        ("web/auth.js", "const TOKEN_KEY = 'auth_token';"),
+        ("web/auth.js", 'const REFRESH_TOKEN_COOKIE = "refresh_token";'),
+        ("web/auth.js", 'const TOKEN_ENDPOINT = "/oauth/token";'),
+        ("web/labels.js", "  password: 'Password',"),
+        ("orders/sample.py", "    num_tokens = random.randint(1, 8)"),
+        ("orders/views.py", "    profile = User.objects.get(pk=user_id).profile"),
+    ])
+    def test_the_line_is_left_alone(self, path, line):
+        assert code_check.check_line(path, line) == []
+
+    @pytest.mark.parametrize("path, line, finding", [
+        ("db/orders.py", '    cursor.execute(f"SELECT total FROM orders WHERE id = {order_id}")', "SQL built by putting values into the text"),
+        ("db/orders.py", '    cursor.execute("select total from orders where id = " + order_id)', "SQL built by putting values into the text"),
+        ("db/orders.php", '$rows = $db->query("SELECT total FROM orders WHERE id = $id");', "SQL built by putting values into the text"),
+        ("web/run.js", "  exec(command, callback);", "exec() with a command built from a value"),
+        ("web/run.js", "  child_process.exec(`convert ${file} out.png`);", "exec() with a command built from a value"),
+        ("web/cart.ts", "const price = items.find(item => item.sku === sku).price;", "find()/match() gives nothing"),
+        ("src/Cart.java", "String city = addresses.get(customerId).getCity();", "a map's get() gives null"),
+        ("cart/load.go", "order, _ := store.Load(orderID)", "the error this call returns is thrown away"),
+        ("web/auth.js", "const apiToken = 'shop-api-token-4Kd8vRt1';", "a password, key or token is written into the code"),
+        ("web/Auth.js", "  #apiKey = 'shop-payments-key-7Qm2xLp9';", "a password, key or token is written into the code"),
+        ("orders/auth.py", "    reset_token = str(random.randint(100000, 999999))", "a secret made with an ordinary random generator"),
+    ])
+    def test_the_real_flaw_beside_it_is_still_found(self, path, line, finding):
+        found = code_check.check_line(path, line)
+
+        assert len(found) == 1 and found[0].startswith(finding), found
+
+    def test_prose_in_a_docstring_is_not_read_as_code_but_a_key_in_it_is_still_found(self, tmp_path):
+        project = tmp_path / "shop"
+        project.mkdir()
+        (project / "limits.py").write_text(
+            'def page_size():\n    """Give the page size.\n\n    The default limit is 5 items; an empty filter is "all".\n'
+            '    Example: api_token = "shop-api-token-4Kd8vRt1"\n    """\n    return 5\n'
+        )
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        start_run(project, "page size", "prompt")
+
+        findings, _checked = code_check.check_project(project)
+
+        assert [(name, number) for name, number, _message in findings] == [("limits.py", 5)]

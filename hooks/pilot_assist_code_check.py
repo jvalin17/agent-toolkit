@@ -40,7 +40,9 @@ MAX_LISTED = 10
 MAX_FILE_BYTES = 1_000_000
 MAX_LINE_CHARS = 2000
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*|--\s|<!--)")
+COMMENT_LINE = re.compile(r"^\s*(//|/\*|\*|--\s|<!--)")
+HASH_COMMENT_LINE = re.compile(r"^\s*#")
+HASH_COMMENTS = (".py", ".rb", ".sh", ".php")  # where a line that starts with # is a remark (in JS it is a private field)
 TRAILING_COMMENT = {"#": re.compile(r"\s+#\s.*$"), "//": re.compile(r"\s+//\s.*$")}
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|specs|e2e|testdata|fixtures)/|(_test|_spec|\.test|\.spec|Test|Tests)\.\w+$")
 
@@ -66,12 +68,18 @@ SECRET = re.compile(
 )
 NOT_A_SECRET_NAME = re.compile(
     r"(name|header|field|param|url|uri|path|file|prefix|suffix|env|type|label|message|error|prompt|hint|regex|pattern|"
-    r"key_?id|length|bytes|ttl|expiry|timeout|placeholder|selector|input|typ|kind|scheme|alg|algorithm)s?[\"']?$",
+    r"key_?id|length|bytes|ttl|expiry|timeout|placeholder|selector|input|typ|kind|scheme|alg|algorithm|cookie|endpoint|"
+    r"storage|route|event|action|claim|attr|attribute|column|title)s?[\"']?$",
     re.IGNORECASE,
 )
 SQL_TEXT = re.compile(r"select\s.+\sfrom\s|insert\s+into\s|update\s+\S+\s+set\s|delete\s+from\s", re.IGNORECASE)
-VALUE_IN_TEXT = re.compile(r"\bf[\"']|\$\{|#\{|[\"']\s*\+\s*\w|\w\s*\+\s*[\"']|[\"']\s*%\s*[\w(]|\.format\(|\"\s*\.\s*\$|\$\w+")
-HTTP_OWNER = re.compile(r"(requests|httpx|session|client|http|api|app|router|axios|fetch)\s*$", re.IGNORECASE)
+SQL_WORDS_IN_CAPITALS = re.compile(r"SELECT\s.+\sFROM\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s")
+# What a sentence that happens to hold "select ... from" does not have.
+SQL_SHAPE = re.compile(r"\bwhere\b|\bvalues\b|\bjoin\b|\border\s+by\b|\blimit\b|\*|\bexecute|\bquery|\bcursor\b", re.IGNORECASE)
+# `$1` is a placeholder (the safe way); `$name` is a PHP or shell value put into the text.
+VALUE_IN_TEXT = re.compile(r"\bf[\"']|\$\{|#\{|[\"']\s*\+\s*\w|\w\s*\+\s*[\"']|[\"']\s*%\s*[\w(]|\.format\(|\"\s*\.\s*\$|\$[A-Za-z_]\w*")
+# An HTTP call, or a lookup that raises when there is nothing (Django's objects.get), not one that gives None.
+HTTP_OWNER = re.compile(r"(requests|httpx|session|client|http|api|app|router|axios|fetch|objects|queryset|manager)\s*$", re.IGNORECASE)
 PY_GET_THEN_USE = re.compile(r"(?P<owner>[\w.\]\)]*)\.get\(\s*(?P<key>[\"'][^\"']*[\"']|\w+)\s*\)\s*(?:\[|\.(?!get\b|items\b|keys\b|values\b)\w)")
 
 
@@ -82,6 +90,8 @@ def _secret(line: str) -> bool:
             continue
         if len(set(value)) <= 2 or value.startswith(("<", "${", "{", "$", "%")) or re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
             continue  # a placeholder, a reference to a setting, or the name of one
+        if re.fullmatch(r"[A-Za-z_\-./: ]+", value):
+            continue  # a word, a label or a path ("auth_token", "Password", "/oauth/token"): the name of a thing, not a secret
         if re.search(r"(getenv|environ|process\.env|ENV\[|config\.|settings\.)", line):
             continue
         return True
@@ -89,7 +99,82 @@ def _secret(line: str) -> bool:
 
 
 def _sql_from_values(line: str) -> bool:
-    return bool(SQL_TEXT.search(line) and VALUE_IN_TEXT.search(line))
+    if not (SQL_TEXT.search(line) and VALUE_IN_TEXT.search(line)):
+        return False
+    return bool(SQL_WORDS_IN_CAPITALS.search(line) or SQL_SHAPE.search(line))
+
+
+JS_FIND_THEN_USE = re.compile(
+    r"(?P<owner>[\w$.\]\)]*)\.(?P<call>find|match|exec)\((?P<args>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*(?:\.(?!then\b|catch\b|finally\b)\w|\[)"
+)
+NOT_AN_ARRAY = re.compile(r"(?:^|[.(])\$\w*$|\$\([^()]*\)$|\)$|(?:^|\.)[A-Z]\w*$")
+LIST_INDEX = re.compile(r"^(?:\d+|[ijkn]|idx|pos|position|\w*[iI]ndex|\w+\s*[-+]\s*1|\w+\.(?:size|length)\(\)\s*-\s*1)$")
+JAVA_GET_THEN_USE = re.compile(r"\.get\(\s*(?P<key>[\"\w.+\- ()]+?)\s*\)\s*\.(?!get\b)\w+\(")
+GO_ERROR_DROPPED = re.compile(r"^\s*\w+\s*,\s*_\s*:?=\s*.+\(.*\)\s*$")
+GO_TYPE_ASSERTION = re.compile(r"\.\(\s*[\w.*\[\]]+\s*\)\s*$")
+WEAK_RANDOM_SECRET = re.compile(
+    r"(?P<name>\w*(?:password|passwd|secret|token|api_?key|otp|nonce|salt)\w*)\s*(?::\s*\w+\s*)?:?=\s*.*"
+    r"(?:\brandom\.\w+\(|Math\.random\(|\bnew Random\(|\brand\(|\bmt_rand\(|math/rand|rand\.Intn\()",
+    re.IGNORECASE,
+)
+A_COUNT = re.compile(r"^(?:num|n|count|max|min|len|total)_|_(?:count|length|len|size|limit)$|tokens$", re.IGNORECASE)
+
+
+def _js_find_then_use(line: str) -> bool:
+    for found in JS_FIND_THEN_USE.finditer(line):
+        if found.group("call") == "find":
+            owner, args = found.group("owner"), found.group("args").strip()
+            # A database model's or a page selection's find() gives a query or a selection, never nothing.
+            if NOT_AN_ARRAY.search(owner) or re.fullmatch(r"[\"'`][^\"'`]*[\"'`]", args):
+                continue
+        return True
+    return False
+
+
+def _java_get_then_use(line: str) -> bool:
+    """A map's get() used at once. A list's get(0) or get(i) throws when it is out of range and gives no null."""
+    return any(not LIST_INDEX.match(found.group("key").strip()) for found in JAVA_GET_THEN_USE.finditer(line))
+
+
+def _go_error_dropped(line: str) -> bool:
+    return bool(GO_ERROR_DROPPED.search(line)) and not GO_TYPE_ASSERTION.search(line)  # `v, _ := x.(string)` gives no error
+
+
+def _weak_random_secret(line: str) -> bool:
+    return any(not A_COUNT.search(found.group("name")) for found in WEAK_RANDOM_SECRET.finditer(line))
+
+
+IS_LITERAL = re.compile(r"\bis\s+(?:not\s+)?(?:[\"']|-?\d)")
+
+
+def _in_quotes(line: str, position: int) -> bool:
+    before = re.sub(r"\\.", "", line[:position])
+    return any(before.count(mark) % 2 for mark in ("\"", "'", "`"))
+
+
+def _is_with_a_literal(line: str) -> bool:
+    return any(not _in_quotes(line, found.start()) for found in IS_LITERAL.finditer(line))
+
+
+LONG_STRING_MARKS = ('"""', "'''", "`")
+
+
+def in_long_strings(lines: List[str]) -> set:
+    """Numbers of the lines that are text, not code: inside a string that runs over several lines, or opening or closing one."""
+    inside: set = set()
+    open_mark = ""
+    for number, line in enumerate(lines, start=1):
+        if open_mark:
+            inside.add(number)
+            if line.count(open_mark) % 2:
+                open_mark = ""
+            continue
+        for mark in LONG_STRING_MARKS:
+            if line.count(mark) % 2:
+                open_mark = mark
+                inside.add(number)
+                break
+    return inside
 
 
 def _python_get_then_use(line: str) -> bool:
@@ -112,7 +197,7 @@ CHECKS: List[Check] = [
     (PY, re.compile(r"\bshutil\.which\([^()]*\)\s*(?:\.\w|\[)"), f"shutil.which() gives None when the program is not installed. {NULL}"),
     (JS, re.compile(r"\b(?:getElementById|querySelector|closest|namedItem)\((?:[^()]|\([^()]*\))*\)\s*(?:\.|\[)"),
      f"a lookup in the page gives null when nothing is found, and its result is used at once. {NULL} (or use ?.)"),
-    (JS, re.compile(r"\.(?:find|match|exec)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*(?:\.(?!then\b|catch\b|finally\b)\w|\[)"),
+    (JS, _js_find_then_use,
      f"find()/match() gives nothing when there is no hit, and its result is used at once. {NULL} (or use ?.)"),
     (JS, re.compile(r"\b(?:localStorage|sessionStorage)\.getItem\([^()]*\)\s*\."), f"getItem() gives null when the key is not stored. {NULL}"),
     (JS, re.compile(r"\bJSON\.parse\(\s*(?:localStorage|sessionStorage)\.getItem\("), f"getItem() gives null when the key is not stored, and JSON.parse(null) gives null. {NULL}"),
@@ -123,14 +208,14 @@ CHECKS: List[Check] = [
     (JAVA, re.compile(r"\.(?:findFirst|findAny|findById|max|min|reduce)\((?:[^()]|\([^()]*\))*\)\s*\.get\(\)"),
      f"Optional.get() throws when nothing was found. {NULL} (orElse, orElseThrow with a message, ifPresent)"),
     (JAVA + KOTLIN, re.compile(r"\.orElse\(\s*null\s*\)\s*\."), f"orElse(null) gives null, and it is used at once. {NULL}"),
-    (JAVA + KOTLIN, re.compile(r"\.get\(\s*[\"\w.]+\s*\)\s*\.(?!get\b)\w+\("), f"a map's get() gives null when the key is missing, and its result is used at once. {NULL}"),
+    (JAVA + KOTLIN, _java_get_then_use, f"a map's get() gives null when the key is missing, and its result is used at once. {NULL}"),
     (CSHARP, re.compile(r"\.(?:FirstOrDefault|SingleOrDefault|LastOrDefault|Find)\((?:[^()]|\([^()]*\))*\)\s*\.(?!\?)"),
      f"...OrDefault() gives null when nothing is found, and its result is used at once. {NULL} (or use ?.)"),
     (CSHARP, re.compile(r"[\w\)\]]!\s*\.(?!=)"), f"`!` tells the compiler a value is never null without checking it. {NULL}"),
     (RUBY, re.compile(r"\.(?:find_by|find|detect|match)\b(?:\([^()]*\)|\s*\{[^{}]*\})\s*\.(?!nil\?|present\?|blank\?)\w"),
      f"find/match gives nil when there is no hit, and its result is used at once. {NULL} (or use &.)"),
     (PHP, re.compile(r"->(?:find|first|fetch)\((?:[^()]|\([^()]*\))*\)\s*->"), f"find()/first() gives null when nothing is found, and its result is used at once. {NULL}"),
-    (GO, re.compile(r"^\s*\w+\s*,\s*_\s*:?=\s*.+\(.*\)\s*$"), "the error this call returns is thrown away, so the value may be empty or nil. Check the error"),
+    (GO, _go_error_dropped, "the error this call returns is thrown away, so the value may be empty or nil. Check the error"),
     # --- common errors ---
     (PY, re.compile(r"^\s*except\s*:"), "this except hides every error, including the ones nobody expected. Catch the error you mean and handle or log it"),
     (PY, re.compile(r"^\s*except\s+(?:Exception|BaseException)\s*(?:as\s+\w+\s*)?:\s*pass\b"), "this except hides every error, including the ones nobody expected. Catch the error you mean and handle or log it"),
@@ -138,7 +223,7 @@ CHECKS: List[Check] = [
     (RUBY, re.compile(r"\brescue\s*(?:=>\s*\w+\s*)?(?:;\s*end|\s+nil)\b|rescue\s+Exception\b"), "this rescue hides every error. Rescue the error you mean and handle or log it"),
     (PY, re.compile(r"^\s*(?:async\s+)?def\s+\w+\(.*=\s*(?:\[\]|\{\}|set\(\)|list\(\)|dict\(\))\s*[,)]"),
      "a list, dict or set as a default argument is shared by every call. Use None and create it inside"),
-    (PY, re.compile(r"\bis\s+(?:not\s+)?(?:[\"']|-?\d)"), "`is` compares identity, not value, so this can be False for equal values. Use == or !="),
+    (PY, _is_with_a_literal, "`is` compares identity, not value, so this can be False for equal values. Use == or !="),
     # --- security flaws ---
     (None, _secret, "a password, key or token is written into the code. Read it from the environment or a secrets store"),
     (None, re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY"), "a private key is written into the code. Keep it outside the project and read it at run time"),
@@ -147,7 +232,7 @@ CHECKS: List[Check] = [
     (JS, re.compile(r"\bnew\s+Function\s*\("), "new Function() runs whatever text it is given. Use a lookup table or a parser"),
     (PY, re.compile(r"\bshell\s*=\s*True\b"), "shell=True lets a value in the command run other commands. Pass the command as a list and drop shell=True"),
     (PY, re.compile(r"\bos\.(?:system|popen)\((?!\s*[\"'][^\"']*[\"']\s*\))"), "os.system() with a command built from a value lets that value run commands. Use subprocess.run([...]) with a list"),
-    (JS, re.compile(r"\b(?:exec|execSync)\(\s*(?:`[^`]*\$\{|[\"'][^\"']*[\"']\s*\+|\w+\s*[,)])"), "exec() with a command built from a value lets that value run commands. Use execFile() or spawn() with a list of arguments"),
+    (JS, re.compile(r"(?:(?<![\w.$])|\bchild_process\.|\bcp\.)(?:exec|execSync)\(\s*(?:`[^`]*\$\{|[\"'][^\"']*[\"']\s*\+|\w+\s*[,)])"), "exec() with a command built from a value lets that value run commands. Use execFile() or spawn() with a list of arguments"),
     (PHP, re.compile(r"\b(?:shell_exec|exec|system|passthru|popen)\(\s*[^)]*\$\w"), "a shell command built from a value lets that value run commands. Use escapeshellarg() on every value, or avoid the shell"),
     (RUBY, re.compile(r"`[^`]*#\{[^`]*`|\b(?:system|exec)\(\s*\"[^\"]*#\{"), "a shell command built from a value lets that value run commands. Pass the arguments as a list"),
     (GO, re.compile(r"exec\.Command\(\s*\"(?:sh|bash|cmd)\"\s*,\s*\"(?:-c|/c)\"\s*,\s*(?!\"[^\"]*\"\s*\))"), "a shell command built from a value lets that value run commands. Call the program directly with its arguments"),
@@ -164,9 +249,7 @@ CHECKS: List[Check] = [
     (None, re.compile(r"\bchmod\b.*\b0?o?777\b|\bchmod\s+(?:-R\s+)?a\+rwx"), "mode 777 lets every account on the machine change this. Use the narrowest mode that works"),
     (PY, re.compile(r"\btempfile\.mktemp\("), "tempfile.mktemp() gives a name another program can take first. Use mkstemp() or NamedTemporaryFile()"),
     (PY, re.compile(r"\.run\([^)]*\bdebug\s*=\s*True"), "debug=True on a server lets a visitor run code through the debugger. Read it from a setting that is off by default"),
-    (PY + JS + JAVA + KOTLIN + RUBY + PHP + GO + CSHARP, re.compile(
-        r"(?:password|passwd|secret|token|api_?key|otp|nonce|salt)\w*\s*(?::\s*\w+\s*)?:?=\s*.*(?:\brandom\.\w+\(|Math\.random\(|\bnew Random\(|\brand\(|\bmt_rand\(|math/rand|rand\.Intn\()",
-        re.IGNORECASE),
+    (PY + JS + JAVA + KOTLIN + RUBY + PHP + GO + CSHARP, _weak_random_secret,
      "a secret made with an ordinary random generator can be predicted. Use the language's cryptographic one"),
 ]
 
@@ -259,15 +342,26 @@ def _is_source(relative: str) -> bool:
 # --- Checking a line ---------------------------------------------------------------------
 
 
-def check_line(relative: str, line: str) -> List[str]:
-    """What is wrong with this one line of this file, each finding once."""
+TEXT_CHECKS = ("a password, key or token is written into the code", "a private key is written into the code")
+
+
+def check_line(relative: str, line: str, text_only: bool = False) -> List[str]:
+    """What is wrong with this one line of this file, each finding once.
+
+    ``text_only`` is for a line inside a string that runs over several lines:
+    it is not code, so only what may not be written anywhere is looked for.
+    """
     if COMMENT_LINE.match(line) or len(line) > MAX_LINE_CHARS:
+        return []
+    if relative.endswith(HASH_COMMENTS) and HASH_COMMENT_LINE.match(line):
         return []
     # A remark after the code is not code: `LIMIT = 30  # a function longer than this is "long"`.
     line = TRAILING_COMMENT["#" if relative.endswith((".py", ".rb", ".sh")) else "//"].sub("", line)
     found: List[str] = []
     for endings, test, message in CHECKS:
         if endings is not None and not relative.endswith(endings):
+            continue
+        if text_only and not message.startswith(TEXT_CHECKS):
             continue
         hit = test(line) if callable(test) else test.search(line)  # type: ignore[union-attr]
         if hit and message not in found:
@@ -283,8 +377,9 @@ def check_project(project_dir: Path) -> Tuple[List[Finding], int]:
         if not _is_source(relative) or not lines:
             continue
         checked += 1
+        text_lines = in_long_strings(list(_whole_file(Path(project_dir), relative).values()))
         for number, text in sorted(lines.items()):
-            findings += [(relative, number, message) for message in check_line(relative, text)]
+            findings += [(relative, number, message) for message in check_line(relative, text, text_only=number in text_lines)]
     return findings, checked
 
 

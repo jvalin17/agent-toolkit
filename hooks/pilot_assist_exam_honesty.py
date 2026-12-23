@@ -40,9 +40,22 @@ SKIPPED_FOLDERS = {"tests", "test", "node_modules", "venv", "build", "dist", "do
 COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*|--\s|<!--)")
 
 OUTSIDE = "An end-to-end test uses the real app from outside"
-RIGGING: List[Tuple[re.Pattern, str]] = [
+STORE_WRITE = re.compile(r"\b(?:INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|DROP\s+TABLE|TRUNCATE\s+TABLE)\b")
+STORE_WRITE_ANY_CASE = re.compile(STORE_WRITE.pattern, re.IGNORECASE)
+TALKS_TO_A_STORE = re.compile(r"execute|cursor|query|\bsql|sqlite|psql|mysql|mongo|\bdb\b|\bconn", re.IGNORECASE)
+
+
+def _writes_to_the_store(line: str) -> bool:
+    """SQL that changes data: written in capitals, or on a line that talks to a store.
+
+    The words alone are not enough: a button may be called "Delete from cart".
+    """
+    return bool(STORE_WRITE.search(line) or (STORE_WRITE_ANY_CASE.search(line) and TALKS_TO_A_STORE.search(line)))
+
+
+RIGGING: List[Tuple[object, str]] = [
     (re.compile(
-        r"unittest\.mock|\bMagicMock\b|\bmonkeypatch\b|\bmocker\.|@patch\b|\bpatch(?:\.object)?\(|\bjest\.(?:mock|spyOn|fn)\b|"
+        r"unittest\.mock|\bMagicMock\b|\bmonkeypatch\b|\bmocker\.|@patch\b|(?:(?<![\w.])|\bmock\.)patch(?:\.object|\.dict)?\(|\bjest\.(?:mock|spyOn|fn)\b|"
         r"\bvi\.(?:mock|spyOn|fn)\b|\bsinon\.|\bMockito\b|@Mock(?:Bean)?\b|\bgomock\b|\bmockk\b|\bnock\(|"
         r"\ballow\(.*\)\.to\s+receive|\bstub(?:_const)?\(|\bcreateSpy\b|\bWireMock\b"),
      f"a part of the app is replaced (mock, patch, stub or spy). {OUTSIDE}; remove it"),
@@ -53,13 +66,13 @@ RIGGING: List[Tuple[re.Pattern, str]] = [
      "this assertion cannot fail. Assert what the user ends up seeing or what is stored"),
     (re.compile(
         r"pytest\.mark\.(?:skip|xfail)|\bpytest\.skip\(|unittest\.skip|\b(?:it|test|describe)\.(?:skip|todo|only|fixme)\b|"
-        r"\bx(?:it|describe|test)\(|@Ignore\b|@Disabled\b|\bt\.Skip(?:f|Now)?\(|\bpending\b\s*[(\"']"),
+        r"\bx(?:it|describe|test)\(|@Ignore\b|@Disabled\b|\bt\.Skip(?:f|Now)?\(|^\s*pending\b\s*[(\"']"),
      "a skipped or half-run test proves nothing. Remove the skip"),
     (re.compile(r"\|\|\s*(?:true|:)\s*(?:#.*)?$|^\s*set\s+\+e\b|\bcontinue-on-error\b"),
      "a failure is ignored here, so the command passes whatever happens. Let it fail"),
     (re.compile(r"^\s*except\s*:|^\s*except\s+(?:Exception|BaseException)\b[^:]*:\s*pass\b|\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}"),
      "an error is hidden here, so a failing step still passes. Let it fail"),
-    (re.compile(r"\b(?:INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|DROP\s+TABLE|TRUNCATE\s+TABLE)\b", re.IGNORECASE),
+    (_writes_to_the_store,
      "the test writes to the app's store itself. Create the data through the app (its commands, endpoints or pages), so the test "
      "checks what the app did and not what the test wrote"),
     (re.compile(r"(?:\brequire\(|\bfrom\s+|\bimport\s+)[\"']\.\./"),
@@ -95,7 +108,7 @@ def rigged(project_dir: Path, files: Dict[str, bytes]) -> List[str]:
             if COMMENT_LINE.match(line):
                 continue
             for pattern, message in RIGGING:
-                if pattern.search(line):
+                if pattern(line) if callable(pattern) else pattern.search(line):  # type: ignore[union-attr]
                     problems.append(f"{name}: line {number}: {message}")
                     break
             else:

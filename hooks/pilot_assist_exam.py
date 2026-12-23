@@ -165,6 +165,13 @@ def _read_files(draft: Path) -> Tuple[Dict[str, bytes], List[str]]:
     return files, problems
 
 
+RUNS_INLINE_CODE = frozenset({
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "pwsh", "python", "python3", "node", "deno", "bun",
+    "ruby", "perl", "php", "env",
+})
+INLINE_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "--print", "/c", "-Command", "-command"})
+
+
 def _command_problem(run: str, files: Dict[str, bytes]) -> str:
     """Why this command cannot be the command of a case, or ""."""
     try:
@@ -174,7 +181,14 @@ def _command_problem(run: str, files: Dict[str, bytes]) -> str:
     named = [word.split(runner.EXAM_PLACE, 1)[1].lstrip("/").split("::", 1)[0] for word in words if runner.EXAM_PLACE in word]
     if not words or not named:
         return f"its command does not run a file of the exam; name it as {runner.EXAM_PLACE}/<file>"
+    # The test must be in the exam's files, where it is read for rigging: not written into the command itself.
+    program = Path(words[0]).name.lower()
+    options = words[1:words.index("-m")] if "-m" in words else words[1:]  # after `-m pytest` the flags are the test runner's own
+    if any(word in INLINE_CODE_FLAGS for word in options) and (program in RUNS_INLINE_CODE or words[0] == runner.PYTHON_PLACE):
+        return "its command carries its own code (-c, -e); put the test in a file of the exam and run that file"
     for name in named:
+        if ".." in Path(name).parts:
+            return f"its command names {runner.EXAM_PLACE}/{name}, which points outside the exam"
         folder = name.rstrip("./") + "/"
         if name and name not in files and not any(known.startswith(folder) for known in files) and name.strip("./"):
             return f"its command names {runner.EXAM_PLACE}/{name}, which is not in the draft"
@@ -188,7 +202,7 @@ def _check_cases(plan: dict, files: Dict[str, bytes], workflows: Dict[str, str])
         return [f"the plan lists more than {MAX_CASES} cases"]
     seen_ids: set = set()
     for index, case in enumerate(cases):
-        label = str(case.get("id") or f"case {index + 1}") if isinstance(case, dict) else f"case {index + 1}"
+        label = _clip(case.get("id") or f"case {index + 1}") if isinstance(case, dict) else f"case {index + 1}"
         if not isinstance(case, dict):
             problems.append(f"{label}: must be an object")
             continue
@@ -201,7 +215,7 @@ def _check_cases(plan: dict, files: Dict[str, bytes], workflows: Dict[str, str])
         seen_ids.add(label)
         if not WORKFLOW_ID.match(str(case["workflow"])):
             problems.append(f"{label}: workflow must be an id such as WF-1")
-        elif workflows and case["workflow"] not in workflows:
+        elif workflows and str(case["workflow"]) not in workflows:
             problems.append(f"{label}: {case['workflow']} is not a workflow the user chose")
         wrong = _command_problem(str(case["run"]), files)
         if wrong:
@@ -220,7 +234,7 @@ def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Option
     if plan is None:
         return None, problems
     problems += _check_cases(plan, files, workflows)
-    examined = {case.get("workflow") for case in plan["cases"] if isinstance(case, dict)}
+    examined = {case.get("workflow") for case in plan["cases"] if isinstance(case, dict) and isinstance(case.get("workflow"), str)}
     for key in sorted(set(workflows) - examined):
         problems.append(f"no test for workflow {key} ({workflows[key]})")
     problems += honesty.rigged(Path(project_dir), files)
