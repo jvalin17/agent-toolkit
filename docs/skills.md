@@ -8,7 +8,7 @@
 |-------|---------|
 | `/autopilot` | Whole pipeline for one task — plan → TDD → verify → precommit → commit; push always behind a fresh precommit; resumes from `.scratch/autopilot/state.json` |
 | `/explore` | Understand a codebase — recon, architecture, conventions, issues |
-| `/requirements` | Interview in rounds over the frontier (facts looked up, decisions yours), then draft and validate requirements |
+| `/requirements` | Interview in rounds over the frontier, asked as a quiz: each question has answers to pick from, the recommended one first, in chat or as a form in your browser (facts looked up, decisions yours), then draft and validate requirements |
 | `/architecture` | Design with trade-offs and user journey |
 | `/implementation` | TDD — skeleton → slabs; fix, refactor, demo modes |
 | `/debug_tool` | Hypothesis-driven debugging with reproduction tests |

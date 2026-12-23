@@ -1,7 +1,7 @@
 # LLM Strategy Requirements
 Keywords: LLM, provider, API, Claude, GPT, Gemini, Ollama, tokens, prompts, AI integration
 
-Triggered when user selected Generative AI, NLP, or "Use an API/hosted model." Follow G9 (LLM data security).
+Triggered when user selected Generative AI, NLP, or "Use an API/hosted model." Follow G9 (LLM data security). Ask every batch as quiz cards (SKILL.md, Phase 1); the options in brackets below are the answers to offer, at most four a card.
 
 **Rules from real usage:**
 - Three LLM modes are first-class. For EACH LLM capability, specify behavior in: (1) no-LLM mode (pure algorithmic fallback), (2) offline-LLM mode (local model like Ollama), (3) online-LLM mode (cloud API). Don't treat offline as an afterthought.

@@ -98,7 +98,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 | Skill | Role |
 |-------|------|
 | `/autopilot` | Whole pipeline for one task, stays in it until gates are green |
-| `/requirements` | Specs (front if missing) |
+| `/requirements` | Specs (front if missing): an interview in rounds, each question a quiz card with answers to pick from, in chat or as a form in your browser |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
 | `/implementation` | TDD build |
