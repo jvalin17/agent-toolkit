@@ -101,6 +101,27 @@ def is_at_least_as_strict(candidate: Mode, baseline: Mode) -> bool:
     return _flags(candidate) >= _flags(baseline)
 
 
+CHECK_NAMES = (("tdd", "tests first"), ("plan", "the plan"), ("precommit", "precommit"), ("reviewer", "the reviewer before a push"))
+
+
+def switched_off_by(new_name: str, project_dir: Path) -> list:
+    """The checks the project has now and would lose in the mode ``new_name``. Empty when nothing is lowered.
+
+    The mode skill asks the user before it lowers the mode: an agent that is
+    blocked must not be able to switch the block off on its own.
+    """
+    if new_name not in MODES:
+        return []
+    config: dict = {}
+    try:
+        config = json.loads((Path(project_dir) / "gates.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    current = resolve_mode_from_config(config if isinstance(config, dict) else {})
+    new = MODES[new_name]
+    return [label for field, label in CHECK_NAMES if getattr(current, field) and not getattr(new, field)]
+
+
 def resolve_mode_from_config(config: dict) -> Mode:
     """Resolve mode from gates.json, honouring AGENT_TOOLKIT_MODE only to strengthen.
 

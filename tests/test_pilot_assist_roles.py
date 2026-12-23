@@ -154,3 +154,38 @@ class TestTheSkillsSayIt:
         assert "## Role agents" in text and ".scratch/pilot-assist/role-checks.json" in text
         assert "`role_agent_cap`" in text and "`dedicated_roles`" in text
         assert "atk.py pilot-assist roles" in (ROOT / "skills" / "reviewer" / "SKILL.md").read_text()
+
+
+class TestTheModeIsNotLoweredWithoutTheUser:
+    @pytest.mark.parametrize("now, new, lost", [
+        ("safe", "minimal", ["tests first", "the plan", "precommit", "the reviewer before a push"]),
+        ("default", "tdd", ["precommit"]),
+        ("standard", "default", ["the plan"]),
+        ("default", "safe", []),
+        ("tdd", "tdd", []),
+        ("guarded", "tdd", ["precommit"]),
+    ])
+    def test_the_script_names_the_checks_a_new_mode_would_switch_off(self, tmp_path, now, new, lost):
+        from mode_resolver import switched_off_by
+
+        (tmp_path / "gates.json").write_text(json.dumps({"mode": now}))
+
+        assert switched_off_by(new, tmp_path) == lost
+
+    def test_an_unknown_mode_lowers_nothing_and_the_skill_asks_first(self, tmp_path):
+        from mode_resolver import switched_off_by
+
+        assert switched_off_by("relaxed", tmp_path) == []
+        text = (ROOT / "skills" / "agent-toolkit-mode" / "SKILL.md").read_text()
+        assert "Ask before lowering" in text and "switched_off_by(" in text
+        assert "In a `/pilot-assist` run never lower the mode on your own initiative" in text
+
+
+class TestWhichModelDoesWhichWork:
+    def test_the_rules_name_tiers_not_products(self):
+        text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
+        section = text[text.index("## Which model does which work"):text.index("## Code check")]
+
+        assert "the highest available" in section and "the cheapest available" in section and "no model at all" in section
+        for product in ("opus", "sonnet", "haiku", "gpt", "gemini", "fable"):
+            assert product not in section.lower()

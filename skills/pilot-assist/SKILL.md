@@ -55,7 +55,7 @@ IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test t
 
 ## Scripted review
 
-A script, with no model, sets three things side by side: the requirement list, the execution plan and the tests. Each slab of the plan names the requirements it builds (`"requirements": ["REQ-1"]`). A gap blocks precommit and `/reviewer`: a requirement no slab builds, a slab that names no requirement or one not on the list, a requirement with no test, failing tests. The list is frozen the first time the script sees it beside a plan, so run `python3 <toolkit>/scripts/atk.py pilot-assist review` right after the user approves the plan; a list changed after that blocks until `/requirements` is run again. In `/reviewer`, run the same command first and spawn role agents only when it reports no gap. `"pilot_assist_review": false` in `gates.json` switches it off.
+A script, with no model, sets three things side by side: the requirement list, the execution plan and the tests. Each slab of the plan names the requirements it builds (`"requirements": ["REQ-1"]`). A gap blocks precommit and `/reviewer`: a requirement no slab builds, a slab that names no requirement or one not on the list, a requirement with no test, failing tests. The list is frozen when the first source file is edited (where no hook sees edits: the first time the script sees it beside a plan, so run `python3 <toolkit>/scripts/atk.py pilot-assist review` right after the user approves the plan); a list changed after that blocks until `/requirements` is run again. In `/reviewer`, run the same command first and spawn role agents only when it reports no gap. `"pilot_assist_review": false` in `gates.json` switches it off.
 
 ## UI elements
 
@@ -78,6 +78,20 @@ For a wave: `slabs start --slab NAME` gives each slab its own git worktree; spaw
 ## Learning mode
 
 Off unless the user writes `learning=on` with the task (then set `"learning": "on"` in the state file) or `gates.json` has `"pilot_assist_learning": true`. With it on, follow `/learning`: every plan item carries a `"reason"`, you write a note for each method as you write it (`atk.py pilot-assist learn note`), and after each slab and each set of architecture decisions you show the user what `atk.py pilot-assist learn explain` prints and wait for their questions or their go-ahead. That pause stays even with `auto`. Precommit blocks when a changed source file has no note or a plan item has no reason. With learning off none of this runs.
+
+## Which model does which work
+
+Models are named by tier, not by product, because the models keep changing.
+
+| Work | Model |
+|------|-------|
+| Planning, research, architecture and design | the highest available |
+| Writing the exam | the highest available (`exam_author_model` in `gates.json` names another) |
+| Work a skill or a plan defines so fully that the agent only follows it; repetitive work; a slab the script calls cheap | the cheapest available |
+| A feature whose instructions are clear for about four fifths of it | the cheaper model, with the unclear part decided first on the highest |
+| Checks a script can do (matching, counting, searching, running tests) | no model at all |
+
+When you spawn an agent, say which tier and why in one line. On a host with one model, the table changes nothing.
 
 ## Code check
 
