@@ -243,11 +243,31 @@ DISGUISE_MESSAGE = (
 )
 
 
+ONE_BRACKET = re.compile(r"\[([^\]]+)\]")
+RANGE_IN_BRACKET = re.compile(r"(.)-(.)")
+
+
+def _without_backwards_ranges(pattern: str) -> str:
+    """`[r-ts-i]` keeps `r-t` and loses `s-i`, as the shell and newer Pythons read it."""
+    def rewrite(bracket):
+        body = bracket.group(1)
+        negated = body[:1] in "!^"
+        kept = RANGE_IN_BRACKET.sub(lambda r: "" if r.group(1) > r.group(2) else r.group(0), body[negated:])
+        if not kept:
+            return "?" if negated else "[\x00]"  # nothing left to match: no name holds a NUL
+        return "[" + ("!" if negated else "") + kept + "]"
+    return ONE_BRACKET.sub(rewrite, pattern)
+
+
 def _glob_fits(name: str, pattern: str) -> bool:
-    """``fnmatchcase`` that cannot fail. `[s-i]` runs backwards and is no range; some Python versions
-    refuse it. Then every bracket counts as any one character: more than the shell allows, never less."""
+    """``fnmatchcase`` that cannot fail. Older Pythons refuse a backwards range such as `[s-i]`; it is
+    then dropped, and if the pattern is still refused every bracket counts as any one character."""
     try:
         return fnmatchcase(name, pattern)
+    except re.error:
+        pass
+    try:
+        return fnmatchcase(name, _without_backwards_ranges(pattern))
     except re.error:
         return fnmatchcase(name, BRACKET_GLOB.sub("?", pattern))
 
