@@ -20,8 +20,9 @@ they can become documentation. Each stores the commit it was written on;
 ``stale`` reports notes whose method is gone or was changed since, for
 /explore. It only reports.
 
-Learning is off unless the run says ``learning=on`` (``"learning": "on"`` in
-the run's state file) or gates.json has ``"pilot_assist_learning": true``.
+Learning is on. The user switches it off for a run with ``learning=off`` in
+what they type, and for a project with ``"pilot_assist_learning": false`` in
+gates.json; ``learning=on`` in what they type wins over the project's setting.
 
 Standard library only.
 """
@@ -56,23 +57,14 @@ def _config(project_dir: Path) -> dict:
 
 
 def is_on(project_dir: Path) -> bool:
-    """True when this run teaches: switched on for the project, or asked for in the run's state file.
+    """True unless the user switched it off: with `learning=off` in what they typed, or for the project.
 
-    The state file is the agent's own, so it can switch learning on and never off against the project's setting.
+    What the agent writes in its own plan is not asked.
     """
-    if _config(project_dir).get(CONFIG_SWITCH) is True:
-        return True
-    try:
-        from pilot_assist_state import read_state
-
-        asked = (read_state(Path(project_dir)) or {}).get("learning")
-        if isinstance(asked, str):
-            return asked.strip().lower() in ("on", "true", "yes")
-        if isinstance(asked, bool):
-            return asked
-    except Exception:  # noqa: BLE001
-        pass
-    return False
+    said = (work_record._read_run(Path(project_dir)) or {}).get("learning")
+    if said in ("on", "off"):
+        return said == "on"
+    return _config(project_dir).get(CONFIG_SWITCH) is not False
 
 
 def notes_path(project_dir: Path) -> Tuple[Optional[Path], str]:

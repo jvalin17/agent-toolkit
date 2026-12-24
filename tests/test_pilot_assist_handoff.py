@@ -41,6 +41,9 @@ def project(tmp_path, monkeypatch):
 
 def _plan(project, *done, status="running", task=TASK, **more):
     names = ("requirements", "implementation", "verify", "precommit", "commit")
+    if work_record.run_is_open(project):
+        for name in done:
+            work_record.record_skill(project, name)
     steps = [{"name": name, "status": "done" if name in done else "pending"} for name in names]
     path = project / ".scratch" / "pilot-assist" / "state.json"
     path.parent.mkdir(parents=True, exist_ok=True)

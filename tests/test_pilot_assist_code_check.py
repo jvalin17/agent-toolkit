@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 import finalize_checks as fc  # noqa: E402
 import pilot_assist_code_check as code_check  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
+import pilot_assist_record as work_record  # noqa: E402
 from pilot_assist_record import close_run, start_run  # noqa: E402
 
 GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
@@ -259,6 +260,7 @@ class TestAtPrecommit:
 
     def test_precommit_blocks_on_a_finding_and_does_not_ask_for_an_exam_yet(self, shop):
         (shop / "orders" / "rules.py").write_text("discount = eval(rule_text)\n")
+        work_record.handle_prompt(shop, "/pilot-assist learning=off")
 
         blocking, notes = fc._pilot_assist_reasons(shop, True, True)
 

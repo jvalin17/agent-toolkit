@@ -164,13 +164,86 @@ def resume_context(state: dict, strict: bool = False) -> str:
     )
 
 
+# The skills a step can be named after. A step with one of these names is done when the hooks saw the skill run.
+SKILL_STEPS = frozenset({
+    "requirements", "architecture", "explore", "exam", "learning", "implementation", "debug_tool", "verify", "reviewer",
+    "evaluate", "assess", "precommit",
+})
+UNPROVEN = "unproven"  # set on a step in the copy checked_state() returns, never in the agent's file
+
+
+def _shows(step: str, entry: dict) -> bool:
+    """True when this line of the hooks' record shows that the step was worked on."""
+    event, edited = entry["event"], str(entry.get("file", ""))
+    if event == "skill":
+        return entry.get("name") == step
+    if event == "edit":
+        return (step in CODE_STEPS and not edited.endswith(".md")) or (
+            step in ("requirements", "architecture") and edited.startswith(step + "/")
+        )
+    return (step, event) in (("precommit", "suite"), ("commit", "commit"), ("commit", "gated_clean"))
+
+
+def unproven_steps(project_dir: Path) -> List[str]:
+    """Steps the agent's plan calls done with nothing in the hooks' record to show for it.
+
+    Only steps the hooks can see are judged: a toolkit skill and the commit.
+    Without a record (or with one that is full) nothing is judged.
+    """
+    try:
+        import pilot_assist_record as work_record
+
+        project_dir = Path(project_dir)
+        state = read_state(project_dir)
+        run = work_record._read_run(project_dir)
+        path = project_dir / work_record.RECORD_RELATIVE
+        if not state or not run or not path.is_file() or path.stat().st_size > work_record.MAX_RECORD_BYTES:
+            return []
+        entries, earlier = work_record.read_record(project_dir), work_record.read_previous_record(project_dir, str(run.get("task", "")))
+        if not earlier and entries and entries[0].get("source") == "plan":
+            return []  # first seen through its plan: nobody watched the steps before that
+        entries += earlier
+        return [
+            str(step["name"]) for step in state["steps"]
+            if isinstance(step, dict) and step.get("status") == "done"
+            and (step.get("name") in SKILL_STEPS or step.get("name") == "commit")
+            and not any(_shows(step["name"], entry) for entry in entries)
+        ]
+    except Exception:  # noqa: BLE001 — a record that cannot be read accuses nobody
+        return []
+
+
+def checked_state(project_dir: Path) -> Optional[dict]:
+    """The agent's plan with every unproven step set back to pending. The file itself is not changed."""
+    state = read_state(project_dir)
+    unproven = unproven_steps(project_dir) if state else []
+    if not unproven:
+        return state
+    steps = [
+        {**step, "status": "pending", UNPROVEN: True}
+        if isinstance(step, dict) and step.get("status") == "done" and step.get("name") in unproven else step
+        for step in state["steps"]
+    ]
+    return {**state, "steps": steps}
+
+
+def precommit_notes(project_dir: Path) -> List[str]:
+    unproven = unproven_steps(project_dir)
+    return [f"STEPS (non-blocking): marked done, but nothing shows they ran: {', '.join(unproven)}"] if unproven else []
+
+
 def where_it_was(state: dict) -> str:
     """What is done and what comes after the current step, for a run that is picked up again."""
     index = current_step(state)[0]
     names = [(str(step.get("name", "?")), step.get("status")) for step in state["steps"] if isinstance(step, dict)]
     done = ", ".join(one for one, status in names if status in ("done", "skipped")) or "nothing yet"
     after = ", ".join(one for one, _status in names[index:]) or "nothing"
-    return f"Done: {done}. Next: {after}. Tell the user this in a line or two, then carry on."
+    unproven = ", ".join(str(step.get("name")) for step in state["steps"] if isinstance(step, dict) and step.get(UNPROVEN))
+    doubt = (
+        f" These steps were marked done, but nothing shows it ran: {unproven}. Run each now, or mark it `skipped` with the reason."
+        if unproven else ""
+    )
+    return f"Done: {done}. Next: {after}.{doubt} Tell the user this in a line or two, then carry on."
 
 
 # Steps in which editing source code is the planned work.

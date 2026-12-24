@@ -468,14 +468,14 @@ def _about_the_run(prompt: str, project_dir: Path) -> str:
     try:
         from pilot_assist_record import invoked_task
         from pilot_assist_state import (
-            ACTIVE_STATUSES, NOBODY_THERE, nobody_is_there, read_state, resume_context, sends_agent_back, where_it_was,
+            ACTIVE_STATUSES, NOBODY_THERE, checked_state, nobody_is_there, resume_context, sends_agent_back, where_it_was,
         )
 
         task = invoked_task(prompt)
         if task is None:
             return ""
         told = [NOBODY_THERE] if nobody_is_there() else []
-        state = read_state(project_dir) if not task else None
+        state = checked_state(project_dir) if not task else None
         if state and state.get("status") in ACTIVE_STATUSES:
             told.insert(0, resume_context(state, strict=sends_agent_back(project_dir)) + "\n" + where_it_was(state))
         return "\n\n".join(told)
@@ -513,9 +513,9 @@ def run_route_to_skill(
 
     # A running /pilot-assist pipeline outranks intent routing: put the agent
     # back on its current step before anything else.
-    from pilot_assist_state import ACTIVE_STATUSES, read_state, resume_context, sends_agent_back
+    from pilot_assist_state import ACTIVE_STATUSES, checked_state, resume_context, sends_agent_back
 
-    run_state = read_state(project_dir)
+    run_state = checked_state(project_dir)
     resume = (
         resume_context(run_state, strict=sends_agent_back(project_dir))
         if run_state and run_state.get("status") in ACTIVE_STATUSES else ""

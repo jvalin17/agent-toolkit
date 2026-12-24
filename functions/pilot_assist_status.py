@@ -33,6 +33,9 @@ def run(args: Dict[str, Any], toolkit_root: Optional[Path] = None) -> Dict[str, 
     }
     result["next_free_requirement"] = f"REQ-{pilot_assist_requirements.next_free_number(project)}"
     import pilot_assist_handoff
+    from pilot_assist_state import unproven_steps
+
+    result["marked_done_but_never_seen"] = unproven_steps(project)
 
     result["handoff"] = pilot_assist_handoff.where(project).as_posix()
     import pilot_assist_exam

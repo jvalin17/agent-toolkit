@@ -1,37 +1,163 @@
-"""install_host_hooks — Phase B."""
+"""install_host_hooks: each tool's hook file, in the shape and place its documentation gives."""
 
 import json
+import re
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "hooks"))
 
-from install_host_hooks import install_host_hooks
+from config_generator import SUPPORTED_TOOLS  # noqa: E402
+from host_config import load_host_config  # noqa: E402
+from install_host_hooks import HOST_DEST, install_host_hooks  # noqa: E402
+
+FILES = {"cursor": ".cursor/hooks.json", "codex-cli": ".codex/hooks.json", "grok-build": ".grok/hooks/agent-toolkit.json",
+         "windsurf": ".devin/hooks.v1.json", "gemini": ".gemini/settings.json"}
+BEFORE = {"cursor": "preToolUse", "gemini": "BeforeTool"}
 
 
-def test_install_cursor_writes_hooks_with_toolkit_path(tmp_path):
-    result = install_host_hooks("cursor", tmp_path, toolkit_root=ROOT)
-    assert result["ok"] is True
-    assert result["mode"] == "structural"
-    hooks = tmp_path / ".cursor" / "hooks.json"
-    assert hooks.is_file()
-    text = hooks.read_text(encoding="utf-8")
-    assert str(ROOT) in text
-    assert "gate_hook.py" in text
-    assert (tmp_path / "AGENTS.md").is_file()
+def _events(host, data):
+    return data if host == "windsurf" else data["hooks"]
 
 
-def test_install_gemini_is_cli_only(tmp_path):
-    result = install_host_hooks("gemini", tmp_path, toolkit_root=ROOT)
-    assert result["ok"] is True
-    assert result["mode"] == "cli_only"
+def _install(host, project):
+    result = install_host_hooks(host, project, toolkit_root=ROOT)
+    assert result["ok"] is True, result
+    return json.loads((project / FILES[host]).read_text(encoding="utf-8"))
+
+
+def _commands(host, data, event):
+    entries = _events(host, data).get(event, [])
+    return [entry["command"] for entry in entries] if host == "cursor" else [hook["command"] for entry in entries for hook in entry["hooks"]]
+
+
+@pytest.mark.parametrize("host", sorted(FILES))
+class TestEveryTool:
+    def test_the_file_is_where_the_tool_reads_it_and_calls_the_one_script(self, host, tmp_path):
+        data = _install(host, tmp_path)
+
+        assert HOST_DEST[host] == FILES[host] == load_host_config(host)["hooks_config"]["path"]
+        commands = _commands(host, data, BEFORE.get(host, "PreToolUse"))
+        assert len(commands) == 1 and f"{ROOT}/hooks/host_hook.py" in commands[0] and commands[0].endswith(f"--host {host}")
+        assert (tmp_path / "AGENTS.md").is_file()
+        assert load_host_config(host)["hooks"] == "structural"
+
+    def test_installing_twice_changes_nothing(self, host, tmp_path):
+        assert _install(host, tmp_path) == _install(host, tmp_path)
+
+    def test_what_the_user_has_there_stays(self, host, tmp_path):
+        event = BEFORE.get(host, "PreToolUse")
+        own = {"command": "./audit.sh"} if host == "cursor" else {"matcher": "x", "hooks": [{"type": "command", "command": "./audit.sh"}]}
+        path = tmp_path / FILES[host]
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({event: [own]} if host == "windsurf" else {"theme": "dark", "hooks": {event: [own]}}))
+
+        data = _install(host, tmp_path)
+
+        assert "./audit.sh" in _commands(host, data, event) and len(_commands(host, data, event)) == 2
+        assert host == "windsurf" or data["theme"] == "dark"
+
+    def test_a_file_that_cannot_be_read_is_left_alone_and_said(self, host, tmp_path):
+        path = tmp_path / FILES[host]
+        path.parent.mkdir(parents=True)
+        path.write_text("{ // my notes\n")
+
+        result = install_host_hooks(host, tmp_path, toolkit_root=ROOT)
+
+        assert result["ok"] is False and FILES[host] in result["error"]
+        assert path.read_text() == "{ // my notes\n"
+
+
+def test_cursors_file_has_the_version_and_flat_entries_it_asks_for(tmp_path):
+    data = _install("cursor", tmp_path)
+
+    assert data["version"] == 1
+    assert set(data["hooks"]) == {"preToolUse", "postToolUse", "beforeSubmitPrompt", "sessionStart", "preCompact"}
+    assert all("hooks" not in entry for entries in data["hooks"].values() for entry in entries)
+    assert data["hooks"]["preToolUse"][0]["failClosed"] is True
+
+
+def test_grok_refuses_when_the_hook_fails(tmp_path):
+    before = _install("grok-build", tmp_path)["hooks"]["PreToolUse"][0]["hooks"][0]
+
+    assert before["failClosed"] is True and before["type"] == "command"
+
+
+def test_geminis_times_are_in_milliseconds_and_the_others_in_seconds(tmp_path):
+    assert _install("gemini", tmp_path / "g")["hooks"]["BeforeTool"][0]["hooks"][0]["timeout"] == 60000
+    assert _install("codex-cli", tmp_path / "c")["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] == 60
+
+
+def test_the_users_codex_settings_are_not_touched(tmp_path):
+    settings = tmp_path / ".codex" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text('model = "my-model"\n')
+
+    _install("codex-cli", tmp_path)
+
+    assert settings.read_text() == 'model = "my-model"\n'
+
+
+@pytest.mark.parametrize("host, old", [
+    ("codex-cli", ".codex/config.toml"), ("grok-build", ".grok/hooks.json"), ("windsurf", ".windsurf/hooks.json"),
+])
+def test_a_file_an_earlier_version_wrote_is_named_and_not_deleted(host, old, tmp_path):
+    path = tmp_path / old
+    path.parent.mkdir()
+    path.write_text(f"python3 {ROOT}/hooks/gate_hook.py")
+
+    result = install_host_hooks(host, tmp_path, toolkit_root=ROOT)
+
+    assert result["no_longer_used"] == [old] and path.is_file()
+
+
+def test_entries_an_earlier_version_wrote_into_cursors_file_are_replaced(tmp_path):
+    path = tmp_path / ".cursor" / "hooks.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"hooks": {"preToolUse": [{"matcher": "Shell", "hooks": [
+        {"type": "command", "command": f"python3 {ROOT}/hooks/gate_hook.py", "timeout": 5}]}]}}))
+
+    data = _install("cursor", tmp_path)
+
+    assert len(data["hooks"]["preToolUse"]) == 1 and "gate_hook" not in json.dumps(data)
+
+
+def test_a_path_with_a_space_is_quoted(tmp_path):
+    from config_generator import host_config_data
+
+    command = host_config_data("codex-cli", Path("/opt/my tools/agent-toolkit"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+
+    assert command == "python3 '/opt/my tools/agent-toolkit/hooks/host_hook.py' --host codex-cli"
+
+
+def test_a_tool_nobody_knows_gets_the_command_line_way(tmp_path):
+    result = install_host_hooks("default", tmp_path, toolkit_root=ROOT)
+
+    assert result["ok"] is True and result["mode"] == "cli_only"
     assert (tmp_path / ".agent-toolkit" / "CLI_ONLY.md").is_file()
-    assert (tmp_path / "AGENTS.md").is_file()
 
 
-def test_install_grok_writes_hooks(tmp_path):
-    result = install_host_hooks("grok-build", tmp_path, toolkit_root=ROOT)
-    assert result["ok"] is True
-    assert (tmp_path / ".grok" / "hooks.json").is_file()
+def test_every_hook_file_is_policy_the_agent_may_not_write():
+    from gate_integrity import HOST_REGISTRATION_FILES, SETTINGS_FILES
+    from path_protection import check_protected_paths
+    from session_state import SessionState
+
+    for path in FILES.values():
+        assert check_protected_paths(SessionState(session_start="x"), "Write", f"/home/ana/shop/{path}", "")[0], path
+        assert check_protected_paths(SessionState(session_start="x"), "Bash", "", f"echo x > {path}")[0], path
+        assert path in HOST_REGISTRATION_FILES + SETTINGS_FILES
+
+
+def test_the_document_says_what_is_enforced_where():
+    text = (ROOT / "docs" / "other-llms.md").read_text()
+
+    assert "## What pilot-assist enforces on each tool" in text
+    table = text.split("## What pilot-assist enforces on each tool")[1].split("\n## ")[0]
+    for name in ("Claude Code", "Cursor", "Codex", "Grok", "Windsurf", "Gemini"):
+        assert name in table
+    assert re.search(r"not (?:been )?tried", table), "it must say that no real tool was run"
+    assert set(SUPPORTED_TOOLS) == {"claude-code", *FILES}

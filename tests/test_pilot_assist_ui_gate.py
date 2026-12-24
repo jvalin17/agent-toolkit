@@ -309,19 +309,16 @@ class TestInfrastructureBasics:
     def test_sound_code_is_left_alone(self, path, line):
         assert code_check.check_line(path, line) == []
 
-    def test_endpoints_added_get_a_reminder_that_blocks_nothing(self, project):
+    def test_endpoints_added_are_counted_for_the_app_check(self, project):
         (project / "api.py").write_text(
             'from flask import Flask\n\napp = Flask(__name__)\n\n\n@app.route("/score", methods=["POST"])\ndef score():\n    return {"score": 72}\n'
             '\n\n@app.get("/health")\ndef health():\n    return {"ok": True}\n'
         )
 
-        blocking, notes = ui_gate.checked_at_precommit(project)
+        assert ui_gate.endpoints_added(project) == {"api.py": 2}
+        assert ui_gate.checked_at_precommit(project) == ([], [])
 
-        assert blocking == []
-        assert notes[0].startswith("INFRA (non-blocking): this run adds 2 endpoints — api.py (2). A script cannot show")
-        assert "one without a login" in notes[0]
-
-    def test_no_endpoint_no_reminder(self, project):
+    def test_no_control_and_no_endpoint_is_nothing_to_say(self, project):
         (project / "score.py").write_text("def score(answers):\n    return sum(answers)\n")
 
         assert ui_gate.checked_at_precommit(project) == ([], [])

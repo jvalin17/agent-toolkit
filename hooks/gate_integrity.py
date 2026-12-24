@@ -80,11 +80,12 @@ REFLOG_LINE = re.compile(r"^[0-9a-f]+ ([0-9a-f]+) .*> (\d+) [+-]\d{4}\t?(.*)$")
 POLICY_FILES = ("gates.json", ".claude/gates.json")
 # Host settings files. Only the part that registers hooks is hashed, because
 # the host rewrites the rest in normal use (a permission the user approves).
-SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json", ".gemini/settings.json")
 REGISTRATION_KEYS = ("hooks", "disableAllHooks")
 # Other hosts' hook registration files, hashed whole. Relative to project and home.
 HOST_REGISTRATION_FILES = (
-    ".cursor/hooks.json", ".grok/hooks.json", ".windsurf/hooks.json", ".codex/config.toml",
+    ".cursor/hooks.json", ".grok/hooks.json", ".windsurf/hooks.json", ".codex/config.toml", ".codex/hooks.json",
+    ".grok/hooks/agent-toolkit.json", ".devin/hooks.v1.json",
 )
 
 

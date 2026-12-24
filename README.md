@@ -14,12 +14,14 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 
 ### What is enforced, and where
 
-| | Claude Code | Cursor, Codex, Grok | Gemini, Windsurf, others |
+| | Claude Code | Cursor, Codex, Grok, Windsurf, Gemini | Others |
 |---|---|---|---|
 | Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host <name>` | Only through `scripts/atk.py commit` / `push` |
-| Test-first order, protected paths | Hook | Hook | Instructions only |
+| Test-first order, protected paths | Hook | Hook, after the same install | Instructions only |
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
 | Tests and lint at commit time | Re-run by the toolkit | Re-run by the toolkit | Re-run by the toolkit |
+
+The hook files for the tools other than Claude Code follow each tool's documentation and have not been tried in the tools themselves ([what each one enforces](docs/other-llms.md#what-pilot-assist-enforces-on-each-tool)).
 
 Two limits. Five of the precommit checks are the agent's own report (instructions addressed, rule violations, README valid, tests meaningful, app verified): the toolkit checks that the report is complete and consistent, not that it is true. And the hooks read command text, so an agent that sets out to get round them can; they stop drift and shortcuts. The backstop against that is signed gates with the key held in CI ([gate-unlock.md](shared/gate-unlock.md)).
 
@@ -46,11 +48,11 @@ claude plugin install agent-toolkit
 claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m toolkit_mcp
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
 
-# Cursor / Codex / Grok (structural hooks)
+# Cursor / Codex / Grok / Windsurf / Gemini (hooks added to the project)
 ./install.sh --host cursor --project /path/to/your-app
 
-# Gemini / Windsurf (no hooks: commits are gated only through atk)
-./install.sh --host gemini --project /path/to/your-app
+# Any other tool (no hooks: commits are gated only through atk)
+./install.sh --host default --project /path/to/your-app
 python3 scripts/atk.py --project /path/to/your-app commit -m "message"
 
 # What is installed, what is enforced in a project, what to fix
@@ -98,7 +100,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 | `/requirements` | Specs (front if missing) |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
-| `/learning` | Learning mode of a pilot-assist build: explains each method that was built, where, why and which tests cover it; a script does the reading; off unless asked for |
+| `/learning` | Learning mode of a pilot-assist build: explains each method that was built, where, why and which tests cover it; a script does the reading; on unless you type `learning=off` |
 | `/exam` | Optional end-to-end exam for a pilot-assist build, in any language: written new by a separate agent at each precommit, checked for rigging, run once, never kept |
 | `/implementation` | TDD build |
 | `/debug_tool` | Hypothesis debug on failure |
@@ -116,7 +118,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 
 | Tool | Purpose |
 |------|---------|
-| `select_agent` | Model for task type (haiku/sonnet/opus) |
+| `select_agent` | Model for a task type; `roles/models.json` says which model each tier is |
 | `build_plan` | Orchestration plan (+ host, pull_policy) |
 | `plan_to_text` | Plan as injectable context |
 | `get_role_context` | Detect roles + context |

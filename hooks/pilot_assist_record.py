@@ -34,6 +34,8 @@ MAX_FIELD_CHARS = 300
 
 # `/pilot-assist <task>` as the user types it, with or without the plugin prefix.
 INVOCATION = re.compile(r"^\s*/(?:agent-toolkit:)?pilot-assist(?![\w-])[ \t]*(.*)", re.DOTALL)
+# `learning=off` anywhere in what the user typed: a choice about the run, not part of the task.
+LEARNING_WORD = re.compile(r"[\s,;]*(?<![\w-])learning\s*=\s*(on|off)\b[,;]?", re.IGNORECASE)
 ENDED_BY_USER = "the user ended it"
 STOP_WORDS = frozenset({"stop", "end", "abandon"})
 # `resume`, alone or followed by a colon and instructions: carry on with the run, never a task of its own.
@@ -90,7 +92,15 @@ def _clip(value: object) -> str:
 def invoked_task(prompt: str) -> Optional[str]:
     """The task when this prompt invokes /pilot-assist ("" when none is given); None when it does not."""
     match = INVOCATION.match(prompt or "")
-    return _clip(match.group(1)) if match else None
+    return _clip(LEARNING_WORD.sub("", match.group(1))) if match else None
+
+
+def _note_learning(project_dir: Path, prompt: str) -> None:
+    """Keep the user's own `learning=on` or `learning=off` with the run. Only a typed prompt can say it."""
+    said = LEARNING_WORD.findall(prompt)
+    run = _read_run(project_dir)
+    if said and run and run.get("status") == STATUS_OPEN:
+        _write_run(project_dir, {**run, "learning": said[-1].lower()})
 
 
 def is_test_command(command: str, configured: str = "") -> bool:
@@ -264,6 +274,7 @@ def handle_prompt(project_dir: Path, prompt: str) -> None:
             start_run(project_dir, "", source="prompt")
     else:
         start_run(project_dir, task, source="prompt")
+    _note_learning(project_dir, prompt)
 
 
 def close_run(project_dir: Path, reason: str) -> bool:
@@ -396,12 +407,7 @@ def record_suite(project_dir: Path, passed: bool, summary: str = "") -> bool:
     return record(project_dir, "suite", passed=bool(passed), summary=summary)
 
 
-def read_record(project_dir: Path, current_run_only: bool = True) -> List[dict]:
-    """The record's entries, oldest first. Unreadable lines are left out."""
-    try:
-        lines = (Path(project_dir) / RECORD_RELATIVE).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
+def _parsed(lines: List[str]) -> List[dict]:
     entries = []
     for line in lines:
         try:
@@ -410,10 +416,32 @@ def read_record(project_dir: Path, current_run_only: bool = True) -> List[dict]:
             continue
         if isinstance(entry, dict) and isinstance(entry.get("event"), str):
             entries.append(entry)
+    return entries
+
+
+def read_record(project_dir: Path, current_run_only: bool = True) -> List[dict]:
+    """The record's entries, oldest first. Unreadable lines are left out."""
+    try:
+        lines = (Path(project_dir) / RECORD_RELATIVE).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    entries = _parsed(lines)
     if current_run_only:
         starts = [index for index, entry in enumerate(entries) if entry["event"] == "run_started"]
         entries = entries[starts[-1]:] if starts else []
     return entries
+
+
+def read_previous_record(project_dir: Path, task: str) -> List[dict]:
+    """The last run's entries when it was the same task: a run opened again after a silence carries on from them."""
+    path = Path(project_dir) / PREVIOUS_RECORD_RELATIVE
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    entries = _parsed(lines)
+    started = [entry for entry in entries if entry["event"] == "run_started"]
+    return entries if task and started and started[-1].get("task") == task else []
 
 
 def _unique(values: List[str]) -> List[str]:

@@ -102,7 +102,7 @@ def project(tmp_path, monkeypatch):
     (root / "src").mkdir(parents=True)
     (root / "tests").mkdir()
     (root / "gates.json").write_text(json.dumps(
-        {"gate_mode": "legacy", "mode": "guarded", "test_command": "true", "lint_command": "true"}))
+        {"gate_mode": "legacy", "mode": "guarded", "test_command": "true", "lint_command": "true", "pilot_assist_learning": False}))
     (root / ".gitignore").write_text(".session/\n.gates/\n.scratch/\nreports/\n")
     (root / "src" / "invoices.py").write_text("def export_csv(rows):\n    return ''\n")
     _git(root, "init", "-q")

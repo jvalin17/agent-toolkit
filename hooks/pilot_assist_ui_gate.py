@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The UI precision gate of /pilot-assist, and the infrastructure basics a script can only remind of.
+"""The UI precision gate of /pilot-assist, and the count of endpoints a run adds.
 
 **UI.** A button that "works" is not a requirement. When a run adds buttons,
 links or form controls, the requirements must say for each one what it does
@@ -15,11 +15,8 @@ Precommit blocks when controls were added and the table is missing, a row
 leaves "does" or "must not" empty, or a row names no requirement on the list
 (the requirement's tagged test is what proves the control works).
 
-**Infrastructure.** Hardcoded secrets, injection, plain http and personal
-data in logs are found by the code check. Whether a service stays up and
-whether its endpoints refuse a visitor who is not logged in can only be
-shown by running it, so when a run adds endpoints precommit says so in a
-note and asks for a test or an exam workflow for each.
+**Endpoints.** How many a run adds, and where, for the app check
+(``pilot_assist_app_check.py``), which starts the app and asks them.
 
 A script, any language, no model. Standard library only.
 """
@@ -270,14 +267,6 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
     if not run_is_going(project_dir):
         return [], []
     notes: List[str] = []
-    endpoints = endpoints_added(project_dir)
-    if endpoints:
-        where = ", ".join(f"{name} ({count})" for name, count in list(endpoints.items())[:MAX_LISTED])
-        notes.append(
-            f"INFRA (non-blocking): this run adds {sum(endpoints.values())} endpoints — {where}. A script cannot show that the service "
-            "stays up or that an endpoint refuses a visitor who is not logged in: cover each with a test (or an exam workflow) that "
-            "sends a simple request and one without a login, and tell the user which endpoints are open to everyone"
-        )
     if code_check._config(project_dir).get(CONFIG_SWITCH) is False:
         return [], notes + [f'UI GATE (non-blocking): switched off for this project ("{CONFIG_SWITCH}": false in gates.json)']
     controls = controls_added(project_dir)

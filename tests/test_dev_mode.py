@@ -42,6 +42,7 @@ PYTHON_HOOKS = {
         "hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": "implementation"},
     },
     "hooks/route_to_skill.py": {"hook_event_name": "UserPromptSubmit", "prompt": "fix the broken invoice total"},
+    "hooks/host_hook.py": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "cat ~/.agent-toolkit/flag.key"}},
     "hooks/canary_check.py": {"hook_event_name": "Stop"},
     "hooks/deferral_detect.py": {"hook_event_name": "Stop"},
     SESSION_START_HOOK: {"hook_event_name": "SessionStart", "source": "startup"},

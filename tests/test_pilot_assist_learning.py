@@ -70,13 +70,12 @@ def _note(project, **change):
 
 
 class TestTheSetting:
-    def test_it_is_off_unless_the_run_or_the_project_asks_for_it(self, project):
-        assert learning.is_on(project) is True
-        state = project / ".scratch" / "pilot-assist" / "state.json"
-        state.write_text(state.read_text().replace('"learning": "on", ', ""))
-        assert learning.is_on(project) is False
-        (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": True}))
-        assert learning.is_on(project) is True
+    def test_switched_off_for_the_project_precommit_asks_for_no_notes(self, project):
+        assert learning.precommit_reasons(project)[0] != []
+
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": False}))
+
+        assert learning.precommit_reasons(project) == ([], [])
 
     @pytest.mark.parametrize("written", ['"off"', '"enabled"', "false"])
     def test_the_agents_own_file_cannot_switch_it_off_against_the_projects_setting(self, project, written):

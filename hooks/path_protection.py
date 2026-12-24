@@ -96,13 +96,14 @@ CONFIG_FILE_PATTERNS = (
     re.compile(r"(^|/)gates\.json$"),
     re.compile(r"(^|/)\.claude/settings(\.local)?\.json$"),
     re.compile(r"(^|/)\.(cursor|grok|windsurf)/hooks\.json$"),
-    re.compile(r"(^|/)\.codex/config\.toml$"),
+    re.compile(r"(^|/)\.codex/(config\.toml|hooks\.json)$"),
+    re.compile(r"(^|/)(\.grok/hooks/[^/]+\.json|\.devin/hooks\.v1\.json|\.gemini/settings\.json)$"),
     re.compile(r"(^|/)\.agent-toolkit(/|$)"),
 )
 # Toolkit sources that merely look like policy files (templates, reference copies).
 CONFIG_FILE_EXEMPT = re.compile(r"(^|/)(templates|hooks)/(gates|hooks)\.json$")
 CONFIG_BASH_REF = re.compile(
-    r"(^|[\s/'\"=]|(?<=\s-o))(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/config\.toml|\.agent-toolkit(?![\w.-]))"
+    r"(^|[\s/'\"=]|(?<=\s-o))(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/(config\.toml|hooks\.json)|\.grok/hooks/[\w.-]+\.json|\.devin/hooks\.v1\.json|\.gemini/settings\.json|\.agent-toolkit(?![\w.-]))"
 )
 CONFIG_MESSAGE = (
     "G-CONFIG-1: {name} is enforcement policy and is hook-managed: the agent may read it, "
@@ -209,6 +210,15 @@ EXAM_USER_MESSAGE = (
     "Only the user may end a pilot-assist run. "
     "What to do: stop and tell the user what was reported and what you tried. "
     "If they agree, they run the command themselves."
+)
+
+# What the agent decided without asking (hooks/pilot_assist_decisions.py). It is the
+# user's view of those choices, so only the script writes it.
+DECISION_LOG_FOLDER = "pilot-assist-logs"
+DECISION_LOG_NAME = "decisions.md"
+DECISION_LOG_MESSAGE = (
+    "The decision log is written by the toolkit's script, so that the user can trust it. What to do: to log a decision, run "
+    "`atk.py pilot-assist decide --decision \"...\" --reason \"...\"`; to correct an earlier one, log the new decision and say what it replaces."
 )
 
 # --- The toolkit's home folder under another spelling ---------------------------------------
@@ -478,6 +488,33 @@ def _is_config_file(file_path: str) -> bool:
     return any(p.search(file_path) for p in CONFIG_FILE_PATTERNS)
 
 
+def _decision_log() -> Optional[Path]:
+    """Where this project's pilot-assist decision log is; None when it is switched off."""
+    from pilot_assist_decisions import log_path
+
+    return log_path(Path.cwd())[0]
+
+
+def _is_decision_log(file_path: str) -> bool:
+    if file_path.rsplit("/", 1)[-1].lower() != DECISION_LOG_NAME:
+        return False
+    log = _decision_log()
+    return log is not None and Path(file_path).resolve() == log
+
+
+def _names_decision_log(command: str) -> bool:
+    """True when the command names the log, or the folder made for it, which holds nothing else the agent writes."""
+    if DECISION_LOG_NAME not in command.lower() and DECISION_LOG_FOLDER not in command:
+        return False
+    log = _decision_log()
+    if log is None:
+        return False
+    folder = log.parent.name
+    if re.search(r"(?<![\w.-])" + re.escape(folder) + NAME_ENDS_HERE, command) is None:
+        return False
+    return folder == DECISION_LOG_FOLDER or DECISION_LOG_NAME in command.lower()
+
+
 def _is_secret_file(file_path: str) -> bool:
     return any(p.search(file_path) for p in SECRET_FILE_PATTERNS)
 
@@ -504,6 +541,8 @@ def _check_edit_tool(file_path: str, state: SessionState) -> Optional[str]:
             return spec["message"]
     if state.gate_protect and _is_config_file(file_path):
         return CONFIG_MESSAGE.format(name=file_path.rsplit("/", 1)[-1] or file_path)
+    if _is_decision_log(file_path):
+        return DECISION_LOG_MESSAGE
     return None
 
 
@@ -537,6 +576,8 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
             return spec["message"] + READ_ONLY_HINT
     if state.gate_protect and CONFIG_BASH_REF.search(command) and not read_only:
         return CONFIG_MESSAGE.format(name="that policy file")
+    if not read_only and _names_decision_log(command):
+        return DECISION_LOG_MESSAGE + READ_ONLY_HINT
     if state.gate_protect and _runs_setup_cli(command):
         return SETUP_CLI_MESSAGE
     acts = not read_only or _reads_only_in_name(command)

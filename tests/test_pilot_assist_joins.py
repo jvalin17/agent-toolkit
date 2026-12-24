@@ -54,7 +54,7 @@ def project(tmp_path, monkeypatch):
     (project / "calc.py").write_text("def add(left, right):\n    return left + right\n")
     (project / "tests" / "test_calc.py").write_text("from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n")
     (project / ".gitignore").write_text(".scratch/\n.session/\n.gates/\nreports/\npilot-assist-logs/\n")
-    (project / "gates.json").write_text(json.dumps({"mode": "default", "test_command": "true", "pilot_assist_test_check": False}))
+    (project / "gates.json").write_text(json.dumps({"mode": "default", "test_command": "true", "pilot_assist_test_check": False, "pilot_assist_learning": False}))
     _git(project, "init", "-q")
     _git(project, "add", "-A")
     _git(project, "commit", "-q", "-m", "calculator with add")

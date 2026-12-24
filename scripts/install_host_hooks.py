@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -17,20 +18,37 @@ TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLKIT_ROOT / "hooks"))
 sys.path.insert(0, str(TOOLKIT_ROOT / "scripts"))
 
-from config_generator import (  # noqa: E402
-    GENERATORS,
-    SUPPORTED_TOOLS,
-    collect_toolkit_hooks,
-)
+from config_generator import HOST_DEST, NO_LONGER_USED, host_config_data  # noqa: E402
 from host_config import load_host_config  # noqa: E402
 
+# A hook of this toolkit, from this copy or another, from this version or an earlier one.
+OURS = re.compile(r"/hooks/(?:host_hook|gate_hook|session_monitor|session_init|skill_enforce|skill_passed|tdd_enforce|taxonomy_enforce|gate_cleanup|route_to_skill|deferral_detect)\.py|/update\.sh")
 
-HOST_DEST = {
-    "cursor": ".cursor/hooks.json",
-    "codex-cli": ".codex/config.toml",
-    "grok-build": ".grok/hooks.json",
-    "windsurf": ".windsurf/hooks.json",
-}
+
+def _without_ours(entries: list) -> list:
+    """The user's own hooks of one event."""
+    kept = []
+    for entry in entries:
+        if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
+            theirs = [hook for hook in entry["hooks"] if not (isinstance(hook, dict) and OURS.search(str(hook.get("command", ""))))]
+            if theirs:
+                kept.append({**entry, "hooks": theirs})
+        elif not (isinstance(entry, dict) and OURS.search(str(entry.get("command", "")))):
+            kept.append(entry)
+    return kept
+
+
+def merged(there: dict, ours: dict, whole_file_is_hooks: bool) -> dict:
+    """The file that is there with the toolkit's hooks in it; everything else stays as it is."""
+    events = there if whole_file_is_hooks else there.get("hooks", {})
+    if not isinstance(events, dict) or not all(isinstance(entries, list) for entries in events.values()):
+        raise ValueError("its hooks are not in the form the tool documents")
+    wanted = ours if whole_file_is_hooks else ours["hooks"]
+    result = {event: _without_ours(entries) for event, entries in events.items()}
+    for event, entries in wanted.items():
+        result[event] = result.get(event, []) + entries
+    result = {event: entries for event, entries in result.items() if entries}
+    return result if whole_file_is_hooks else {**ours, **there, "hooks": result}
 
 
 def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKIT_ROOT) -> dict:
@@ -47,7 +65,7 @@ def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKI
             "error": "Use ./install.sh for Claude Code (global ~/.claude)",
         }
 
-    if cfg.get("hooks") == "cli_only" or host == "gemini" or host not in HOST_DEST:
+    if cfg.get("hooks") == "cli_only" or host not in HOST_DEST:
         marker = project_dir / ".agent-toolkit" / "CLI_ONLY.md"
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(
@@ -67,24 +85,30 @@ def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKI
         written.extend(rules.get("written") or [])
         return {"ok": True, "host": host, "mode": "cli_only", "written": written}
 
-    if host not in SUPPORTED_TOOLS or host not in GENERATORS:
-        return {"ok": False, "error": f"unsupported host: {host}"}
-
-    hooks = collect_toolkit_hooks(toolkit_root)
-    content = GENERATORS[host](hooks, toolkit_root)
-    if str(toolkit_root) not in content:
-        return {"ok": False, "error": "generated hooks missing absolute toolkit path"}
-
     dest = project_dir / HOST_DEST[host]
+    try:
+        there = json.loads(dest.read_text(encoding="utf-8")) if dest.is_file() else {}
+        if not isinstance(there, dict):
+            raise ValueError("it is not a JSON object")
+        data = merged(there, host_config_data(host, toolkit_root), whole_file_is_hooks=host == "windsurf")
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": f"{HOST_DEST[host]} is there and cannot be added to ({exc}). It was left as it is; correct it and run this again."}
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(content, encoding="utf-8")
+    dest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     written.append(str(dest))
 
     from generate_project_rules import generate_for_project
 
     rules = generate_for_project(project_dir, host_id=host, toolkit_root=toolkit_root)
     written.extend(rules.get("written") or [])
-    return {"ok": True, "host": host, "mode": "structural", "written": written, "config": cfg.get("id")}
+    result = {"ok": True, "host": host, "mode": "structural", "written": written, "config": cfg.get("id")}
+    old = NO_LONGER_USED.get(host)
+    try:
+        if old and OURS.search((project_dir / old).read_text(encoding="utf-8", errors="replace")):
+            result["no_longer_used"] = [old]  # written by an earlier version; the user may have settings of their own in it
+    except OSError:
+        pass
+    return result
 
 
 def main(argv=None) -> int:

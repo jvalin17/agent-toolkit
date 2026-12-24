@@ -529,7 +529,8 @@ def main() -> int:
     session_dir = project_dir / ".session"
 
     # 0. Pull + sync toolkit (session load)
-    run_toolkit_update()
+    if event.get("asked_by") != "host_hook":  # the update links into ~/.claude, which is Claude Code's
+        run_toolkit_update()
 
     # 1. Load config from gates.json
     session_config = load_session_config(project_dir)

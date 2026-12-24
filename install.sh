@@ -206,13 +206,16 @@ case "$DETECTED_AGENT" in
         SETTINGS_FILE=".cursor/hooks.json"
         ;;
     codex-cli)
-        SETTINGS_FILE=".codex/config.toml"
+        SETTINGS_FILE=".codex/hooks.json"
         ;;
     grok-build)
-        SETTINGS_FILE=".grok/hooks.json"
+        SETTINGS_FILE=".grok/hooks/agent-toolkit.json"
         ;;
     windsurf)
-        SETTINGS_FILE=".windsurf/hooks.json"
+        SETTINGS_FILE=".devin/hooks.v1.json"
+        ;;
+    gemini)
+        SETTINGS_FILE=".gemini/settings.json"
         ;;
 esac
 
@@ -222,19 +225,15 @@ echo "Setting up hooks..."
 
 HOOKS_SRC="$SCRIPT_DIR/hooks"
 
-# For non-Claude tools, use config_generator.py
+# Every other tool: one hook file in the project, added to what is there
 install_non_claude_hooks() {
     local tool="$1"
     local dest="$2"
-    local dest_dir
-    dest_dir="$(dirname "$dest")"
-    mkdir -p "$dest_dir"
 
-    python3 "$SCRIPT_DIR/scripts/config_generator.py" --tool "$tool" --output "$dest_dir" 2>/dev/null
-    if [ $? -eq 0 ]; then
+    if python3 "$SCRIPT_DIR/scripts/install_host_hooks.py" --host "$tool" --project . --toolkit "$SCRIPT_DIR"; then
         echo "  [installed] hooks for $tool → $dest"
     else
-        echo "  [error] failed to generate hooks for $tool"
+        echo "  [error] no hooks installed for $tool"
     fi
 }
 
@@ -647,7 +646,7 @@ HOOKEOF
 
 # Install hooks based on detected tool
 if [ "$DETECTED_AGENT" != "claude-code" ]; then
-    # Non-Claude tools: generate config with config_generator.py
+    # Every other tool: scripts/install_host_hooks.py
     if command -v python3 &> /dev/null; then
         install_non_claude_hooks "$DETECTED_AGENT" "$SETTINGS_FILE"
     else

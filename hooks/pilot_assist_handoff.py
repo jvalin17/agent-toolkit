@@ -71,9 +71,9 @@ def _bullets(rows: List[str]) -> List[str]:
 
 
 def compose(project_dir: Path, session: int = 1, stop_reason: str = "") -> str:
-    from pilot_assist_state import current_step, read_state
+    from pilot_assist_state import UNPROVEN, checked_state, current_step
 
-    state = read_state(project_dir) or {}
+    state = checked_state(project_dir) or {}
     run = work_record._read_run(project_dir) or {}
     events = work_record.read_record(project_dir)
     clip = work_record._clip
@@ -97,16 +97,20 @@ def compose(project_dir: Path, session: int = 1, stop_reason: str = "") -> str:
     if stop_reason:
         lines += ["", f"The last session stopped: {clip(stop_reason)}"]
 
-    done, left = [], []
+    done, left, doubtful = [], [], []
     for step in steps:
         name, status = clip(step.get("name", "?")), step.get("status")
         if status == "done":
             done.append(name)
         elif status == "skipped":
             done.append(f"{name} (skipped: {clip(step.get('reason') or 'no reason given')})")
+        elif step.get(UNPROVEN) and is_complete:
+            doubtful.append(name)
         else:
-            left.append(name)
+            left.append(f"{name} (was marked done, but nothing shows it ran)" if step.get(UNPROVEN) else name)
     lines += ["", "## Done", "", *_bullets(done)]
+    if doubtful:
+        lines += ["", f"Marked done, but nothing shows they ran: {', '.join(doubtful)}"]
     lines += ["", "## Next", "", *([f"- {name}" for name in left] or ["- nothing" if steps else "- write the plan"])]
 
     commits = [f"{str(entry.get('commit', ''))[:7]} {clip(entry.get('subject', ''))}".strip() for entry in events if entry["event"] == "commit"]

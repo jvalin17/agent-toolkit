@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import model_tiers  # noqa: E402
 import url_guard  # noqa: E402
 
 try:
@@ -275,19 +276,11 @@ def _parse_role_frontmatter(role_path: Path) -> Dict[str, Any]:
     return result
 
 
-MODEL_MAP = {
-    "sonnet": "claude-sonnet-4-6",
-    "opus": "claude-opus-4-6",
-    "haiku": "claude-haiku-4-5-20251001",
-    "fable": "claude-fable-5",
-}
-
-
-def call_llm(prompt: str, max_tokens: int = 4000, model: str = "sonnet") -> str:
+def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
     """Call Anthropic Messages API via httpx. No SDK dependency.
 
     Requires ANTHROPIC_API_KEY environment variable.
-    Model shortcuts: 'sonnet', 'opus', 'haiku' or full model ID.
+    model: a tier (cheap, mid, expensive, highest), a name in roles/models.json, or a full model ID.
     """
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not api_key:
@@ -299,7 +292,7 @@ def call_llm(prompt: str, max_tokens: int = 4000, model: str = "sonnet") -> str:
     if httpx is None:
         raise ImportError("httpx is required: pip install httpx")
 
-    model_id = MODEL_MAP.get(model, model)
+    model_id = model_tiers.model_id(model)
 
     response = httpx.post(
         "https://api.anthropic.com/v1/messages",
@@ -538,8 +531,8 @@ What tradeoffs did they make? Document both sides — let the reviewer decide.
 Format: DECISION → OPTION A (what they chose) vs OPTION B (alternative) → WHY
 """
 
-    # Sonnet for studying — extraction doesn't need flagship reasoning
-    study_model = os.environ.get("LEARN_STUDY_MODEL", "sonnet")
+    # The middle tier for studying — extraction doesn't need flagship reasoning
+    study_model = os.environ.get("LEARN_STUDY_MODEL", "mid")
     response = call_llm(prompt, max_tokens=4000, model=study_model)
 
     return Knowledge(
@@ -673,7 +666,7 @@ OUTPUT FORMAT:
 [Conflicting approaches found — reviewer should decide which to adopt]
 """
 
-    synth_model = os.environ.get("LEARN_SYNTH_MODEL", "fable")
+    synth_model = os.environ.get("LEARN_SYNTH_MODEL", "highest")
     synthesis = call_llm(prompt, max_tokens=4000, model=synth_model)
 
     output_path = knowledge_dir / "_synthesis.md"
@@ -746,7 +739,7 @@ INPUT:
 Output the filtered version. Keep the same structure, just clean the content.
 """
 
-    filter_model = os.environ.get("LEARN_FILTER_MODEL", "fable")
+    filter_model = os.environ.get("LEARN_FILTER_MODEL", "highest")
     filtered = call_llm(prompt, max_tokens=4000, model=filter_model)
 
     output_path = roles_dir / role_name / "knowledge" / "_synthesis_filtered.md"

@@ -74,7 +74,7 @@ SETTINGS = [
         "key": "model",
         "label": "Model",
         "description": "Which LLM to use. 'auto' = whatever the tool defaults to",
-        "example": "claude-opus, claude-sonnet, gpt-4o, gemini-2.5-pro, or any string",
+        "example": "any model name your tool accepts",
         "type": "str",
         "options": None,
     },

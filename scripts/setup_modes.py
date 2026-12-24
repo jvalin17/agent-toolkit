@@ -8,7 +8,7 @@ points, with full customization of every setting.
 Usage:
     python3 scripts/setup_modes.py                    # interactive wizard
     python3 scripts/setup_modes.py --quick             # preset, no questions
-    python3 scripts/setup_modes.py --tdd off --model sonnet  # individual flags
+    python3 scripts/setup_modes.py --tdd off --model NAME  # individual flags
     python3 scripts/setup_modes.py --status            # show current config
 """
 
@@ -146,7 +146,7 @@ def parse_args(argv=None):
             "  agent-toolkit-setup --guarded           # production mode\n"
             "  agent-toolkit-setup --lockdown          # full review mode\n"
             "  agent-toolkit-setup --tdd off           # toggle single setting\n"
-            "  agent-toolkit-setup --model sonnet      # set model\n"
+            "  agent-toolkit-setup --model NAME      # set model\n"
             "  agent-toolkit-setup --continue on            # restart when context runs out\n"
             "  agent-toolkit-setup --report-protect off  # allow agent report writes (not recommended)\n"
             "  agent-toolkit-setup --lint-command \"ruff check .\"  # command the lint gate runs\n"
@@ -166,7 +166,7 @@ def parse_args(argv=None):
     parser.add_argument("--skill-routing", choices=["on", "off"], default=None, help="Auto skill routing")
     parser.add_argument("--continue-mode", choices=["on", "off"], default=None, help="Auto-restart sessions")
     parser.add_argument("--time-limit", type=int, default=None, help="Session time limit in minutes (0=none)")
-    parser.add_argument("--model", type=str, default=None, help="LLM model (auto/claude-opus/gpt-4o/...)")
+    parser.add_argument("--model", type=str, default=None, help="LLM model: auto, or any name your tool accepts")
     parser.add_argument("--eval-threshold", type=int, default=None, help="Minimum eval score (0-100)")
     parser.add_argument("--gate-protect", choices=["on", "off"], default=None, help="Block agent from writing gate files directly")
     parser.add_argument("--report-protect", choices=["on", "off"], default=None, help="Block agent from writing reports/ directly")

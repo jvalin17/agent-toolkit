@@ -9,7 +9,7 @@ Public design documentation for Agent Toolkit — how skills, hooks, gates, and 
 | [**System overview**](system-overview.md) | Anyone new to the toolkit | End-to-end flow: skills → hooks → gates → reports |
 | [**Daily workflow**](workflow.md) | Day-to-day users | Commit, push, finalize, gate profiles |
 | [**Install & updates**](install-and-updates.md) | Claude Code users | First setup, auto-sync, manual refresh |
-| [**Other LLMs**](other-llms.md) | Cursor, GPT, Gemini, etc. | Project rules without hooks |
+| [**Other LLMs**](other-llms.md) | Cursor, GPT, Gemini, etc. | Hooks, project rules and what is enforced on each |
 | [**Skills reference**](skills.md) | All users | All 14 skills and gated skills |
 | [**Configuration**](configuration.md) | Project admins | `gates.json`, presets, signed mode |
 | [**Gate unlock**](../shared/gate-unlock.md) | Teams adopting gates | Legacy vs signed, rare options |

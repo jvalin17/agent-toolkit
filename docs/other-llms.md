@@ -2,19 +2,19 @@
 
 Agent Toolkit aims for **Claude-level foolproofness** on every host:
 
-- **Structural hooks** where the host supports them (Cursor, Codex, Grok) — after `install_host_hooks`
-- **`atk` CLI** where hooks are missing (Gemini, Windsurf) or as a belt-and-suspenders backup
+- **Hooks** on Cursor, Codex, Grok, Windsurf (Devin Desktop) and Gemini, after `install.sh --host`: one script, `hooks/host_hook.py`, puts the toolkit's checks behind each tool's own hook events
+- **`atk` CLI** for any other tool, and as a backup on all of them
 
 Orchestrator detects the host → `hosts/<id>.json` → short bootstrap. Skills are stubs; depth is pulled.
 
 ## What works where
 
-| Capability | Claude Code | Cursor / Codex / Grok | Gemini / Windsurf |
+| Capability | Claude Code | Cursor / Codex / Grok / Windsurf / Gemini | Any other tool |
 |------------|-------------|------------------------|--------|
 | Short rules | Yes | Yes | Yes |
 | Pull skill/module | MCP + Skill | MCP / CLI | MCP / CLI |
 | Block bad commit | Hooks | Hooks after install | **`atk commit` required** |
-| TDD / path protect | Hooks | Hooks (normalized via `hook_io`) | Prompt + `atk` |
+| TDD / path protect | Hooks | Hooks after install | Prompt + `atk` |
 | Skill stamps | Skill hook (`hook_skill_passed`) | `stamp_skill` MCP / CLI (`cli_stamp`) | `stamp_skill` CLI (`cli_stamp`) |
 | Corrupt `gates.json` | Blocks commit/push | Blocks commit/push | `atk` refuses |
 
@@ -31,9 +31,30 @@ python3 /path/to/agent-toolkit/scripts/toolkit_pull.py stamp_skill reviewer --pr
 
 The name must be a real skill (`skills/<name>/SKILL.md`); path separators and `..` are rejected. Stamps are JSON (`skill`, `timestamp`, `source`) on every host, so the stale-precommit check works the same everywhere.
 
+## What pilot-assist enforces on each tool
+
+The hook files follow each tool's documentation as read on 2026-12-24. They have not been tried in the tools themselves; the tests feed the script the events the documentation describes. After installing, ask the agent to commit without `/precommit`: it must be refused.
+
+| | Claude Code | Cursor | Codex | Grok | Windsurf (Devin Desktop) | Gemini |
+|---|---|---|---|---|---|---|
+| Hook file in the project | `~/.claude/settings.json` | `.cursor/hooks.json` | `.codex/hooks.json` | `.grok/hooks/agent-toolkit.json` | `.devin/hooks.v1.json` | `.gemini/settings.json` |
+| You must first | – | trust the workspace | trust the hooks (`/hooks`) | trust the hooks (`/hooks-trust`) | leave Restricted Mode | accept the warning about new hooks |
+| Commit and push refused without their gates | yes | yes | yes | yes | yes | yes |
+| Protected files, test first | yes | yes | yes | yes | yes | yes |
+| `/pilot-assist` opens the record; edits, test runs and commits are recorded; `HANDOFF.md` is written | yes | yes | yes | yes | yes | yes |
+| Everything precommit checks (requirements, code, app, tests, exam) | yes | yes | yes | yes | yes | yes |
+| A continued run is told where it stood | by the hook | at the start of a session only | by the hook | **no**: Grok reads nothing from a hook but a refusal | by the hook | by the hook |
+| Skills recorded without the agent's help | yes | **no**: the agent stamps them | **no** | **no** | **no** | **no** |
+| Model of a spawned agent checked | yes | **no** | **no** | **no** | **no** | **no** |
+| A hook that crashes or hangs | refuses | refuses | the script refuses; if the script itself cannot start, the call goes through | refuses | as Codex | as Codex |
+
+Where the table says no, the skill's text asks the agent to do it and nothing checks that it did. Before the hooks are installed or trusted, nothing in the first rows is enforced, except on commits made through `atk`.
+
+Where the forms come from: [Cursor](https://cursor.com/docs/hooks), [Codex](https://developers.openai.com/codex/hooks), [Grok](https://docs.x.ai/build/features/hooks), [Windsurf](https://docs.windsurf.com/windsurf/cascade/hooks), [Gemini](https://geminicli.com/docs/hooks/reference/).
+
 ## Foolproof setup
 
-### Cursor / Codex / Grok
+### Cursor / Codex / Grok / Windsurf / Gemini
 
 ```bash
 # From your project root — writes hooks + short AGENTS.md
@@ -41,16 +62,16 @@ The name must be a real skill (`skills/<name>/SKILL.md`); path separators and `.
 # or: python3 /path/to/agent-toolkit/scripts/install_host_hooks.py --host cursor --project .
 ```
 
-Hosts: `cursor`, `codex-cli`, `grok-build`.
+Hosts: `cursor`, `codex-cli`, `grok-build`, `windsurf`, `gemini`.
 
-Hooks call the same Python as Claude (`gate_hook`, `tdd_enforce`, …) with **stdin normalized** so camelCase / Shell / turn_id payloads still block.
+The toolkit's hooks are added to the hook file that is there; your own hooks and settings stay. A file an earlier version wrote and the tool does not read is named under `no_longer_used`, for you to delete.
 
-### Gemini / Windsurf (CLI-only)
+### Any other tool (CLI-only)
 
-These hosts get no hooks from the toolkit (`hosts/gemini.json` and `hosts/windsurf.json` say `"hooks": "cli_only"`). Nothing stops a plain `git commit`; the gate applies only to commits made through `atk`. Use `--host windsurf` for Windsurf.
+Nothing stops a plain `git commit` there; the gate applies only to commits made through `atk`.
 
 ```bash
-/path/to/agent-toolkit/install.sh --host gemini --project .
+/path/to/agent-toolkit/install.sh --host default --project .
 # Creates AGENTS.md + .agent-toolkit/CLI_ONLY.md
 
 # Always commit through atk:
@@ -83,8 +104,8 @@ python3 /path/to/agent-toolkit/scripts/toolkit_pull.py stamp_skill precommit --p
 ## Extending a new LLM
 
 1. `hosts/<id>.json` + `rules/hosts/<id>.md`
-2. Detect signal in `agent_detect.py` + normalizer in `stdin_adapter.py` if hooks exist
-3. Fixture in `tests/test_multihost_gates.py`
+2. If it has hooks: its events in `hooks/host_hook.py`, its file in `scripts/config_generator.py` (`HOST_DEST`, `HOST_EVENTS`)
+3. Its events in `tests/test_host_hook.py`
 4. Document structural vs `atk` in this file
 
 ## Keeping rules up to date

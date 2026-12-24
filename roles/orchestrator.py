@@ -26,19 +26,17 @@ from typing import Any, Dict, List, Optional
 
 ROLES_DIR = Path(__file__).resolve().parent
 
-# Import taxonomy for model selection
-try:
-    from agent_taxonomy import select_agent, MODEL_IDS
-except ImportError:
-    select_agent = None  # type: ignore
-    MODEL_IDS = {"haiku": "haiku", "sonnet": "sonnet", "opus": "opus", "fable": "fable"}
+sys.path.insert(0, str(ROLES_DIR))
+import model_tiers  # noqa: E402
 
-MODEL_MAP = {
-    "cheap": "haiku",
-    "mid": "sonnet",
-    "expensive": "opus",
-    "review": "opus",  # quality reviews always use expensive models
-}
+STEP_TIERS = {"review": "expensive"}  # a review that judges quality never runs on a cheap model
+
+
+def _model_for(step: Dict[str, Any]) -> str:
+    tier = step.get("model_tier", "mid")
+    tier = STEP_TIERS.get(tier, tier)
+    return model_tiers.name(tier) if tier in model_tiers.TIERS else tier
+
 
 # Evaluation types: mechanical checks vs quality reviews
 # Mechanical: lint, format, test-run, snapshot — cheap model fine
@@ -376,7 +374,7 @@ def build_orchestration_plan(
         steps.append({
             "type": "skill",
             "skill": "debug_tool",
-            "description": f"Diagnose and fix bug (hypothesis-driven, layered elimination)",
+            "description": "Diagnose and fix bug (hypothesis-driven, layered elimination)",
             "model_tier": "expensive",
         })
 
@@ -506,7 +504,7 @@ def build_orchestration_plan(
 
 
 def _compact_step(number: int, step: Dict[str, Any], primary: str) -> str:
-    model = MODEL_MAP.get(step.get("model_tier", "mid"), step.get("model_tier", "sonnet"))
+    model = _model_for(step)
     if step.get("type") == "skill":
         line = f"{number}. /{step['skill']} — {step['description']}"
     else:
@@ -532,7 +530,7 @@ def _compact_plan(plan: Dict[str, Any], roles_dir: Optional[Path]) -> str:
     lines += [_compact_step(number, step, plan["primary"]) for number, step in enumerate(plan["steps"], 1)]
     lines.append(
         f"Before a build or refactor step, read that role's checklist: {roles_dir}/<role>/role.md. "
-        "A review that judges quality uses opus, never haiku."
+        f"A review that judges quality uses {model_tiers.name('expensive')}, never {model_tiers.name('cheap')}."
     )
     return "\n".join(lines)
 
@@ -577,7 +575,7 @@ def plan_to_context(
                 checklists[role] = _extract_role_checklist(role, roles_dir)
 
     for i, step in enumerate(plan["steps"], 1):
-        model = MODEL_MAP.get(step.get("model_tier", "mid"), step.get("model_tier", "sonnet"))
+        model = _model_for(step)
         is_parallel = step.get("parallel", False)
 
         if step.get("type") == "skill":
@@ -601,7 +599,7 @@ def plan_to_context(
                     lines.append(f"    → Agent(model={model}): \"Review as {role} role. Check {role} quality checks against the code. Return structured findings.\"")
                 lines.append(f"  Wait for ALL agents to complete before proceeding to Step {i + 1}.")
             else:
-                lines.append(f"  Execution: sequential")
+                lines.append("  Execution: sequential")
         else:
             step_role = step.get("role", plan["primary"])
             lines.append(f"Step {i}: [{step['type'].upper()}] {step['description']}")
@@ -614,11 +612,11 @@ def plan_to_context(
                 if cl["anti_patterns"] or cl["quality_checks"]:
                     lines.append(f"  PRE-FLIGHT CHECKLIST ({step_role}):")
                     if cl["anti_patterns"]:
-                        lines.append(f"    MUST NOT (anti-patterns — if your code matches any, redesign):")
+                        lines.append("    MUST NOT (anti-patterns — if your code matches any, redesign):")
                         for ap in cl["anti_patterns"]:
                             lines.append(f"      ✗ {ap}")
                     if cl["quality_checks"]:
-                        lines.append(f"    MUST (quality checks — verify each before moving on):")
+                        lines.append("    MUST (quality checks — verify each before moving on):")
                         for qc in cl["quality_checks"]:
                             lines.append(f"      ✓ {qc}")
 
@@ -628,9 +626,12 @@ def plan_to_context(
     lines.append("For PARALLEL steps: use the Agent tool to spawn multiple subagents in a single message.")
     lines.append("")
     lines.append("Model guide:")
-    lines.append("  haiku  = mechanical (file search, lint, format, compare, diff)")
-    lines.append("  sonnet = implementation (code generation, bug fix, test writing)")
-    lines.append("  opus   = quality review + deep reasoning (architecture, security, cross-role evaluation, final quality gate)")
-    lines.append("Use the cheapest model that handles the task. Reviews that judge quality MUST use opus — never haiku.")
+    lines.append(f"  {model_tiers.name('cheap')} = mechanical (file search, lint, format, compare, diff)")
+    lines.append(f"  {model_tiers.name('mid')} = implementation (code generation, bug fix, test writing)")
+    lines.append(f"  {model_tiers.name('expensive')} = quality review + deep reasoning (architecture, security, cross-role evaluation, final quality gate)")
+    lines.append(
+        "Use the cheapest model that handles the task. Reviews that judge quality MUST use "
+        f"{model_tiers.name('expensive')} — never {model_tiers.name('cheap')}."
+    )
 
     return "\n".join(lines)

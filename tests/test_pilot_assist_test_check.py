@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 import finalize_checks as fc  # noqa: E402
 import pilot_assist_test_check as test_check  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
+import pilot_assist_record as work_record  # noqa: E402
 from pilot_assist_record import close_run, read_record, start_run  # noqa: E402
 
 GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
@@ -259,6 +260,7 @@ class TestAtPrecommit:
 
     def test_precommit_blocks_on_fake_tests_before_any_exam_is_asked_for(self, shop, monkeypatch):
         (shop / "tests" / "test_shipping.py").write_text(FAKE_TESTS)
+        work_record.handle_prompt(shop, "/pilot-assist learning=off")
         monkeypatch.setattr(test_check, "_project_tests", lambda project, config: _runner(project))
         (shop / ".scratch" / "pilot-assist").mkdir(parents=True, exist_ok=True)
         (shop / ".scratch" / "pilot-assist" / "exam-choice.json").write_text(

@@ -190,12 +190,13 @@ def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: b
     as it was frozen.
 
     The code check is a script over the added lines (common errors and security
-    flaws). The test check breaks added lines on purpose and expects the
+    flaws). The app check starts the app when endpoints were added. The test check breaks added lines on purpose and expects the
     project's tests to fail. The exam is optional (the user is asked after the
-    requirements). The last two run the project's tests or the app, so each
+    requirements). The last three run the project's tests or the app, so each
     comes only when nothing before it blocks. All of it is the same for every
     language.
     """
+    from pilot_assist_app_check import checked_at_precommit as app_checked
     from pilot_assist_code_check import checked_at_precommit as code_checked
     from pilot_assist_decisions import precommit_notes as decision_notes
     from pilot_assist_exam import checked_at_precommit
@@ -220,10 +221,14 @@ def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: b
     blocking, notes = blocking + ui_blocking, notes + ui_notes
     learn_blocking, learn_notes = learning_checked(project_dir)
     blocking, notes = blocking + learn_blocking, notes + learn_notes
+    app_blocking, app_notes = app_checked(project_dir, ready_so_far and tests_passed and not blocking)
+    blocking, notes = blocking + app_blocking, notes + app_notes
     test_blocking, test_notes = tests_checked(project_dir, ready_so_far and tests_passed and not blocking)
     blocking, notes = blocking + test_blocking, notes + test_notes
     exam_blocking, exam_notes = checked_at_precommit(project_dir, ready_so_far and tests_passed and not blocking)
-    return blocking + exam_blocking, notes + exam_notes + decision_notes(project_dir)
+    from pilot_assist_state import precommit_notes as step_notes
+
+    return blocking + exam_blocking, notes + exam_notes + decision_notes(project_dir) + step_notes(project_dir)
 
 
 def _maybe_spot_check(
