@@ -53,7 +53,7 @@ claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m 
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
 
 # Cursor / Codex / Grok (structural hooks): --host cursor, codex-cli or grok-build.
-# Any other name installs instructions only, without an error.
+# A name the installer does not know is refused, with the known names listed.
 ./install.sh --host cursor --project /path/to/your-app
 
 # Gemini / Windsurf (no hooks: commits are gated only through atk)
