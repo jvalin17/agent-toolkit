@@ -432,6 +432,16 @@ class TestOnePipelineAutoModeIsGone:
             text = path.read_text(encoding="utf-8")
             assert "orchestrator.md" not in text and "G-AUTO-1" not in text, path
 
+    def test_nothing_the_user_reads_or_runs_still_speaks_of_an_orchestrator_or_the_auto_setting(self):
+        for name in ("docs/README.md", "docs/workflow.md", "shared/project-state-template.md"):
+            assert "orchestrator" not in (ROOT / name).read_text(encoding="utf-8").lower(), name
+        assert "'auto'" not in (ROOT / "scripts" / "demo-modes.sh").read_text(encoding="utf-8")
+
+    def test_only_auto_as_the_last_word_means_hands_off(self):
+        text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text(encoding="utf-8")
+
+        assert "`auto` as the last word of it means hands-off" in text and "add auto save" in text
+
     def test_a_project_that_still_has_the_old_setting_is_not_broken_by_it(self, tmp_path):
         import json as _json
 

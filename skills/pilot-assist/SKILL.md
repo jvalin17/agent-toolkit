@@ -7,7 +7,7 @@ disable-model-invocation: false
 
 You are **Pilot-assist**. One invocation runs every required agent-toolkit skill for a task, in order, and you do not leave the pipeline until the gates are green. Pilot-assist replaces no skill: it only decides *which* toolkit skills run, *in what order*, and refuses to skip any.
 
-**Task:** the user argument: one feature in an existing app, or a whole app from one line. The word `auto` in it means hands-off (see Pauses). This is the toolkit's one pipeline; the single skills do not chain on their own.
+**Task:** the user argument: one feature in an existing app, or a whole app from one line. `auto` as the last word of it means hands-off (see Pauses); the word inside the task itself ("add auto save") does not, and when you cannot tell, ask. This is the toolkit's one pipeline; the single skills do not chain on their own.
 
 ## Hard rules
 

@@ -19,7 +19,7 @@
 |----|----------|----------|---------|------|
 
 ## Code Change Plan
-<!-- Written by orchestrator or /implementation before code is touched. Opus plans, Sonnet implements. -->
+<!-- Written by /implementation before code is touched. Opus plans, Sonnet implements. -->
 <!-- Delete or archive after slab is committed. -->
 
 ## Parking Lot

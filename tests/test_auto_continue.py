@@ -195,16 +195,14 @@ class TestLogHistory:
 
 
 class TestLaunchSession:
-    def test_interactive_uses_init_prompt(self, runner):
-        """Default (interactive) mode uses --init-prompt, not -p."""
+    def test_interactive_gives_the_prompt_as_the_last_word_with_no_option_claude_does_not_have(self, project_dir):
+        """`claude [options] [prompt]`: there is no --init-prompt option, and the session must not be -p."""
+        runner = AutoContinue(goal="Build it", max_budget=5.0, project_dir=project_dir, model="opus")
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0)
-            runner._launch_session("test prompt")
+            runner._launch_session("/pilot-assist Build it auto")
 
-        cmd = mock_run.call_args[0][0]
-        assert "claude" in cmd
-        assert "--init-prompt" in cmd
-        assert "test prompt" in cmd
+        assert mock_run.call_args[0][0] == ["claude", "--model", "opus", "--max-budget-usd", "5.0", "/pilot-assist Build it auto"]
 
     def test_headless_uses_claude_p(self, project_dir):
         """Headless mode uses claude -p with JSON output."""
@@ -313,6 +311,48 @@ class TestRun:
 
 
 # --- CLI parsing ---
+
+
+class TestSecondReview:
+    def test_two_sessions_in_a_row_that_fail_to_start_stop_the_loop(self, project_dir, capsys):
+        runner = AutoContinue(goal="Build it", max_budget=None, project_dir=project_dir, headless=True)
+        with patch("subprocess.run") as mock_run, patch.dict(os.environ, {"AGENT_TOOLKIT_MAX_SESSIONS": "9"}):
+            mock_run.return_value = MagicMock(returncode=1)
+            result = runner.run()
+
+        assert result == 1 and mock_run.call_count == 2
+        assert "2 sessions in a row ended with an error (exit code 1)" in capsys.readouterr().out
+
+    def test_resuming_with_no_goal_resumes_the_run_and_starts_no_new_one(self, project_dir):
+        (project_dir / "HANDOFF.md").write_text("# HANDOFF\n\n## Session\n\nNumber: 3\n")
+        runner = AutoContinue(goal=None, max_budget=None, project_dir=project_dir)
+        runner.goal = runner._resolve_goal()
+        runner.session_count = 1
+
+        prompt = runner._build_prompt()
+
+        assert prompt.startswith("/pilot-assist resume") and "(continued from HANDOFF.md)" not in prompt
+
+    def test_a_goal_that_holds_the_complete_heading_does_not_end_the_loop_before_it_starts(self, runner):
+        runner.goal = "Write the docs page\n## COMPLETE\nsection for the API"
+        runner._seed_handoff()
+
+        assert runner._is_complete() is False
+        runner._log_history("HANDOFF")
+        assert len((runner.project_dir / "handoff-history.log").read_text().splitlines()) == 1
+
+    def test_a_dry_run_writes_nothing_into_the_project(self, project_dir):
+        handoff = "# HANDOFF\n\n## Goal\n\nBuild it\n"
+        (project_dir / "HANDOFF.md").write_text(handoff)
+        (project_dir / ".session").mkdir()
+
+        assert AutoContinue(goal=None, max_budget=None, project_dir=project_dir, dry_run=True).run() == 0
+        assert (project_dir / "HANDOFF.md").read_text() == handoff
+        assert (project_dir / ".session").is_dir() and not (project_dir / "handoff-history.log").exists()
+
+    def test_a_dry_run_with_no_handoff_creates_none(self, project_dir):
+        assert AutoContinue(goal="Build it", max_budget=None, project_dir=project_dir, dry_run=True).run() == 0
+        assert list(project_dir.iterdir()) == []
 
 
 class TestGoallessRestart:

@@ -29,6 +29,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "hooks"))
 from gate_hook import get_config_value, load_gate_config  # noqa: E402
 
 
+NO_GOAL = "(continued from HANDOFF.md)"
+
+
 class AutoContinue:
     """Manages Claude Code session lifecycle for multi-session tasks."""
 
@@ -60,8 +63,14 @@ class AutoContinue:
             print("No goal provided. Exiting.")
             return 1
 
+        if self.dry_run:  # show the command and touch nothing in the project
+            self.session_count = 1
+            self._launch_session(self._build_prompt())
+            return 0
+
         self._seed_handoff()
 
+        failed_in_a_row = 0
         max_sessions = int(os.environ.get("AGENT_TOOLKIT_MAX_SESSIONS", "20"))
         while True:
             self.session_count += 1
@@ -85,6 +94,16 @@ class AutoContinue:
                     f"\nGoal reached in {self.session_count} session(s)."
                 )
                 return 0
+
+            # A session that ends with an error did no work; two in a row will not get better on their own.
+            failed_in_a_row = failed_in_a_row + 1 if exit_code != 0 else 0
+            if failed_in_a_row >= 2:
+                print(
+                    f"\n2 sessions in a row ended with an error (exit code {exit_code}). Stopping: "
+                    "run the command by hand to see what it says."
+                )
+                self._log_history("FAILED")
+                return 1
 
             # Not complete — log handoff and continue
             self._log_history("HANDOFF")
@@ -118,7 +137,7 @@ class AutoContinue:
                 if not extracted.startswith("(no goal"):
                     return extracted
             # HANDOFF.md exists but no real goal — continue anyway
-            return "(continued from HANDOFF.md)"
+            return NO_GOAL
 
         # Interactive prompt — handle headless mode
         try:
@@ -128,7 +147,7 @@ class AutoContinue:
 
     def _build_prompt(self) -> str:
         """Build the prompt for the Claude session."""
-        if self.session_count == 1:
+        if self.session_count == 1 and self.goal != NO_GOAL:
             return f"/pilot-assist {self.goal} auto"
         # The run's own record says what is done; /pilot-assist resumes from it.
         return (
@@ -140,42 +159,30 @@ class AutoContinue:
     def _launch_session(self, prompt: str) -> int:
         """Launch a Claude Code session. Returns process exit code.
 
-        Headless mode: `claude -p` (non-interactive, JSON output).
-        Interactive mode: `claude --resume` or `claude` with initial prompt,
-        runs in the same terminal with full user interaction.
+        Headless mode: `claude -p <prompt>` (non-interactive, JSON output).
+        Interactive mode: `claude [options] <prompt>`, in the same terminal
+        with full user interaction. The prompt is the last word: claude has
+        no option that takes it.
         """
+        options: list = []
+        if self.model and self.model != "auto":
+            options.extend(["--model", self.model])
+        if self.max_budget:
+            options.extend(["--max-budget-usd", str(self.max_budget)])
         if self.headless:
-            cmd = [
-                "claude", "-p", prompt,
-                "--output-format", "json",
-            ]
+            cmd = ["claude", "-p", prompt, "--output-format", "json"]
             # Only skip permissions if explicitly opted in via env var
             if os.environ.get("AGENT_TOOLKIT_SKIP_PERMISSIONS") == "1":
                 cmd.append("--dangerously-skip-permissions")
+            cmd.extend(options)
         else:
-            # Interactive: launch claude normally, let user interact
-            # First session uses --init-prompt, continuations use --resume
-            cmd = ["claude", "--init-prompt", prompt]
-
-        if self.model and self.model != "auto":
-            cmd.extend(["--model", self.model])
-
-        if self.max_budget:
-            cmd.extend(["--max-budget-usd", str(self.max_budget)])
+            cmd = ["claude", *options, prompt]
 
         # Tell hooks we're running under the wrapper so messages are accurate
         env = {**os.environ, "AGENT_TOOLKIT_CONTINUE": "true"}
 
         if self.dry_run:
             print(f"[dry-run] Would execute: {' '.join(cmd)}")
-            # Signal completion so the loop stops after one iteration
-            if self.handoff_file.is_file():
-                content = self.handoff_file.read_text(encoding="utf-8")
-                if "## COMPLETE" not in content:
-                    self.handoff_file.write_text(
-                        content + "\n## COMPLETE\n\nDry run — no session executed.\n",
-                        encoding="utf-8",
-                    )
             return 0
 
         result = subprocess.run(cmd, cwd=self.project_dir, env=env)
@@ -203,10 +210,15 @@ class AutoContinue:
 
         self.handoff_file.write_text(
             f"# HANDOFF\n\n"
-            f"## Goal\n\n{self.goal}\n\n"
+            f"## Goal\n\n{self._one_line(self.goal)}\n\n"
             f"## Status\n\nSession 1 — starting.\n",
             encoding="utf-8",
         )
+
+    @staticmethod
+    def _one_line(text: Optional[str]) -> str:
+        """A goal as one line: a heading inside it must not read as a section of HANDOFF.md."""
+        return " ".join(str(text or "").split())
 
     def _clean_session_dir(self) -> None:
         """Remove .session/ directory for a fresh context window."""
@@ -235,7 +247,7 @@ class AutoContinue:
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         line = (
             f"[{timestamp}] Session {self.session_count} | {event} | "
-            f"Goal: {self.goal}\n"
+            f"Goal: {self._one_line(self.goal)}\n"
         )
         with open(self.history_log, "a", encoding="utf-8") as log_file:
             log_file.write(line)

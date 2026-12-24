@@ -4,7 +4,7 @@ How to build, commit, and push with Agent Toolkit gates.
 
 ## Default build pipeline
 
-When you ask to build a feature, the orchestrator typically chains:
+When you ask to build a feature, `/pilot-assist` chains:
 
 1. `/requirements` → specs
 2. `/architecture` → design + tradeoffs

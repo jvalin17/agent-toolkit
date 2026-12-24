@@ -54,7 +54,7 @@ Product intent and acceptance criteria — written before implementation.
 skills/          Workflow definitions (14 skills)
 hooks/           Structural enforcement (gate_hook, finalize_report, session_monitor, …)
 gate/            JWT attest/verify (copied to .agent-toolkit/gate/ on install)
-shared/          Guardrails, gate-unlock, orchestrator, report-format
+shared/          Guardrails, gate-unlock, report-format
 requirements/    Product requirements (intent before code)
 architecture/    Implementation architecture notes
 docs/            This index + system overview
