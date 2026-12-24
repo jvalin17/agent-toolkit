@@ -46,7 +46,21 @@ def write_auto_handoff(
     previous_handoff: str,
     git_log: str,
 ) -> None:
-    """Write HANDOFF.md from hook — agent-independent handoff."""
+    """Write HANDOFF.md from hook — agent-independent handoff.
+
+    While a /pilot-assist run is going the run's own handoff is kept: it says which step comes next.
+    """
+    try:
+        import pilot_assist_handoff
+        from pilot_assist_state import run_is_going
+
+        project_dir = Path(handoff_path).resolve().parent
+        if run_is_going(project_dir) and pilot_assist_handoff.update(
+            project_dir, stop_reason, new_session=not stop_reason.startswith("[BREADCRUMB]"),
+        ) == Path(pilot_assist_handoff.NAME):
+            return
+    except Exception as exc:  # noqa: BLE001 — then the plain handoff is written
+        sys.stderr.write(f"auto_handoff: could not write the pilot-assist handoff: {exc}\n")
     goal, session_number = parse_handoff_header(previous_handoff)
     next_session = session_number + 1
 

@@ -408,6 +408,18 @@ def _record_seen_file(tool_name: str, file_path: str) -> None:
         sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
 
 
+def _write_pilot_assist_handoff(tool_name: str) -> None:
+    """Keep the run's HANDOFF.md true after every call that can change what it says."""
+    if tool_name not in (*_FILE_EDIT_TOOLS, "Bash", "Skill"):
+        return
+    try:
+        import pilot_assist_handoff
+
+        pilot_assist_handoff.update(Path.cwd())
+    except Exception as exc:  # noqa: BLE001 — a handoff that cannot be written must not block every tool call
+        sys.stderr.write(f"session_monitor: could not write the pilot-assist handoff: {exc}\n")
+
+
 def _record_work(tool_name: str, file_path: str, command: str) -> str:
     """During a pilot-assist run, add the edit or the test command to the work record.
 
@@ -447,6 +459,7 @@ def handle_post_tool_use(
     _track_edited_files(state, tool_name, file_path)
     _record_seen_file(tool_name, file_path)
     send_back = _record_work(tool_name, file_path, command)
+    _write_pilot_assist_handoff(tool_name)
     cancelled = _invalidate_precommit_on_edit(tool_name, file_path, Path.cwd())
     _track_bash_errors(state, tool_name, tool_result)
     if state.mode == "strict":

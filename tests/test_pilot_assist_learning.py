@@ -286,7 +286,7 @@ class TestTheSkill:
         text = (ROOT / "skills" / "learning" / "SKILL.md").read_text()
 
         assert "atk.py pilot-assist learn note" in text and "atk.py pilot-assist learn explain" in text
-        assert "This pause stays even with `auto`" in text and "DietrichGebert/ponytail" in text and "humanizer" not in text.lower()
+        assert "This pause stays although a `/pilot-assist` run otherwise works alone" in text and "DietrichGebert/ponytail" in text and "humanizer" not in text.lower()
         for listing, row in (("README.md", "| `/learning` |"), ("docs/skills.md", "| `/learning` |"), ("rules/skills-index.md", "| learning |")):
             assert row in (ROOT / listing).read_text()
         assert "learn stale" in (ROOT / "skills" / "explore" / "SKILL.md").read_text()

@@ -342,7 +342,7 @@ code 0 = ready, 1 = BLOCKED, 2 = invalid findings.
 after the report is written. Legacy: `finalize_report.py` writes `.gates/precommit-passed` when
 `ready_to_commit` is true.
 
-**Do NOT commit automatically.** Wait for user to say "commit" or "go ahead."
+**Do NOT commit automatically.** Wait for user to say "commit" or "go ahead." In a `/pilot-assist` run do not wait: the approved plan is the go-ahead for the commit, never for a push.
 
 ## Integration (G-PUSH-1)
 

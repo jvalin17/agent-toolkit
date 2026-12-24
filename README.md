@@ -57,11 +57,11 @@ python3 scripts/atk.py --project /path/to/your-app commit -m "message"
 python3 scripts/atk.py --project /path/to/your-app doctor
 ```
 
-**Hands-off, end to end** (`/pilot-assist <task> auto` in one session; across sessions:)
+**End to end:** in Claude Code type `/pilot-assist <task>`. It asks its questions at the start, then works alone up to the commit and asks before a push. Stopped halfway? `HANDOFF.md` says where it stands, and `/pilot-assist` continues. For a long task, over as many sessions as it needs:
 
 ```bash
 agent-toolkit-continue "Build a price comparison feature"
-# runs /pilot-assist hands-off: requirements → … → precommit → commit; resumes in a new session when context runs out (cap 20 sessions)
+# runs /pilot-assist: requirements → … → precommit → commit; resumes in a new session when context runs out (cap 20 sessions)
 ```
 
 ---

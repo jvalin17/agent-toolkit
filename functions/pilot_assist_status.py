@@ -32,6 +32,9 @@ def run(args: Dict[str, Any], toolkit_root: Optional[Path] = None) -> Dict[str, 
         "problem": compared["problem"],
     }
     result["next_free_requirement"] = f"REQ-{pilot_assist_requirements.next_free_number(project)}"
+    import pilot_assist_handoff
+
+    result["handoff"] = pilot_assist_handoff.where(project).as_posix()
     import pilot_assist_exam
 
     result["exam"] = pilot_assist_exam.status(project)

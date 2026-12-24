@@ -41,7 +41,7 @@ SETTINGS = [
     {
         "key": "continue",
         "label": "Continue mode",
-        "description": "Sessions restart when context runs out (agent-toolkit-continue runs /pilot-assist hands-off)",
+        "description": "Sessions restart when context runs out (agent-toolkit-continue continues /pilot-assist)",
         "example": "Uses agent-toolkit-continue wrapper for long-running tasks",
         "type": "bool",
         "options": ["on", "off"],

@@ -452,11 +452,36 @@ def _get_role_advisory(project_dir: Path, config: dict) -> str:
 def _start_pilot_assist_run(prompt: str, project_dir: Path) -> None:
     """Open the work record when the user's prompt invokes /pilot-assist. Bookkeeping: never blocks."""
     try:
-        from pilot_assist_record import handle_prompt
+        from pilot_assist_record import handle_prompt, invoked_task
 
         handle_prompt(project_dir, prompt)
+        if invoked_task(prompt) is not None:
+            import pilot_assist_handoff
+
+            pilot_assist_handoff.update(project_dir)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not stop the prompt
         sys.stderr.write(f"route_to_skill: could not start the pilot-assist record: {exc}\n")
+
+
+def _about_the_run(prompt: str, project_dir: Path) -> str:
+    """For `/pilot-assist`: where the run stands when the command came alone, and that nobody is there when so."""
+    try:
+        from pilot_assist_record import invoked_task
+        from pilot_assist_state import (
+            ACTIVE_STATUSES, NOBODY_THERE, nobody_is_there, read_state, resume_context, sends_agent_back, where_it_was,
+        )
+
+        task = invoked_task(prompt)
+        if task is None:
+            return ""
+        told = [NOBODY_THERE] if nobody_is_there() else []
+        state = read_state(project_dir) if not task else None
+        if state and state.get("status") in ACTIVE_STATUSES:
+            told.insert(0, resume_context(state, strict=sends_agent_back(project_dir)) + "\n" + where_it_was(state))
+        return "\n\n".join(told)
+    except Exception as exc:  # noqa: BLE001 — a hint must not stop the prompt
+        sys.stderr.write(f"route_to_skill: could not read the pilot-assist plan: {exc}\n")
+        return ""
 
 
 def run_route_to_skill(
@@ -473,6 +498,10 @@ def run_route_to_skill(
 
     # Before the routing switch: the record starts whether or not routing is on.
     _start_pilot_assist_run(prompt, project_dir)
+
+    told = _about_the_run(prompt, project_dir)
+    if told:
+        return 0, make_hook_response(told)
 
     config = load_gate_config(project_dir)
     if not get_config_value(config, "skill_routing", True):

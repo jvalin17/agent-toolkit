@@ -73,13 +73,13 @@ class TestBuildPrompt:
     def test_first_session_prompt(self, runner):
         runner.session_count = 1
         prompt = runner._build_prompt()
-        assert prompt == f"/pilot-assist {runner.goal} auto"  # the one pipeline, hands-off
+        assert prompt == f"/pilot-assist {runner.goal}"  # the one command, with no word to know
 
     def test_continuation_prompt(self, runner):
         runner.session_count = 3
         prompt = runner._build_prompt()
         assert prompt.startswith("/pilot-assist resume")
-        assert "HANDOFF.md" in prompt and "pilot_assist_status" in prompt and "hands-off (auto)" in prompt
+        assert "HANDOFF.md" in prompt and "pilot_assist_status" in prompt and "auto" not in prompt
 
 
 # --- Completion detection ---
@@ -530,7 +530,7 @@ class TestTheRunSurvivesANewSession:
 
         assert len(prompts) == 2
         run = _read_run(runner.project_dir)
-        assert (run["number"], run["task"], run["status"]) == (1, "Build auth system auto", "open")
+        assert (run["number"], run["task"], run["status"]) == (1, "Build auth system", "open")
 
     def _state(self, runner, status):
         path = runner.project_dir / ".scratch" / "pilot-assist" / "state.json"

@@ -437,10 +437,10 @@ class TestOnePipelineAutoModeIsGone:
             assert "orchestrator" not in (ROOT / name).read_text(encoding="utf-8").lower(), name
         assert "'auto'" not in (ROOT / "scripts" / "demo-modes.sh").read_text(encoding="utf-8")
 
-    def test_only_auto_as_the_last_word_means_hands_off(self):
+    def test_the_command_takes_a_task_and_no_other_word(self):
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text(encoding="utf-8")
 
-        assert "`auto` as the last word of it means hands-off" in text and "add auto save" in text
+        assert "There are no other words or modes to know" in text and "With no argument, continue the run that is there" in text
 
     def test_a_project_that_still_has_the_old_setting_is_not_broken_by_it(self, tmp_path):
         import json as _json
@@ -458,6 +458,6 @@ class TestOnePipelineAutoModeIsGone:
 
         assert "PAUSED at <step>, slab <N of M>" in text and "What I need: <one question or one decision>" in text
         assert "## A whole app from one line" in text and "functional-researcher" in text
-        assert "### Hands-off" in text and "a dump of everything" in text
+        assert "## Working alone" in text and "a dump of everything" in text
         assert "install a package the plan does not name" in text
         assert 'agent-toolkit-continue "<task>"' in text and "the single skills do not chain on their own" in text

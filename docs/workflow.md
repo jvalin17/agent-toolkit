@@ -22,12 +22,12 @@ Roles inject foundational (SOLID, DDD, OWASP, …) and practical (95+ repos) kno
 
 | Situation | Start with |
 |-----------|------------|
-| Any task, no skill juggling | `/pilot-assist <task>` — runs the skills below in order; add `auto` for hands-off |
+| Any task, no skill juggling | `/pilot-assist <task>` — asks its questions at the start, then runs the skills below in order up to the commit. `/pilot-assist` alone continues an unfinished run |
 | New project | `/requirements` → `/architecture` → `/implementation` |
 | Existing repo | `/explore .` → `/implementation` |
 | Bug | "fix …" or `/debug_tool` |
 | Before release | `/reviewer` → `/evaluate` |
-| Hands-off, end to end | `/pilot-assist <task> auto`; across sessions `agent-toolkit-continue "<task>"` |
+| A long task, over several sessions | `agent-toolkit-continue "<task>"` |
 
 ## Commit (default: minimal profile)
 

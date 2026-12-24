@@ -13,8 +13,8 @@ It is the user's choice each time, never the agent's:
 - with no ``--yes`` it only lists what would be deleted and what is kept;
 - ``--yes`` deletes that list and nothing else: a file that appeared after
   the list was shown stays;
-- a hands-off run never deletes, and a state file that cannot be read counts
-  as hands-off.
+- a session nobody watches (``agent-toolkit-continue --headless``) never
+  deletes, and a state file that cannot be read counts as one.
 
 What is left alone: the files named in ``"cleanup_keep"`` in gates.json (a
 file name kept wherever it is, a path, a folder ending in ``/``, or a
@@ -208,7 +208,14 @@ def show(project_dir: Path) -> str:
 
 
 def _hands_off(project_dir: Path) -> bool:
-    """True when the run is hands-off, and when its state file is there but cannot be read as saying otherwise."""
+    """True when nobody watches this session, and when the state file cannot be read as saying otherwise.
+
+    ``"auto"`` is what a run marked itself with until 2026-12-23.
+    """
+    from pilot_assist_state import nobody_is_there
+
+    if nobody_is_there():
+        return True
     path = project_dir / ".scratch" / "pilot-assist" / "state.json"
     if not path.is_file():
         return False

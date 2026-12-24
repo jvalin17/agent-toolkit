@@ -34,6 +34,7 @@ MAX_FIELD_CHARS = 300
 
 # `/pilot-assist <task>` as the user types it, with or without the plugin prefix.
 INVOCATION = re.compile(r"^\s*/(?:agent-toolkit:)?pilot-assist(?![\w-])[ \t]*(.*)", re.DOTALL)
+ENDED_BY_USER = "the user ended it"
 STOP_WORDS = frozenset({"stop", "end", "abandon"})
 # `resume`, alone or followed by a colon and instructions: carry on with the run, never a task of its own.
 RESUME = re.compile(r"^resume\s*(?:$|[:.,])", re.IGNORECASE)
@@ -257,10 +258,10 @@ def handle_prompt(project_dir: Path, prompt: str) -> None:
     if task is None:
         return
     if task.lower() in STOP_WORDS:
-        close_run(project_dir, "the user ended it")
-    elif RESUME.match(task):
-        if not run_is_open(project_dir):
-            _open_from_plan(project_dir)
+        close_run(project_dir, ENDED_BY_USER)
+    elif not task or RESUME.match(task):  # the command alone carries on with the run that is there
+        if not run_is_open(project_dir) and not _open_from_plan(project_dir) and not task:
+            start_run(project_dir, "", source="prompt")
     else:
         start_run(project_dir, task, source="prompt")
 

@@ -261,6 +261,27 @@ def detect_continuation(project_dir: Path) -> Tuple[bool, str, int]:
     return True, goal, session_number
 
 
+def continuation_message(project_dir: Path, continuation: dict) -> str:
+    """What a new session is told about the HANDOFF.md it finds."""
+    from pilot_assist_handoff import MARKER
+
+    goal = continuation.get("goal", "")
+    try:
+        of_a_run = MARKER in (project_dir / "HANDOFF.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        of_a_run = False
+    if of_a_run and os.environ.get("AGENT_TOOLKIT_CONTINUE") != "true":
+        return (
+            f"There is an unfinished /pilot-assist run in this project: {goal}. HANDOFF.md says where it stands. "
+            "Do not carry on with it by yourself: tell the user in one line that it is there and that typing "
+            "`/pilot-assist` continues it, then do what they ask."
+        )
+    message = f"CONTINUATION SESSION: This is session {continuation.get('session_number', 0)} of an auto-continuation run."
+    if goal:
+        message += f"\nGOAL: {goal}"
+    return message + "\nRead HANDOFF.md FIRST and continue from where the previous session left off."
+
+
 def clear_stale_gates(project_dir: Path) -> List[str]:
     """Clear stale .gates/ files from previous session.
 
@@ -390,14 +411,8 @@ def build_context(
 
     # Continuation context (prominent, before file list)
     if continuation:
-        session_num = continuation.get("session_number", 0)
-        goal_text = continuation.get("goal", "")
         parts.append("")
-        cont_msg = f"CONTINUATION SESSION: This is session {session_num} of an auto-continuation run."
-        if goal_text:
-            cont_msg += f"\nGOAL: {goal_text}"
-        cont_msg += "\nRead HANDOFF.md FIRST and continue from where the previous session left off."
-        parts.append(cont_msg)
+        parts.append(continuation_message(get_project_dir(), continuation))
 
     parts.append("")
     parts.append("SESSION START: Read project context before doing anything.")

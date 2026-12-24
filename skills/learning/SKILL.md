@@ -37,7 +37,7 @@ The script refuses a note for a name that is not in the file, for a word of the 
 
 ## After each slab (and each set of architecture decisions)
 
-Run `python3 <toolkit>/scripts/atk.py pilot-assist learn explain --item "<slab name>"` and show the user what it prints. For each method it gives the file and line, what it is for, what goes in, the new idea, and the tests that cover it, with the plan's reason for the slab on top. Then stop: the user asks questions or says go on. This pause stays even with `auto`; a lesson nobody can stop teaches nobody.
+Run `python3 <toolkit>/scripts/atk.py pilot-assist learn explain --item "<slab name>"` and show the user what it prints. For each method it gives the file and line, what it is for, what goes in, the new idea, and the tests that cover it, with the plan's reason for the slab on top. Then stop: the user asks questions or says go on. This pause stays although a `/pilot-assist` run otherwise works alone; a lesson nobody can stop teaches nobody.
 
 Answer questions from the notes, the plan and the lines the explanation points to. Never quote the source of an exam.
 

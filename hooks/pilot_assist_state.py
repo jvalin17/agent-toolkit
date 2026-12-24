@@ -17,6 +17,7 @@ going before the rename carries on.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -24,6 +25,12 @@ STATE_RELATIVE = Path(".scratch") / "pilot-assist" / "state.json"
 LEGACY_STATE_RELATIVE = Path(".scratch") / "autopilot" / "state.json"
 ACTIVE_STATUSES = frozenset({"running", "paused"})
 PUSH_EXTRA_SKILL = "precommit"
+UNATTENDED_ENV = "AGENT_TOOLKIT_UNATTENDED"  # set by agent-toolkit-continue --headless
+NOBODY_THERE = (
+    "Nobody is there to answer in this session. Where /pilot-assist says to ask the user, take the plainest choice that fits "
+    "the task and log it (`atk.py pilot-assist decide`); have no exam. Where it says to pause, set `status` to `paused` with "
+    "the reason and end the session. Never push and never run the clean-up."
+)
 
 
 def state_path(project_dir: Path) -> Path:
@@ -105,6 +112,10 @@ def run_is_going(project_dir: Path) -> bool:
     return is_active(project_dir)
 
 
+def nobody_is_there() -> bool:
+    return os.environ.get(UNATTENDED_ENV) == "1"
+
+
 def current_step(state: dict) -> Tuple[int, int, str]:
     """(1-based index, total, name) of the first step that is not done or skipped."""
     steps = state["steps"]
@@ -151,6 +162,15 @@ def resume_context(state: dict, strict: bool = False) -> str:
         f"skip to a later step. When the step is done, mark it in {STATE_RELATIVE} and move on. "
         f"If the user is changing the task, update the state file first."
     )
+
+
+def where_it_was(state: dict) -> str:
+    """What is done and what comes after the current step, for a run that is picked up again."""
+    index = current_step(state)[0]
+    names = [(str(step.get("name", "?")), step.get("status")) for step in state["steps"] if isinstance(step, dict)]
+    done = ", ".join(one for one, status in names if status in ("done", "skipped")) or "nothing yet"
+    after = ", ".join(one for one, _status in names[index:]) or "nothing"
+    return f"Done: {done}. Next: {after}. Tell the user this in a line or two, then carry on."
 
 
 # Steps in which editing source code is the planned work.

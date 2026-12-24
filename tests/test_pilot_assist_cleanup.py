@@ -244,8 +244,8 @@ class TestWhatABreakageMustNotGetPast:
 class TestTheSkillSaysIt:
     def test_it_is_optional_shown_first_and_never_the_agents_own_call(self):
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
-        section = text[text.index("## Clean-up (optional, the user's choice)"):text.index("## Step 3 — Finish")]
+        section = text[text.index("## Clean-up (optional, the user's choice)"):]
 
         assert "every `.md` file in the project except `project-state.md`, `README.md`, `CLAUDE.md`, `AGENTS.md`" in section
-        assert "atk.py pilot-assist cleanup" in section and "Never pass `--yes` on your own, never in a hands-off run" in section
+        assert "atk.py pilot-assist cleanup" in section and "Never pass `--yes` on your own, never when nobody is there to answer" in section
         assert '"cleanup_keep"' in section

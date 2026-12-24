@@ -71,7 +71,7 @@ Ask: "Fix looks right? I'll run /precommit and commit."
 
 **Rules:**
 - One fix per invocation. Minimal diff (1-2 lines ideal, max 5).
-- Always show the user the diff before committing.
+- Always show the user the diff before committing. In a `/pilot-assist` run do not wait for an answer: show it and go on.
 - Run `/precommit` before commit.
 - **Escalate to Full Debug if:** fix needs DB changes, security review, CSS/layout work, new test coverage for untested code, or touches > 3 files. These are not quick fixes.
 

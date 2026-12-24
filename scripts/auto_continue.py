@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Continuation wrapper — runs /pilot-assist hands-off across as many Claude Code sessions as the goal needs.
+"""Continuation wrapper — runs /pilot-assist across as many Claude Code sessions as the goal needs.
 
 Outer loop that launches Claude Code sessions in headless mode (claude -p),
 detects when context is exhausted (via HANDOFF.md), and relaunches fresh
@@ -154,11 +154,11 @@ class AutoContinue:
     def _build_prompt(self) -> str:
         """Build the prompt for the Claude session."""
         if self.session_count == 1 and self.goal != NO_GOAL:
-            return f"/pilot-assist {self.goal} auto"
+            return f"/pilot-assist {self.goal}"
         # The run's own record says what is done; /pilot-assist resumes from it.
         return (
             "/pilot-assist resume: read HANDOFF.md if it is there, run "
-            'run_function("pilot_assist_status"), and carry on hands-off (auto) '
+            'run_function("pilot_assist_status"), and carry on '
             "from where the previous session left off."
         )
 
@@ -186,6 +186,9 @@ class AutoContinue:
 
         # Tell hooks we're running under the wrapper so messages are accurate
         env = {**os.environ, "AGENT_TOOLKIT_CONTINUE": "true"}
+
+        if self.headless:
+            env["AGENT_TOOLKIT_UNATTENDED"] = "1"  # the hooks tell the session that nobody can answer
 
         if self.dry_run:
             print(f"[dry-run] Would execute: {' '.join(cmd)}")

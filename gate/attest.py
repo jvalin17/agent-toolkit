@@ -220,7 +220,8 @@ def detect_and_run_lint(cwd: Path, config: dict) -> CheckResult:
         return _run_repo_command(custom, cwd, "lint_command")
 
     if (cwd / "pyproject.toml").exists() or (cwd / "ruff.toml").exists():
-        return run_command([sys.executable, "-m", "ruff", "check", "."], cwd)
+        # .agent-toolkit/ holds the toolkit's own files, which install.sh puts into the project.
+        return run_command([sys.executable, "-m", "ruff", "check", ".", "--extend-exclude", ".agent-toolkit"], cwd)
     if (cwd / "package.json").exists():
         return run_command(["npm", "run", "lint", "--if-present"], cwd)
     return CheckResult(name="lint", passed=True, detail="no linter configured — skipped")

@@ -199,6 +199,16 @@ SECOND_WORDS = {
 
 
 def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=None) -> int:
+    code = _pilot_assist(project_dir, action, exam_action, args)
+    if action == "cleanup":
+        return code  # it may just have deleted the handoff
+    import pilot_assist_handoff
+
+    pilot_assist_handoff.update(project_dir)  # on a tool with no hooks this is where the handoff is kept true
+    return code
+
+
+def _pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=None) -> int:
     """For the user: end the open /pilot-assist run where no hook sees what they type."""
     import pilot_assist_record as work_record
 
