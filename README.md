@@ -2,7 +2,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **15 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed.
+Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **15 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed. The gates read code in Python, JavaScript and TypeScript, Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and Databricks notebooks.
 
 Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI client (Aider and others use `hosts/default.json`). Detection loads `hosts/<id>.json`; skills are short stubs with modules pulled on demand.
 
@@ -96,14 +96,14 @@ agent-toolkit-continue "Build a price comparison feature"
 
 Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Factor) + practical (85+ repos). Coding standards: C, C++, C#, Go, Java, Kotlin, MATLAB, Python, Rust, Swift, TypeScript.
 
-Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md).
+Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md). In each they find the tests, score them, require a test before new code, and catch skipped or deleted tests. With no `test_command` in `gates.json`, the gate runs the project's own tool (`cargo test`, `go test ./...`, `mvn -q test`, `gradle test`, and so on). The checks match patterns in text; they do not parse the code. Where tests go and how to run them in each language: [shared/languages.md](shared/languages.md).
 
 ### Skills (15)
 
 | Skill | Role |
 |-------|------|
 | `/autopilot` | Whole pipeline for one task, stays in it until gates are green |
-| `/requirements` | Specs (front if missing) |
+| `/requirements` | Specs (front if missing): an interview in rounds, each question with a recommended answer |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
 | `/implementation` | TDD build |
@@ -213,6 +213,8 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 | [Install & updates](docs/install-and-updates.md) | Setup / sync |
 | [Other LLMs](docs/other-llms.md) | Cursor, Gemini, Codex, … |
 | [Library](docs/library.md) | `pip install`, `import agent_toolkit`, what is stable |
+| [Language support](docs/languages.md) | Which languages the gates read, what each check does, limits |
+| [Skills](docs/skills.md) | What each skill does |
 | [Demos](demos/README.md) | Sample apps |
 | [Configuration](docs/configuration.md) | `gates.json` |
 | [Roles](roles/ROLES-FINAL.md) | 19 roles |
@@ -239,7 +241,7 @@ AGENT_TOOLKIT_DEV=1 claude
 - The variable is read once, when the host is launched. It cannot be turned on inside a running session or from a project file. To turn it off, quit and launch without it.
 - It only works inside this repository. In any other project the variable does nothing.
 - An installed plugin copy steps aside as well, once it is up to date.
-- Nothing enforces the gates while it is on, so run them by hand before you commit: `python3 -m pytest tests/ -q`, `bash tests/test-hooks.sh`, then `/reviewer` and `/precommit`. Both end with "reviewer stamp missing" in developer mode, because the hook that stamps a skill run is off; read their test and lint results instead. CI runs the gate on every pull request.
+- Nothing enforces the gates while it is on, so run them by hand before you commit: `python3 -m pytest tests/ -q`, `bash tests/test-hooks.sh`, then `/reviewer` and `/precommit`. Both end with "reviewer stamp missing" in developer mode, because the hook that stamps a skill run is off; read their test and lint results instead. CI runs the gate on every pull request, and builds the wheel, installs it and runs its commands (`pip install build && bash scripts/check-wheel.sh` does the same locally).
 
 Rules and limits: [requirements/developer-mode.md](requirements/developer-mode.md).
 
