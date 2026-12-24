@@ -204,6 +204,9 @@ def _pilot_assist_reasons(project_dir: Path, tests_passed: bool, ready_so_far: b
 
     from pilot_assist_review import checked_at_precommit as plan_checked
 
+    from pilot_assist_roles import remember_inputs
+
+    remember_inputs(project_dir)  # what each role asked for, kept before the review
     blocking, notes = _requirement_reasons(project_dir, tests_passed)
     plan_blocking, plan_notes = plan_checked(project_dir)
     blocking, notes = blocking + plan_blocking, notes + plan_notes

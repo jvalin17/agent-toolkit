@@ -111,13 +111,53 @@ class TestEveryRoleIsAnswered:
 
         assert len(gaps) == 1 and gaps[0].startswith(problem)
 
-    def test_no_file_and_no_run_block_nothing(self, project):
-        assert role_agents.reviewer_gaps(project) == []
+    def test_no_run_blocks_nothing(self, project):
         _checks(project, {"role": "security", "input": "Refunds need a login", "verdict": ""})
         close_run(project, "the user ended it")
         (project / ".scratch" / "pilot-assist" / "state.json").unlink()
 
         assert role_agents.reviewer_gaps(project) == []
+
+    def test_a_run_with_no_role_file_blocks_and_an_empty_list_is_a_stated_choice(self, project):
+        assert role_agents.reviewer_gaps(project) == [
+            "role checks: there is no .scratch/pilot-assist/role-checks.json. Write one entry for each role that has a say in "
+            'this work; when none has, write {"roles": []} and tell the user that no role reviewed it'
+        ]
+        _checks(project)
+
+        assert role_agents.reviewer_gaps(project) == []
+
+    @pytest.mark.parametrize("verdict", [".", "ok", "looks good to me, nothing to add", "pass", "pass: ok"])
+    def test_a_verdict_that_is_not_pass_or_fail_with_what_shows_it_blocks(self, project, verdict):
+        _checks(project, {"role": "security", "input": "Refunds need a login", "verdict": verdict})
+
+        assert role_agents.reviewer_gaps(project) == [
+            "role checks: 1 of 1 verdicts do not say pass or fail with the file, line or test that shows it — "
+            f"security ({verdict})"
+        ]
+
+    def test_a_failing_verdict_blocks_the_reviewer(self, project):
+        _checks(
+            project, {"role": "security", "input": "Refunds need a login", "verdict": "fail: refund endpoint has no login check"},
+            {"role": "qa", "input": "Refund of 0 is refused", "verdict": "pass: test_refund_of_zero_is_refused"},
+        )
+
+        assert role_agents.reviewer_gaps(project) == [
+            "role checks: 1 of 2 roles found a problem — security (fail: refund endpoint has no login check)"
+        ]
+
+    def test_an_input_taken_away_or_reworded_after_it_was_seen_blocks(self, project):
+        _checks(project, {"role": "security", "input": "Refunds need a login", "verdict": ""})
+        role_agents.remember_inputs(project)
+        _checks(project, {"role": "security", "input": "", "verdict": ""})
+        blanked = role_agents.reviewer_gaps(project)
+        _checks(project)
+        removed = role_agents.reviewer_gaps(project)
+
+        assert blanked == removed == [
+            "role checks: 1 roles asked for something earlier in this run and the entry was removed or changed — "
+            "security (Refunds need a login)"
+        ]
 
     def test_the_reviewer_gate_stays_shut_on_an_unanswered_role(self, project, monkeypatch):
         from unittest.mock import patch

@@ -16,7 +16,7 @@ depends on another (``depends_on``), at most five at a time. Every other
 slab is built by the main implementer, one at a time, in plan order.
 
 Each parallel agent works in its own git worktree on its own branch. When a
-slab is done its branch is merged, in plan order; a branch that changed a
+slab is done the script commits it there (``finish``) and its branch is merged, in plan order; a branch that changed a
 file outside the slab's list is refused, and a conflict stops the merging
 and leaves everything as it was. A slab whose tests fail is returned: it
 goes back to the main implementer and is never handed to a cheap agent
@@ -47,12 +47,19 @@ BRANCH_PREFIX = "pilot-assist-slab/"
 MAX_TOGETHER = 5
 CHEAP_MODEL = "cheapest"
 MAIN_MODEL = "the main implementer"
-SENSITIVE = re.compile(
-    r"(?:^|[/_.\-])(?:auth(?:n|z|entication|orization|orisation)?|security|login|logout|sessions?|permissions?|roles?|acl|"
-    r"crypto(?:graphy)?|secrets?|passwords?|tokens?|oauth2?|jwt|migrations?|migrate|models?|schemas?|entities|entity)(?:[/_.\-]|$)|"
-    r"\.sql$|\.prisma$",
-    re.IGNORECASE,
+# Whole words of a path, where LoginController and login_controller both hold the word "login".
+SENSITIVE_WORDS = frozenset(
+    "auth authn authz authentication authorization authorisation security login logout session sessions permission "
+    "permissions role roles acl crypto cryptography secret secrets password passwords token tokens oauth jwt migration "
+    "migrations migrate model models schema schemas entities entity alembic flyway liquibase changelog".split()
 )
+WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+")
+SENSITIVE_SHAPE = re.compile(r"\.sql$|\.prisma$|(?:^|/)[VUR]\d+(?:[._]\d+)*__", re.IGNORECASE)  # the second is a Flyway migration name
+
+
+def is_sensitive(name: str) -> bool:
+    """Whether a file's path says security, login, the data model or migrations."""
+    return bool(SENSITIVE_SHAPE.search(name)) or any(word.lower() in SENSITIVE_WORDS for word in WORD.findall(name))
 # A guess to plan with: tokens to read a file (about four bytes each), to write a new one, and what every agent spends before it starts.
 BYTES_PER_TOKEN = 4
 NEW_FILE_TOKENS = 1500
@@ -111,7 +118,7 @@ def why_not_cheap(project_dir: Path, slab: dict) -> List[str]:
         reasons.append("it names a file outside the project")
     if slab.get("new_public_interface") is not False:
         reasons.append('it does not say "new_public_interface": false')
-    sensitive = [name for name in files if SENSITIVE.search(name)]
+    sensitive = [name for name in files if is_sensitive(name)]
     if sensitive:
         reasons.append(f"it touches security, login, the data model or migrations ({', '.join(sensitive[:3])})")
     if str(slab["name"]) in _returned(project_dir):
@@ -136,6 +143,16 @@ def schedule(project_dir: Path) -> dict:
     slabs, problem = read_slabs(project_dir)
     if problem:
         return {"problem": problem, "steps": [], "estimated_tokens": 0}
+    names = [str(slab["name"]) for slab in slabs]
+    for position, slab in enumerate(slabs):
+        for need in slab.get("depends_on") if isinstance(slab.get("depends_on"), list) else []:
+            if str(need) not in names:
+                return {"problem": f"{PLAN_RELATIVE}: {slab['name']} depends on {need}, which is not a slab of the plan", "steps": [], "estimated_tokens": 0}
+            if names.index(str(need)) >= position:
+                return {
+                    "problem": f"{PLAN_RELATIVE}: {slab['name']} depends on {need}, which comes after it in the plan; put it first",
+                    "steps": [], "estimated_tokens": 0,
+                }
     steps: List[dict] = []
     wave: List[dict] = []
     built: set = set()
@@ -198,10 +215,37 @@ def start(project_dir: Path, name: str) -> Tuple[bool, str]:
     return True, place.relative_to(project_dir).as_posix()
 
 
+def finish(project_dir: Path, name: str) -> Tuple[bool, str]:
+    """Commit a slab's work in its worktree. The script does it, so a cheap agent never runs git commit (the commit gate would hold it)."""
+    project_dir = Path(project_dir)
+    slab, problem = _slab(project_dir, name)
+    if slab is None:
+        return False, problem
+    place = project_dir / WORKTREES_RELATIVE / _slug(str(slab["name"]))
+    if not place.is_dir():
+        return False, f"{slab['name']} has no worktree; start it first (slabs start)"
+    changed = [line for line in _git(place, "status", "--porcelain")[1].splitlines() if line]
+    if not changed:
+        return False, f"{slab['name']}: nothing was changed in its worktree"
+    code, output = _git(place, "add", "-A")
+    if code == 0:
+        code, output = _git(
+            place, "-c", "user.name=pilot-assist", "-c", "user.email=pilot-assist@localhost",
+            "commit", "-q", "-m", f"Slab: {slab['name']}",
+        )
+    if code != 0:
+        said = next((line.strip() for line in output.splitlines() if line.strip()), "git gave no reason")
+        return False, f"{slab['name']}: its work could not be committed ({said})"
+    work_record.record(project_dir, "slab_finished", slab=str(slab["name"]))
+    files = "1 file" if len(changed) == 1 else f"{len(changed)} files"
+    return True, f"{slab['name']} is committed in its worktree ({files}); merge it with slabs merge"
+
+
 def _remove(project_dir: Path, slug: str) -> None:
     place = project_dir / WORKTREES_RELATIVE / slug
     if place.exists():
         _git(project_dir, "worktree", "remove", "--force", str(place))
+    _git(project_dir, "worktree", "prune")  # a folder deleted by hand is still listed, and its branch could not be deleted
     _git(project_dir, "branch", "-D", BRANCH_PREFIX + slug)
 
 
@@ -221,12 +265,21 @@ def give_back(project_dir: Path, name: str) -> Tuple[bool, str]:
 
 
 def merge(project_dir: Path) -> dict:
-    """Merge the finished slab branches in plan order. Stops at the first that cannot be merged and changes nothing for it."""
+    """Merge the finished slab branches in plan order. Stops at the first that cannot be merged and changes nothing for it.
+
+    A slab whose branch holds no commit yet is still being built: it waits and holds up no other.
+    """
     project_dir = Path(project_dir)
     slabs, problem = read_slabs(project_dir)
     merged: List[str] = []
+    waiting: List[str] = []
     if problem:
-        return {"merged": merged, "stopped": problem}
+        return {"merged": merged, "stopped": problem, "waiting": waiting}
+    prefix = _git(project_dir, "rev-parse", "--show-prefix")[1].strip()  # "shop/" when the project is a folder of its repository
+
+    def stop(why: str) -> dict:
+        return {"merged": merged, "stopped": why, "waiting": waiting}
+
     for slab in slabs:
         slug = _slug(str(slab["name"]))
         branch = BRANCH_PREFIX + slug
@@ -234,30 +287,43 @@ def merge(project_dir: Path) -> dict:
             continue
         place = project_dir / WORKTREES_RELATIVE / slug
         if place.exists() and _git(place, "status", "--porcelain")[1]:
-            return {"merged": merged, "stopped": f"{slab['name']}: its worktree has work that is not committed; commit it there first"}
-        code, changed = _git(project_dir, "diff", "--name-only", f"HEAD...{branch}")
+            waiting.append(str(slab["name"]))  # still being built: `slabs finish` commits it when its agent is done
+            continue
+        # Without rename detection: a rename shows both names, so a file moved away is seen as changed.
+        code, changed = _git(project_dir, "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", f"HEAD...{branch}")
         if code != 0:
-            return {"merged": merged, "stopped": f"{slab['name']}: its branch cannot be compared ({changed})"}
+            return stop(f"{slab['name']}: its branch cannot be compared ({changed})")
         names = [line for line in changed.splitlines() if line]
         if not names:
-            return {"merged": merged, "stopped": f"{slab['name']}: its branch holds no commit yet"}
-        outside = [one for one in names if one not in set(slab.get("files") or [])]
+            waiting.append(str(slab["name"]))
+            continue
+        listed = {prefix + str(one) for one in slab.get("files") or []}
+        outside = [one[len(prefix):] if one.startswith(prefix) else f"{one} (outside the project)" for one in names if one not in listed]
         if outside:
-            return {"merged": merged, "stopped": (
+            return stop(
                 f"{slab['name']}: its branch changed files that are not on the slab's list ({', '.join(outside[:5])}); "
                 "the slab goes back to the main implementer (slabs return)"
-            )}
+            )
+        before = _git(project_dir, "rev-parse", "HEAD")[1].strip()
         code, output = _git(
             project_dir, "-c", "user.name=pilot-assist", "-c", "user.email=pilot-assist@localhost",
             "merge", "--no-ff", "--no-edit", "-m", f"Merge slab: {slab['name']}", branch,
         )
         if code != 0:
-            _git(project_dir, "merge", "--abort")
-            return {"merged": merged, "stopped": (
-                f"{slab['name']}: its branch conflicts with what is already merged; nothing was changed. "
-                "Stop and tell the user, or hand the slab to the main implementer (slabs return)"
-            )}
+            conflict = bool(_git(project_dir, "diff", "--name-only", "--diff-filter=U")[1])
+            if _git(project_dir, "rev-parse", "-q", "--verify", "MERGE_HEAD")[0] == 0:
+                _git(project_dir, "merge", "--abort")
+            if conflict:
+                return stop(
+                    f"{slab['name']}: its branch conflicts with what is already merged; nothing was changed. "
+                    "Stop and tell the user, or hand the slab to the main implementer (slabs return)"
+                )
+            said = next((line.strip() for line in output.splitlines() if line.strip()), "git gave no reason")
+            return stop(
+                f"{slab['name']}: git would not merge its branch ({said}). Nothing was changed and the slab's work is kept on its branch. "
+                "Changes in the project that are not committed are the usual cause: commit them or put them aside, then merge again"
+            )
         _remove(project_dir, slug)
         merged.append(str(slab["name"]))
-        work_record.record(project_dir, "slab_merged", slab=str(slab["name"]))
-    return {"merged": merged, "stopped": ""}
+        work_record.record(project_dir, "slab_merged", slab=str(slab["name"]), before=before)  # the code check counts from here
+    return {"merged": merged, "stopped": "", "waiting": waiting}

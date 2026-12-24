@@ -78,13 +78,14 @@ class TestTheSetting:
         (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": True}))
         assert learning.is_on(project) is True
 
-    def test_learning_off_on_the_run_wins_over_the_projects_setting(self, project):
+    @pytest.mark.parametrize("written", ['"off"', '"enabled"', "false"])
+    def test_the_agents_own_file_cannot_switch_it_off_against_the_projects_setting(self, project, written):
         (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": True}))
         state = project / ".scratch" / "pilot-assist" / "state.json"
-        state.write_text(state.read_text().replace('"learning": "on"', '"learning": "off"'))
+        state.write_text(state.read_text().replace('"learning": "on"', f'"learning": {written}'))
 
-        assert learning.is_on(project) is False
-        assert learning.precommit_reasons(project) == ([], [])
+        assert learning.is_on(project) is True
+        assert learning.precommit_reasons(project)[0] != []
 
 
 class TestANote:
@@ -100,6 +101,20 @@ class TestANote:
         assert _note(project, method="round_tax") == (
             False, "no note written: round_tax is not in cart/total.py; write the note when the method is there")
         assert not (project / "docs" / "feature-notes.jsonl").exists()
+
+    @pytest.mark.parametrize("method", ["return", "sum", "for", "import"])
+    def test_a_word_of_the_language_is_not_a_method(self, project, method):
+        assert _note(project, method=method) == (
+            False, f"no note written: {method} is a word of the language, not a method; name the method the note is about")
+
+    @pytest.mark.parametrize("why", ["x", "does stuff", "."])
+    def test_a_reason_that_is_not_a_sentence_is_refused(self, project, why):
+        assert _note(project, why=why) == (False, "no note written: say why in a sentence (--why), at least four words")
+
+    @pytest.mark.parametrize("relative", ["/etc/hosts", "../shop/cart/total.py"])
+    def test_a_file_outside_the_project_is_refused(self, project, relative):
+        assert _note(project, relative=relative, method="localhost") == (
+            False, f"no note written: {relative} is not a file inside the project")
 
     @pytest.mark.parametrize("change, missing", [({"why": ""}, "--why"), ({"item": " "}, "--item"), ({"method": ""}, "--method")])
     def test_a_note_without_its_reason_its_item_or_its_method_is_refused(self, project, change, missing):
@@ -163,7 +178,34 @@ class TestAtPrecommit:
     def test_with_learning_on_a_changed_source_file_with_no_note_blocks(self, project):
         blocking, _notes = learning.precommit_reasons(project)
 
-        assert blocking == ["learning notes missing: learning is on and 1 of 1 changed files have no note — cart/total.py"]
+        assert blocking == ["learning notes missing: learning is on and 1 of 1 new methods or files have no note — cart/total.py: round_total"]
+
+    def test_every_new_method_needs_its_own_note_not_one_note_for_the_file(self, project):
+        (project / "cart" / "total.py").write_text(
+            TOTAL + "\n\ndef add_tax(amount, rate):\n    return amount * (1 + rate)\n\n\nasync def refund(order):\n    return order\n"
+        )
+        _note(project)
+
+        assert learning.precommit_reasons(project)[0] == [
+            "learning notes missing: learning is on and 2 of 3 new methods or files have no note — cart/total.py: add_tax, refund"
+        ]
+
+    @pytest.mark.parametrize("name, source, methods", [
+        ("web/total.ts", "export const roundTotal = (lines: number[]) => {\n  return 0;\n};\nexport async function addTax(a: number) {\n  return a;\n}\n", "roundTotal, addTax"),
+        ("cart/total.go", "package cart\n\nfunc (c *Cart) RoundTotal(lines []float64) float64 {\n\treturn 0\n}\n", "RoundTotal"),
+        ("src/Total.java", "class Total {\n    public static BigDecimal roundTotal(List<BigDecimal> lines) {\n        return null;\n    }\n}\n", "roundTotal"),
+        ("src/total.rs", "pub fn round_total(lines: &[f64]) -> f64 {\n    0.0\n}\n", "round_total"),
+        ("src/Total.kt", "private suspend fun roundTotal(lines: List<Double>): Double {\n    return 0.0\n}\n", "roundTotal"),
+    ])
+    def test_new_methods_are_found_in_other_languages(self, project, name, source, methods):
+        _note(project)
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(source)
+
+        assert learning.precommit_reasons(project)[0] == [
+            f"learning notes missing: learning is on and {len(methods.split(', '))} of {len(methods.split(', ')) + 1} "
+            f"new methods or files have no note — {name}: {methods}"
+        ]
 
     def test_a_plan_item_with_no_reason_blocks(self, project):
         _note(project)
@@ -203,6 +245,29 @@ class TestStaleNotes:
         assert len(found) == 1 and found[0].startswith("cart/total.py:4 round_total was changed in ")
         assert atk.main(["--project", str(project), "pilot-assist", "learn", "stale"]) == 0
         assert "round_total was changed in" in capsys.readouterr().out
+
+    def test_a_note_written_before_its_method_was_committed_is_not_stale_once_it_is(self, project):
+        _note(project)  # as the skill says: when the method is written, before any commit
+        assert learning.stale(project) == []
+        _git(project, "add", "-A")
+        _git(project, "commit", "-q", "-m", "round totals")
+
+        assert learning.stale(project) == []
+
+        (project / "cart" / "total.py").write_text(TOTAL.replace("places=2", "places=3"))
+        _git(project, "commit", "-q", "-am", "three places")
+        found = learning.stale(project)
+        assert len(found) == 1 and found[0].startswith("cart/total.py:4 round_total was changed in ")
+
+    def test_a_commit_field_that_is_not_a_commit_is_never_handed_to_git(self, project, tmp_path):
+        self._committed_with_note(project)
+        notes = project / "docs" / "feature-notes.jsonl"
+        entry = json.loads(notes.read_text())
+        entry["commit"] = f"--output={tmp_path}/owned"
+        notes.write_text(json.dumps(entry) + "\n")
+
+        assert learning.stale(project) == []
+        assert not list(tmp_path.glob("owned*"))
 
     def test_a_note_whose_method_is_gone_is_reported(self, project):
         self._committed_with_note(project)
@@ -262,8 +327,8 @@ class TestInfrastructureAndSchemaAreTaughtToo:
         blocking, _notes = learning.precommit_reasons(project)
 
         assert blocking == [
-            "learning notes missing: learning is on and 4 of 4 changed files have no note — "
-            "Dockerfile, db/migrations/002_refunds.sql, docker-compose.yml, infra/db.tf"
+            "learning notes missing: learning is on and 4 of 4 new methods or files have no note — "
+            "Dockerfile; db/migrations/002_refunds.sql; docker-compose.yml; infra/db.tf"
         ]
 
     def test_a_settings_file_that_holds_no_structure_needs_none(self, project):

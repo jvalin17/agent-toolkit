@@ -154,10 +154,11 @@ def cmd_slabs(project_dir: Path, what: str, args) -> int:
         found = slabs.merge(project_dir)
         print(json.dumps(found, indent=2))
         return 1 if found["stopped"] else 0
-    if what not in ("start", "return") or not args.slab:
-        print("pilot-assist: use `slabs plan`, `slabs start --slab NAME`, `slabs merge` or `slabs return --slab NAME`")
+    actions = {"start": slabs.start, "finish": slabs.finish, "return": slabs.give_back}
+    if what not in actions or not args.slab:
+        print("pilot-assist: use `slabs plan`, `slabs start --slab NAME`, `slabs finish --slab NAME`, `slabs merge` or `slabs return --slab NAME`")
         return 1
-    done, message = (slabs.start if what == "start" else slabs.give_back)(project_dir, args.slab)
+    done, message = actions[what](project_dir, args.slab)
     print(f"pilot-assist: {message}")
     return 0 if done else 1
 
@@ -190,10 +191,21 @@ def cmd_feature_log(project_dir: Path, args) -> int:
     return 0 if written else 1
 
 
+SECOND_WORDS = {
+    "exam": ("check", "status", "clear"),
+    "slabs": ("plan", "start", "finish", "merge", "return"),
+    "learn": ("note", "explain", "stale"),
+}
+
+
 def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=None) -> int:
     """For the user: end the open /pilot-assist run where no hook sees what they type."""
     import pilot_assist_record as work_record
 
+    takes = SECOND_WORDS.get(action, ())
+    if exam_action and exam_action not in takes:
+        print(f"pilot-assist: `{action}` takes {', '.join(takes) if takes else 'no second word'}, not `{exam_action}`")
+        return 1
     if action == "decide":
         return cmd_decide(project_dir, args)
     if action == "summary":
@@ -274,19 +286,19 @@ def main(argv=None) -> int:
         help="show or end the open /pilot-assist run; `exam check|status|clear`; `decide` logs a decision; "
              "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown; "
              "`review` matches requirements, plan and tests; `roles` says which role agents to spawn; "
-             "`slabs plan|start|merge|return` runs cheap slabs side by side; "
+             "`slabs plan|start|finish|merge|return` runs cheap slabs side by side; "
              "`learn note|explain|stale` is learning mode; "
              "`cleanup` lists the .md files an optional clean-up would delete, `cleanup --yes` deletes them",
     )
     p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs", "learn", "cleanup"))
     p_run.add_argument("--yes", action="store_true", help="cleanup: delete what the list shows (only after the user said yes)")
-    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "merge", "return", "note", "explain", "stale"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "finish", "merge", "return", "note", "explain", "stale"))
     p_run.add_argument("--file", default="", help="learn note: the file the method is in")
     p_run.add_argument("--method", default="", help="learn note: the method, class or function")
     p_run.add_argument("--item", default="", help="learn note, learn explain: the plan item (slab) it belongs to")
     p_run.add_argument("--why", default="", help="learn note: one or two plain sentences")
     p_run.add_argument("--concept", default="", help="learn note: an idea the reader may not know, named and explained in a line")
-    p_run.add_argument("--slab", default="", help="slabs start, slabs return: the slab's name")
+    p_run.add_argument("--slab", default="", help="slabs start, finish, return: the slab's name")
     p_run.add_argument("--decision", default="", help="decide: what was decided")
     p_run.add_argument("--reason", default="", help="decide: why")
     p_run.add_argument("--stage", default="", help="decide, summary: the stage of the flow (default: the plan's current step)")

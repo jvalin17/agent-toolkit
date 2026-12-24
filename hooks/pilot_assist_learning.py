@@ -56,7 +56,12 @@ def _config(project_dir: Path) -> dict:
 
 
 def is_on(project_dir: Path) -> bool:
-    """True when this run teaches: asked for in the run's state file, or switched on for the project."""
+    """True when this run teaches: switched on for the project, or asked for in the run's state file.
+
+    The state file is the agent's own, so it can switch learning on and never off against the project's setting.
+    """
+    if _config(project_dir).get(CONFIG_SWITCH) is True:
+        return True
     try:
         from pilot_assist_state import read_state
 
@@ -67,7 +72,7 @@ def is_on(project_dir: Path) -> bool:
             return asked
     except Exception:  # noqa: BLE001
         pass
-    return _config(project_dir).get(CONFIG_SWITCH) is True
+    return False
 
 
 def notes_path(project_dir: Path) -> Tuple[Optional[Path], str]:
@@ -93,6 +98,52 @@ def _head(project_dir: Path) -> str:
         return done.stdout.strip() if done.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+# Words a note cannot be about: they stand in every file and name nothing.
+NOT_A_METHOD = frozenset(
+    "return if else elif for while do switch case break continue import from as with try except catch finally raise throw "
+    "new delete in is not and or def func function fn fun class var let const val public private protected static void "
+    "int str string float bool true false null none nil self this super print len sum min max range list dict set map".split()
+)
+MODIFIERS = r"(?:(?:export|default|public|private|protected|internal|static|final|abstract|override|open|virtual|async|suspend|inline|synchronized|pub(?:\([^)]*\))?)\s+)"
+DEFINED = (
+    # def name(, func (receiver) Name(, function name(, fn name(, fun name(
+    re.compile(r"^\s*" + MODIFIERS + r"*(?:def|func|function\*?|fn|fun|sub)\s+(?:\([^)]*\)\s*)?([A-Za-z_$][\w$]*)"),
+    # const name = (...) =>, const name = function
+    re.compile(r"^\s*" + MODIFIERS + r"*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)"),
+    # public static Type name(
+    re.compile(r"^\s*" + MODIFIERS + r"+(?:[\w<>\[\],.?]+\s+)+([A-Za-z_]\w*)\s*\("),
+)
+
+
+def methods_defined(lines: Dict[int, str]) -> List[str]:
+    """Names of the methods these lines define, in the order they stand."""
+    found: List[str] = []
+    for _number, line in sorted(lines.items()):
+        for shape in DEFINED:
+            match = shape.match(line)
+            if match and match.group(1).lower() not in NOT_A_METHOD and match.group(1) not in found:
+                found.append(match.group(1))
+                break
+    return found
+
+
+def _inside(project_dir: Path, relative: str) -> bool:
+    try:
+        (Path(project_dir).resolve() / relative).resolve().relative_to(Path(project_dir).resolve())
+        return not Path(relative).is_absolute() and ".." not in Path(relative).parts
+    except (ValueError, OSError):
+        return False
+
+
+def _pending(project_dir: Path, relative: str) -> bool:
+    """True when the file has work that is not committed yet: the commit that takes it in is not a later change."""
+    try:
+        done = subprocess.run(["git", "status", "--porcelain", "--", relative], cwd=str(project_dir), capture_output=True, text=True, timeout=30)
+        return done.returncode == 0 and bool(done.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def find_method(project_dir: Path, relative: str, method: str) -> Tuple[int, str]:
@@ -132,6 +183,12 @@ def add_note(project_dir: Path, relative: str, method: str, item: str, why: str,
     missing = [name for name, value in (("--file", relative), ("--method", method), ("--item", item), ("--why", why)) if not value]
     if missing:
         return False, f"no note written: give {', '.join(missing)}"
+    if not _inside(project_dir, relative):
+        return False, f"no note written: {relative} is not a file inside the project"
+    if method.lower() in NOT_A_METHOD:
+        return False, f"no note written: {method} is a word of the language, not a method; name the method the note is about"
+    if len(why.split()) < 4:
+        return False, "no note written: say why in a sentence (--why), at least four words"
     line, _text = find_method(project_dir, relative, method)
     if not line:
         return False, f"no note written: {method} is not in {relative}; write the note when the method is there"
@@ -141,6 +198,7 @@ def add_note(project_dir: Path, relative: str, method: str, item: str, why: str,
     entry = {
         "date": time.strftime("%Y-%m-%d", time.localtime()), "run": (work_record._read_run(project_dir) or {}).get("number", 0),
         "file": relative, "method": method, "item": item, "why": why, "concept": concept, "commit": _head(project_dir),
+        "pending": _pending(project_dir, relative),
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -241,7 +299,7 @@ def stale(project_dir: Path) -> List[str]:
             found.append(f"{note['file']}: {note['method']} is no longer there (note of {note.get('date', '?')})")
             continue
         commit = str(note.get("commit") or "")
-        if not commit:
+        if not re.fullmatch(r"[0-9a-f]{7,64}", commit):  # the notes file is committed and may be edited: only a commit goes to git
             continue
         try:
             done = subprocess.run(
@@ -256,6 +314,8 @@ def stale(project_dir: Path) -> List[str]:
         except (OSError, subprocess.SubprocessError):
             continue
         changed = [one for one in done.stdout.split() if one]
+        if note.get("pending") and changed:
+            changed = changed[:-1]  # the oldest is the commit that took in the work the note was written beside
         if done.returncode == 0 and changed:
             found.append(
                 f"{note['file']}:{line} {note['method']} was changed in {', '.join(changed[:3])} after its note of {note.get('date', '?')}"
@@ -287,14 +347,27 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
         if not run_is_going(project_dir) or not is_on(project_dir):
             return [], []
         run = (work_record._read_run(project_dir) or {}).get("number", 0)
-        noted = {note["file"] for note in read_notes(project_dir) if note.get("run") == run}
-        changed = [name for name, lines in sorted(code_check.added_lines(project_dir).items()) if lines and _is_taught(name)]
+        this_run = [note for note in read_notes(project_dir) if note.get("run") == run]
+        noted = {note["file"] for note in this_run}
+        noted_methods = {(note["file"], note["method"]) for note in this_run}
+        added = {name: lines for name, lines in sorted(code_check.added_lines(project_dir).items()) if lines and _is_taught(name)}
         blocking: List[str] = []
-        missing = [name for name in changed if name not in noted]
+        missing: List[str] = []
+        wanted = 0
+        for name, lines in added.items():
+            # A method of its own needs a note of its own; a file that defines none (settings, a schema) needs one note.
+            methods = methods_defined(lines) if code_check._is_source(name) else []
+            wanted += len(methods) or 1
+            without = [method for method in methods if (name, method) not in noted_methods]
+            if without:
+                missing.append(f"{name}: {', '.join(without)}")
+            elif not methods and name not in noted:
+                missing.append(name)
         if missing:
+            count = sum(len(one.split(": ", 1)[1].split(", ")) if ": " in one else 1 for one in missing)
             blocking.append(
-                f"learning notes missing: learning is on and {len(missing)} of {len(changed)} changed files have no note — "
-                + ", ".join(missing[:MAX_LISTED])
+                f"learning notes missing: learning is on and {count} of {wanted} new methods or files have no note — "
+                + "; ".join(missing[:MAX_LISTED])
             )
         unreasoned = [name for name, reason in _plan_reasons(project_dir).items() if not reason]
         if unreasoned:

@@ -109,7 +109,7 @@ Read 2-3 representative files and extract:
 >
 > **Issues found:** [count TODOs, FIXMEs, etc.]
 
-**Stale learning notes.** If the project has `docs/feature-notes.jsonl`, run `python3 <toolkit>/scripts/atk.py pilot-assist learn stale` and report what it lists (notes whose method is gone or was changed since). It only reports; with no notes file it says nothing.
+**Stale learning notes.** If the project has `docs/feature-notes.jsonl`, run `python3 <toolkit>/scripts/atk.py pilot-assist learn stale` and report what it lists (notes whose method is gone or was changed since). It only reports; when nothing is stale it says every note still matches the code.
 
 ## Phase 5: Output Artifacts
 

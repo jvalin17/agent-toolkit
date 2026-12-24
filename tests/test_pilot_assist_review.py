@@ -380,6 +380,10 @@ class TestTheReviewerReallyCallsIt:
         assert "plan gap: 1 of 2 requirements are built by no slab of the plan" in report
 
     def test_with_no_gap_the_reviewer_gate_opens(self, project, monkeypatch):
+        (project / ".scratch" / "pilot-assist" / "role-checks.json").write_text(json.dumps({"roles": [
+            {"role": "qa", "input": "A refund of 0 is refused", "verdict": "pass: test_a_refund_of_zero_is_refused"},
+        ]}))
+
         assert self._finalize(project, monkeypatch) == 0
         assert (project / ".gates" / "reviewer-passed").is_file()
 

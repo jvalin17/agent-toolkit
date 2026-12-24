@@ -385,6 +385,24 @@ def _untracked(project_dir: Path) -> List[str]:
     return [_unquoted(name) for name in (_git(project_dir, "ls-files", "--others", "--exclude-standard") or "").split("\n") if name]
 
 
+def _base(project_dir: Path) -> str:
+    """What the added lines are counted from: the last commit, or the commit before this run's first slab was merged.
+
+    A slab built in its own worktree is committed when it is merged. Counted
+    from the last commit its lines would never be checked.
+    """
+    try:
+        for entry in work_record.read_record(project_dir):
+            before = str(entry.get("before", ""))
+            if entry["event"] == "slab_merged" and re.fullmatch(r"[0-9a-f]{7,64}", before):
+                if _git(project_dir, "merge-base", "--is-ancestor", before, "HEAD") is not None:
+                    return before
+                return "HEAD"  # history was rewritten since: only the last commit can be trusted
+    except Exception:  # noqa: BLE001 — a record that cannot be read must not stop the checks
+        pass
+    return "HEAD"
+
+
 def added_lines(project_dir: Path) -> Dict[str, Dict[int, str]]:
     """The lines this work added, per file (path from the project's folder): line number to text.
 
@@ -394,7 +412,7 @@ def added_lines(project_dir: Path) -> Dict[str, Dict[int, str]]:
     project_dir = Path(project_dir)
     diff = _git(
         project_dir, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--relative",
-        "--src-prefix=a/", "--dst-prefix=b/", "HEAD",
+        "--src-prefix=a/", "--dst-prefix=b/", _base(project_dir),
     )
     if diff is None:  # not a git project, or no commit yet: every file the project or the run has counts as new
         names = [_unquoted(name) for name in (_git(project_dir, "ls-files") or "").split("\n") if name] + _untracked(project_dir)

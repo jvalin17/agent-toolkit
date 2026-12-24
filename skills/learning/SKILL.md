@@ -33,7 +33,7 @@ python3 <toolkit>/scripts/atk.py pilot-assist learn note --file infra/db.tf --me
   --concept "A security group is a list of who may connect; here it names the app's group, not an address range."
 ```
 
-The script refuses a note for a name that is not in the file. With learning on, precommit blocks when a changed code, infrastructure or schema file has no note or a plan item has no reason.
+The script refuses a note for a name that is not in the file, for a word of the language (`return`, `sum`), for a file outside the project, and for a `--why` shorter than a sentence. With learning on, precommit blocks when a method the run added has no note of its own, when a changed infrastructure or schema file has no note, or when a plan item has no reason. `gates.json` switches learning on for the project; the run's state file can switch it on, never off.
 
 ## After each slab (and each set of architecture decisions)
 
