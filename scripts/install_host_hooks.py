@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ from config_generator import (  # noqa: E402
     SUPPORTED_TOOLS,
     collect_toolkit_hooks,
 )
-from host_config import load_host_config  # noqa: E402
+from host_config import HOSTS_DIR, load_host_config  # noqa: E402
 
 
 HOST_DEST = {
@@ -33,7 +34,18 @@ HOST_DEST = {
 }
 
 
+def known_hosts() -> list:
+    """Host names the toolkit has a config for; `default` is the fallback, not a host."""
+    return sorted(path.stem for path in HOSTS_DIR.glob("*.json") if path.stem != "default")
+
+
 def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKIT_ROOT) -> dict:
+    hosts = known_hosts()
+    if host not in hosts:
+        # A mistyped name used to install instructions only, with no hooks and no error.
+        near = [name for name in hosts if name.startswith(host)] or difflib.get_close_matches(host, hosts, n=1)
+        hint = f" Did you mean {near[0]}?" if near else ""
+        return {"ok": False, "error": f"unknown host '{host}'.{hint} Known hosts: {', '.join(hosts)}."}
     project_dir = Path(project_dir).resolve()
     project_dir.mkdir(parents=True, exist_ok=True)
     toolkit_root = Path(toolkit_root).resolve()
