@@ -94,6 +94,38 @@ def _toolkit_project_marker(project_dir: Path) -> Optional[str]:
     return None
 
 
+def is_set_up(project_dir: Path) -> bool:
+    """False in a project whose user has not chosen to use the toolkit there: working rules then hold nothing back.
+
+    Any sign of a yes counts, so that a missing gates.json, a subfolder or a
+    second worktree does not end the rules: gates.json or the toolkit's folder
+    at the project's root or at its main worktree's, gates.json in git, a mode
+    set in the environment, or a pilot-assist run.
+    """
+    project_dir = Path(project_dir)
+    if not load_gate_config(project_dir).get("_no_config") or os.environ.get("AGENT_TOOLKIT_MODE"):
+        return True
+    from pilot_door import run_is_going
+    from project_root import resolve_project_root
+
+    root = resolve_project_root(project_dir)
+    roots = {root, _main_worktree(root)}
+    if any(not load_gate_config(one).get("_no_config") or _toolkit_project_marker(one) for one in roots):
+        return True
+    return any(run_is_going(one) for one in {project_dir, root})
+
+
+def _main_worktree(root: Path) -> Path:
+    try:
+        found = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"], cwd=root, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return root
+    common = found.stdout.strip()
+    return (root / common).resolve().parent if found.returncode == 0 and common else root
+
+
 # Keys where an environment override may only STRENGTHEN enforcement. A repo's
 # .claude/settings.json "env" block or a shell rc can set AGENT_TOOLKIT_* for
 # every future session; those must not be able to switch protection off.

@@ -54,7 +54,7 @@ The installer also removes links in `~/.claude/skills`, `~/.claude/agents` and `
 - Symlinks new skills/agents/shared
 - Merges new hooks into `settings.json`
 - Refreshes hook paths if you moved the clone
-- Re-syncs `.agent-toolkit/gate/` and merges missing `gates.json` keys, only in a project that was set up (`toolkit setup` in the chat, or `agent-toolkit-setup`). Any other project is left as it is, and has no commit checks
+- Re-syncs `.agent-toolkit/gate/` and merges missing `gates.json` keys, only in a project that was set up (`toolkit setup` in the chat, or `agent-toolkit-setup`). Any other project is left as it is: no commit checks, no "test first", "skill first" or "name a model for each agent". Only the protection of key and password files and of the toolkit's own records works everywhere
 
 **Pulling from GitHub is opt-in.** Hooks run as you on every machine, so a push to the upstream repo must not silently become running code at your next session. Enable the pull deliberately:
 

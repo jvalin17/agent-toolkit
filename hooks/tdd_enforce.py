@@ -28,7 +28,7 @@ from typing import Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gate_hook import load_gate_config
+from gate_hook import is_set_up, load_gate_config
 from hook_io import context_json as make_hook_response  # noqa: F401
 from languages import has_inline_tests, has_test_file, is_test_path, read_code, suggested_test_file
 from mode_resolver import resolve_mode_from_config
@@ -181,7 +181,7 @@ def run_tdd_enforce(
 ) -> Tuple[int, str]:
     config = load_gate_config(project_dir)
     mode = resolve_mode_from_config(config)
-    if not mode.tdd:
+    if not mode.tdd or not is_set_up(project_dir):
         return 0, ""
 
     from hook_io import parse_hook_stdin

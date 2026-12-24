@@ -163,6 +163,11 @@ def main() -> int:
     if tool_name != "Agent":
         return 0
 
+    from gate_hook import is_set_up
+
+    if not is_set_up(Path.cwd()):
+        return 0
+
     tool_input = event.get("tool_input", {})
     description = tool_input.get("description", "") or tool_input.get("prompt", "")
     model = tool_input.get("model", "")
