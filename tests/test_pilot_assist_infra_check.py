@@ -75,6 +75,114 @@ class TestSecretsInSettingsFiles:
         assert _found(name, line) == []
 
 
+LIVE_KEY = "sk_" + "live_" + "shopMadeUpValue1234"  # put together here so that no file holds a key-shaped text
+
+
+class TestSecondReviewOfTheSettingsCheck:
+    @pytest.mark.parametrize("name", [
+        "template.yaml", "cloudformation/template.yml", "k8s/clock.yaml", "deploy/unlock-service.yaml", "config/redlock.yml",
+        "terraform/dist/main.tf", ".circleci/config.yml", ".k8s/deploy.yaml",
+    ])
+    def test_these_files_are_checked_too(self, name):
+        assert _found(name, "  DB_PASSWORD: Tr0ub4dor&3-prod") == [(1, SECRET)]
+
+    def test_a_containerfile_and_a_dockerfile_in_a_hidden_tool_folder_are_dockerfiles(self):
+        assert infra.kind_of("Containerfile") == "docker" and infra.kind_of(".devcontainer/Dockerfile") == "docker"
+        assert infra.kind_of("infra/block-storage.tf") == "terraform"
+
+    @pytest.mark.parametrize("name", ["yarn.lock", "poetry.lock", "pnpm-lock.yaml", ".terraform.lock.hcl", ".terraform/modules/x/main.tf", ".venv/x.cfg"])
+    def test_lock_files_and_tool_state_are_still_left_alone(self, name):
+        assert infra.kind_of(name) == ""
+
+    @pytest.mark.parametrize("name, source, line", [
+        ("deploy/app.yaml", "env:\n  - name: DB_PASSWORD\n    value: hunter2hunter2\n", 3),
+        ("deploy/app.yaml", "env:\n  - {name: API_KEY, value: shop-key-7Qm2xLp9}\n", 2),
+        ("config/app.yaml", "api-key: shop-payments-key-7Qm2xLp9\n", 1),
+        ("config/prod.env", "PASSWORD=HUNTER2\n", 1),
+        ("config/app.yaml", "PASSWORD: SUPERSECRET123\n", 1),
+        ("config/settings.json", '{"auth": {"token": "abcdef123456"}}\n', 1),
+        ("config/app.properties", "db.url=Server=db;Database=shop;User Id=app;Password=Tr0ub4dor3prod;\n", 1),
+        ("config/prod.env", "DATABASE_URL=postgres://app:Tr0ub4dor3prod@db.shopcorp.internal/shop\n", 1),
+        ("db/init.sql", "CREATE USER app WITH PASSWORD 'Tr0ub4dor3prod';\n", 1),
+        ("config/prod.env", "STRIPE_KEY=" + LIVE_KEY + "\n", 1),
+        ("config/prod.env", "\ufeffSMTP_PASSWORD=Tr0ub4dor&3-prod\n", 1),
+    ])
+    def test_secrets_in_these_shapes_are_found(self, name, source, line):
+        assert _found(name, source) == [(line, SECRET)]
+
+    @pytest.mark.parametrize("name, line", [
+        (".github/workflows/ci.yml", "          POSTGRES_PASSWORD: postgres"),
+        (".github/settings.yml", "  secret-scanning: enabled"),
+        ("Dockerfile", "ENV TOKEN_EXPIRY_SECONDS=3600000"),
+        ("config/app.toml", "token_lifetime = 3600000"),
+        ("config/settings.json", '  "access_token_lifetime": 3600000,'),
+        ("config/app.yaml", "PASSWORD_HASHER: argon2id"),
+        ("config/app.toml", "password_hash = bcrypt_sha256"),
+        ("config/model.json", '  "tokenizer": "cl100k_base",'),
+        ("config/app.toml", 'token_pattern = "abc[0-9]+def"'),
+        ("config/mail.json", '  "password_reset_template": "reset2.html",'),
+        ("locales/en.json", '  "forgot_password": "Forgot your password?",'),
+        ("api/openapi.yaml", "        token: {type: string}"),
+        ("deploy/app.yaml", "  tokenReviewer: system:auth-delegator"),
+        ("deploy/app.yaml", "  passwordSecret: db-credentials"),
+        ("deploy/app.yaml", "  serviceAccountToken: projected"),
+        ("infra/main.tf", "  secret_string = jsonencode({ password = random_password.p.result })"),
+        ("config/prod.env", "DATABASE_URL=postgres://app:${DB_PASSWORD}@db/shop"),
+        ("config/prod.env", "DB_PASSWORD_ENV=DB_PASSWORD"),
+    ])
+    def test_these_are_no_secrets(self, name, line):
+        assert _found(name, line) == []
+
+    @pytest.mark.parametrize("line", [
+        '        privileged: "true"', "        privileged: yes", '    user: "0:0"',
+        "      securityContext: {privileged: true, runAsUser: 0}",
+    ])
+    def test_a_privileged_or_root_container_written_another_way_is_found(self, line):
+        assert len(_found("deploy/api.yaml", "spec:\n" + line + "\n")) >= 1
+
+    @pytest.mark.parametrize("source, line", [
+        ('resource "aws_vpc_security_group_ingress_rule" "ssh" {\n  cidr_ipv4 = "0.0.0.0/0"\n  from_port = 22\n  to_port = 22\n}\n', 2),
+        ('resource "aws_db_instance" "shop" {\n  publicly_accessible = "true"\n}\n', 2),
+        ('resource "azurerm_network_security_rule" "ssh" {\n  direction = "Inbound"\n  destination_port_range = "22"\n  source_address_prefix = "*"\n}\n', 4),
+    ])
+    def test_terraform_written_the_newer_way_is_found(self, source, line):
+        assert [number for number, _message in _found("infra/main.tf", source)] == [line]
+
+    @pytest.mark.parametrize("source", [
+        'resource "google_compute_firewall" "web" {\n  source_ranges = ["0.0.0.0/0"]\n  allow {\n    protocol = "tcp"\n    ports = ["80", "443"]\n  }\n}\n',
+        'data "aws_iam_policy_document" "p" {\n  statement {\n    principals {\n      identifiers = ["AllUsersGroup"]\n    }\n  }\n}\n',
+    ])
+    def test_ordinary_terraform_is_left_alone(self, source):
+        assert _found("infra/main.tf", source) == []
+
+    @pytest.mark.parametrize("line", [
+        "RUN wget -qO- https://get.example.org/install.sh | sudo -E bash -",
+        'RUN bash -c "$(curl -fsSL https://get.example.org/install.sh)"',
+        "RUN bash <(curl -s https://get.example.org/install.sh)",
+    ])
+    def test_a_script_downloaded_and_run_another_way_is_found(self, line):
+        assert _found("Dockerfile", "FROM python:3.12-slim\n" + line + "\nUSER app\n") == [(2, "a script is downloaded and run in one go, unseen")]
+
+    def test_a_dockerfile_that_is_sound_another_way_is_left_alone(self):
+        assert _found("Dockerfile", "FROM node:20 as Build\nRUN npm ci\nFROM build AS final\nUSER node\n") == []
+        assert _found("Dockerfile", "FROM golang:1.22 AS build\nRUN go build -o /app\nFROM gcr.io/distroless/static-debian12:nonroot\nCOPY --from=build /app /app\n") == []
+
+    def test_an_old_dockerfile_with_two_lines_edited_is_not_asked_for_a_user(self):
+        lines = ["FROM python:3.12-slim", "RUN pip install flask==3.0.3", "CMD [\"python\", \"app.py\"]"]
+
+        assert infra.findings("Dockerfile", lines, {2: lines[1], 3: lines[2]}) == []
+
+    def test_a_compose_image_that_is_built_here_needs_no_version(self):
+        assert _found("docker-compose.yml", "services:\n  api:\n    build: .\n    image: myapp\n") == []
+
+    def test_settings_that_are_test_data_are_not_checked(self, project):
+        for name in ("tests/fixtures/settings.json", "tests/docker-compose.yml", "e2e/.env.test"):
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text('"client_secret": "shop-client-9Zx3mNq7"\nDB_PASSWORD=Tr0ub4dor3prod\n')
+
+        assert code_check.checked_at_precommit(project)[0] == []
+
+
 class TestTerraform:
     def test_a_public_bucket_a_public_database_and_storage_without_encryption_are_found(self):
         source = (

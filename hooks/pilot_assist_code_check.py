@@ -487,6 +487,8 @@ def check_project(project_dir: Path) -> Tuple[List[Finding], int]:
     import pilot_assist_infra_check as infra
 
     for relative, lines in sorted(added_lines(Path(project_dir)).items()):
+        if TEST_PATH.search(relative) and infra.kind_of(relative):
+            continue  # settings that are test data
         if lines and infra.kind_of(relative):  # a settings or infrastructure file: its own checks
             checked += 1
             findings += infra.findings(relative, list(_whole_file(Path(project_dir), relative).values()), lines)

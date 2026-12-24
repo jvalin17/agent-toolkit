@@ -39,7 +39,17 @@ Finding = Tuple[str, int, str]
 CONFIG_DESTRUCTIVE = "pilot_assist_destructive_migrations"
 CONFIG_COMMAND = "migration_check_command"
 SETTINGS = (".tf", ".tfvars", ".yaml", ".yml", ".env", ".json", ".toml", ".ini", ".cfg", ".conf", ".properties", ".sql", ".hcl")
-NOT_SETTINGS = re.compile(r"(?:^|/)(?:package(?:-lock)?\.json|tsconfig[\w.]*\.json|[\w.-]*lock[\w.-]*|node_modules/)|\.min\.|(?:example|sample|template|dist)\b", re.IGNORECASE)
+# Lock files, build output of package managers and examples: nobody wrote these lines for this project.
+NOT_SETTINGS = re.compile(
+    r"(?:^|/)(?:package(?:-lock)?\.json|tsconfig[\w.]*\.json|node_modules/)|(?:^|[/.\-_])lock(?:\.(?:json|ya?ml|hcl|toml))?$|\.lock$|\.min\.|"
+    r"(?:example|sample)\b",
+    re.IGNORECASE,
+)
+# Hidden folders that hold a tool's own state, not the project's settings.
+TOOL_STATE = frozenset({
+    ".git", ".terraform", ".venv", ".idea", ".vscode", ".cache", ".scratch", ".session", ".gates", ".claude", ".next", ".nuxt", ".tox",
+    ".mypy_cache", ".pytest_cache", ".gradle", ".serverless", ".aws-sam", ".agent-toolkit",
+})
 MIGRATION_PATH = re.compile(r"(?:^|/)(?:migrations?|migrate|changelogs?|flyway|liquibase|alembic)/", re.IGNORECASE)
 # A .sql file outside those folders is a migration only when its name says so: 003_refunds.sql, V7__refunds.sql, reseed_migration.sql.
 MIGRATION_NAME = re.compile(r"(?:^|/)(?:[VUR]\d+(?:[._]\d+)*__[^/]*|\d{3,}[_-][^/]*|[^/]*migrat[^/]*)\.sql$", re.IGNORECASE)
@@ -56,37 +66,52 @@ UP_STARTS = re.compile(
 )
 MAX_LISTED = 8
 
-SECRET_NAME = r"(?:password|passwd|pwd|secret|api_?key|access_?key|token|private_?key|client_?secret|auth_?key)"
+SECRET_NAME = r"(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?key|token|private[-_]?key|client[-_]?secret|auth[-_]?key)"
 SECRET = re.compile(
-    r"^\s*(?:-\s*)?(?:export\s+|set\s+|ENV\s+|ARG\s+)?[\"']?(?P<name>[\w.\-]*" + SECRET_NAME + r"[\w.\-]*)[\"']?\s*(?::|=|\s)\s*"
-    r"[\"']?(?P<value>[^\s\"'#,;]{6,})",
+    # At the start of the line, or after the { , ; that starts another pair on the same line.
+    r"(?:^\s*(?:-\s*)?(?:export\s+|set\s+|ENV\s+|ARG\s+)?|[{,;]\s*)[\"']?(?P<name>[\w.\-]*" + SECRET_NAME + r"[\w.\-]*)[\"']?\s*(?::|=|\s)\s*"
+    r"[\"']?(?P<value>[^\s\"'#,;}]{6,})",
     re.IGNORECASE,
 )
 NOT_A_SECRET_NAME = re.compile(
     r"(name|names|ref|file|path|url|uri|env|type|key_?id|id|length|ttl|expiry|expiration|timeout|enabled|required|policy|rotation|"
-    r"header|field|prefix|suffix|version|arn|mount|volume|provider|algorithm|alg|endpoint|scope|claim)s?$",
+    r"header|field|prefix|suffix|version|arn|mount|volume|provider|algorithm|alg|endpoint|scope|claim|hasher|hash|lifetime|seconds|"
+    r"minutes|hours|days|izer|pattern|template|reviewer|scanning|string)s?$",
     re.IGNORECASE,
 )
 A_REFERENCE = re.compile(
-    r"^(?:\$|<|\{\{|%|!|\[|\(|var\.|local\.|data\.|module\.|aws_|google_|azurerm_|random_|vault|secretsmanager|ssm:|arn:|ENC\[|sops|"
-    r"file\(|env\(|os\.|process\.|null|none|true|false|changeme|change-me|todo|xxx+|\*+|your[-_]|example|placeholder|dummy|redacted)",
+    r"^(?:\$|<|\{|%|!|\[|\(|var\.|local\.|data\.|module\.|aws_|google_|azurerm_|random_|vault|secretsmanager|ssm:|arn:|ENC\[|sops|"
+    r"[a-z_]+\(|env\(|os\.|process\.|null|none|true|false|changeme|change-me|todo|xxx+|\*+|your[-_]|example|placeholder|dummy|redacted)",
     re.IGNORECASE,
 )
+# What a local database or a CI service is started with: no secret to anyone.
+A_DEFAULT = frozenset({"postgres", "password", "root", "test", "testing", "admin", "secret", "mysql", "guest", "changeit", "development", "localdev"})
+# The value itself is shaped like a key, whatever it is called. (Split so that this file holds no key-shaped text.)
+KEY_SHAPED = re.compile(r"\b(?:sk_" + r"live_|rk_" + r"live_)[0-9A-Za-z]{10,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+URL_PASSWORD = re.compile(r"\b[a-z][a-z0-9+.\-]*://[^/\s:@]+:(?P<value>[^@\s/]{3,})@", re.IGNORECASE)
+SQL_PASSWORD = re.compile(r"\b(?:WITH\s+)?PASSWORD\s+'(?P<value>[^']{4,})'", re.IGNORECASE)
+YAML_NAMED = re.compile(r"\bname\s*:\s*[\"']?[\w.\-]*" + SECRET_NAME + r"[\w.\-]*[\"']?\s*(?:,|$)", re.IGNORECASE)
+YAML_VALUE = re.compile(r"\bvalue\s*:\s*[\"']?(?P<value>[^\s\"'#,;}]{6,})")
 
-PUBLIC_ACL = re.compile(r"\bacl\s*=\s*\"public-read(?:-write)?\"|\bpublic_access\s*=\s*true|allUsers|AllUsers")
-PUBLIC_DATABASE = re.compile(r"\bpublicly_accessible\s*=\s*true|\bpublic_network_access_enabled\s*=\s*true|authorized_networks.*0\.0\.0\.0/0")
+PUBLIC_ACL = re.compile(r"\bacl\s*=\s*\"public-read(?:-write)?\"|\bpublic_access\s*=\s*\"?true|\b[aA]llUsers\b")
+PUBLIC_DATABASE = re.compile(r"\bpublicly_accessible\s*=\s*\"?true|\bpublic_network_access_enabled\s*=\s*\"?true|authorized_networks.*0\.0\.0\.0/0")
 NOT_ENCRYPTED = re.compile(r"\b(?:storage_)?encrypted\s*=\s*false|\bencryption\w*\s*=\s*false|\bkms_encrypted\s*=\s*false")
-EVERYONE = re.compile(r"\"0\.0\.0\.0/0\"|\"::/0\"")
-WEB_PORT = re.compile(r"\b(?:from_port|to_port|port|ports)\s*=\s*\[?\s*\"?(?:80|443)\"?\s*\]?\s*$")
-ANY_PORT = re.compile(r"\b(?:from_port|to_port|port|ports)\s*=")
+EVERYONE = re.compile(r"\"0\.0\.0\.0/0\"|\"::/0\"|\bsource_address_prefix\s*=\s*\"(?:\*|Internet)\"")
+WEB_PORT = re.compile(r"\b(?:from_port|to_port|port|ports|destination_port_range)\s*=\s*\[?\s*(?:\"?(?:80|443)\"?\s*,?\s*)+\]?\s*$")
+ANY_PORT = re.compile(r"\b(?:from_port|to_port|port|ports|destination_port_range)\s*=")
+INBOUND = re.compile(r"ingress|direction\s*=\s*\"(?:INGRESS|Inbound)\"|source_ranges|source_address_prefix", re.IGNORECASE)
 FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(?P<image>\S+)(?:\s+AS\s+(?P<stage>\S+))?\s*$", re.IGNORECASE)
-PIPED_SCRIPT = re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|python\d?)\b")
+PIPED_SCRIPT = re.compile(
+    r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:sh|bash|zsh|python\d?)\b|"
+    r"\b(?:sh|bash|zsh)\s+(?:-c\s+)?[\"']?(?:\$\(|<\()\s*(?:curl|wget)\b"
+)
 YAML_IMAGE = re.compile(r"^\s*-?\s*image\s*:\s*[\"']?(?P<image>[^\s\"'#]+)")
+YES = r"[\"']?(?:true|yes|on)\b"
 YAML_FLAWS: List[Tuple[re.Pattern, str]] = [
-    (re.compile(r"^\s*-?\s*privileged\s*:\s*true\b"), "a privileged container can take over the machine it runs on. Remove it, or grant the one capability that is needed"),
-    (re.compile(r"^\s*-?\s*allowPrivilegeEscalation\s*:\s*true\b"), "this lets a process in the container become root. Set it to false"),
-    (re.compile(r"^\s*-?\s*runAsUser\s*:\s*0\b|^\s*-?\s*runAsNonRoot\s*:\s*false\b|^\s*-?\s*user\s*:\s*[\"']?(?:root|0)[\"']?\s*$"), "the container runs as root. Run it as a user with no special rights"),
-    (re.compile(r"^\s*-?\s*hostNetwork\s*:\s*true\b|^\s*-?\s*network_mode\s*:\s*[\"']?host\b|^\s*-?\s*hostPID\s*:\s*true\b"), "the container shares the host's network or processes. Give it its own"),
+    (re.compile(r"\bprivileged\s*:\s*" + YES, re.IGNORECASE), "a privileged container can take over the machine it runs on. Remove it, or grant the one capability that is needed"),
+    (re.compile(r"\ballowPrivilegeEscalation\s*:\s*" + YES, re.IGNORECASE), "this lets a process in the container become root. Set it to false"),
+    (re.compile(r"\brunAsUser\s*:\s*[\"']?0\b|\brunAsNonRoot\s*:\s*[\"']?(?:false|no|off)\b|^\s*-?\s*user\s*:\s*[\"']?(?:root|0)(?::\w+)?[\"']?\s*$"), "the container runs as root. Run it as a user with no special rights"),
+    (re.compile(r"\bhostNetwork\s*:\s*" + YES + r"|\bnetwork_mode\s*:\s*[\"']?host\b|\bhostPID\s*:\s*" + YES), "the container shares the host's network or processes. Give it its own"),
 ]
 # Dropping a rule about the data (NOT NULL, a default, a constraint, an index) loses no data.
 KEEPS_THE_DATA = r"(?:NOT\s+NULL|DEFAULT|CONSTRAINT|INDEX|IDENTITY|EXPRESSION|FOREIGN\s+KEY|PRIMARY\s+KEY|CHECK|UNIQUE)\b"
@@ -114,9 +139,9 @@ def kind_of(relative: str) -> str:
     """What kind of settings file this is; "" when the infrastructure check leaves it alone."""
     name = Path(relative).name
     lower = name.lower()
-    if any(part.startswith(".") for part in Path(relative).parts[:-1]) and not relative.startswith(".github/"):
-        return ""  # a hidden folder
-    if lower == "dockerfile" or lower.startswith("dockerfile.") or lower.endswith(".dockerfile"):
+    if any(part in TOOL_STATE or part == "node_modules" for part in Path(relative).parts[:-1]):
+        return ""  # a tool's own state
+    if lower in ("dockerfile", "containerfile") or lower.startswith(("dockerfile.", "containerfile.")) or lower.endswith(".dockerfile"):
         return "docker"
     if lower.startswith(".env") or lower.endswith(".env"):
         return "" if NOT_SETTINGS.search(lower) else "env"
@@ -143,18 +168,33 @@ def is_way_back(relative: str) -> bool:
     return bool(DOWN_FILE.search(Path(relative).name))
 
 
-def _secret(line: str) -> bool:
-    found = SECRET.match(line)
-    if not found:
+def _is_a_value(value: str) -> bool:
+    """A value that could be a secret: not a reference, a default, a number or a plain word."""
+    if A_REFERENCE.match(value) or value.lower() in A_DEFAULT or len(set(value)) <= 2:
         return False
-    name, value = found.group("name"), found.group("value")
-    if NOT_A_SECRET_NAME.search(name) or A_REFERENCE.match(value) or len(set(value)) <= 2:
-        return False
-    if re.fullmatch(r"[A-Za-z_\-./: ]+", value) and re.search(SECRET_NAME, value, re.IGNORECASE):
-        return False  # the name of the thing, not the thing
-    if re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
-        return False  # the name of a variable
+    if value.isdigit():
+        return False  # a count, a port, a number of seconds
+    if re.fullmatch(r"[A-Za-z_\-./:? ]+", value):
+        return False  # a word or the name of a thing: a secret has a digit or a sign in it
     return True
+
+
+def _secret(line: str, above: str = "") -> bool:
+    line = line.lstrip("\ufeff")
+    if KEY_SHAPED.search(line):
+        return True
+    for shape in (URL_PASSWORD, SQL_PASSWORD):
+        found = shape.search(line)
+        if found and _is_a_value(found.group("value")):
+            return True
+    pair = YAML_VALUE.search(line)
+    if pair and _is_a_value(pair.group("value")) and (YAML_NAMED.search(line) or YAML_NAMED.search(above)):
+        return True  # - name: DB_PASSWORD / value: ... on one line or two
+    for found in SECRET.finditer(line):
+        name, value = found.group("name"), found.group("value")
+        if not NOT_A_SECRET_NAME.search(name) and _is_a_value(value):
+            return True
+    return False
 
 
 def _untagged(image: str) -> bool:
@@ -197,7 +237,7 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
     for number, text in sorted(added.items()):
         if SQL_COMMENT.match(text) and kind != "env":
             continue
-        if _secret(text):
+        if _secret(text, lines[number - 2] if 2 <= number <= len(lines) + 1 else ""):
             flag(number, "a password, key or token is written into this file. Keep it in a secrets store or the environment and refer to it here")
         if kind == "terraform":
             if PUBLIC_ACL.search(text):
@@ -208,16 +248,15 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
                 flag(number, "encryption is switched off here, so the data is stored in plain form. Switch it on")
             if EVERYONE.search(text) and 0 < number <= len(lines):
                 block = _block_around(lines, number - 1)
-                inbound = any(re.search(r"\bingress\b|direction\s*=\s*\"(?:INGRESS|Inbound)\"|source_ranges", one, re.IGNORECASE) for one in block) \
-                    or re.search(r"ingress|source_ranges", text)
+                inbound = any(INBOUND.search(one) for one in block)
                 ports = [one for one in block if ANY_PORT.search(one)]
                 if inbound and not (ports and all(WEB_PORT.search(one) for one in ports)):
                     flag(number, "this lets the whole internet in on a port that is not a web port. Name the addresses that need it")
         elif kind == "docker":
             image = FROM.match(text)
             if image and _untagged(image.group("image")):
-                stages = {match.group("stage") for match in (FROM.match(one) for one in lines) if match and match.group("stage")}
-                if image.group("image") not in stages:
+                stages = {match.group("stage").lower() for match in (FROM.match(one) for one in lines) if match and match.group("stage")}
+                if image.group("image").lower() not in stages:
                     flag(number, "the image has no fixed version, so the build changes without anyone changing it. Name a version")
             if PIPED_SCRIPT.search(text):
                 flag(number, "a script is downloaded and run in one go, unseen. Download a fixed version, check it, then run it")
@@ -226,15 +265,19 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
                 if pattern.search(text):
                     flag(number, message)
             image = YAML_IMAGE.match(text)
-            if image and _untagged(image.group("image")):
+            near = lines[max(number - 6, 0):number + 5]
+            built_here = any(re.match(r"^\s*build\s*:", one) for one in near)  # Compose: the image is built from this project
+            if image and _untagged(image.group("image")) and not built_here:
                 flag(number, "the image has no fixed version, so what runs changes without anyone changing it. Name a version")
         if PIPED_SCRIPT.search(text) and kind == "yaml":
             flag(number, "a script is downloaded and run in one go, unseen. Download a fixed version, check it, then run it")
-    if kind == "docker" and added and len(added) >= len([line for line in lines if line.strip()]) * 0.5:
-        # A Dockerfile this run wrote (most of it is new) that never leaves root.
-        if any(FROM.match(line) for line in lines) and not any(re.match(r"^\s*USER\s+(?!root\b|0\b)\S+", line, re.IGNORECASE) for line in lines):
-            last_from = max(index for index, line in enumerate(lines, start=1) if FROM.match(line))
-            flag(last_from, "the container runs as root: the file has no USER line. Add a user with no special rights and switch to it")
+    froms = [index for index, line in enumerate(lines, start=1) if FROM.match(line)]
+    if kind == "docker" and froms and all(index in added for index in froms):
+        # A Dockerfile this run wrote (every FROM line is new) that never leaves root.
+        last = FROM.match(lines[froms[-1] - 1]).group("image").lower()  # type: ignore[union-attr]
+        leaves_root = any(re.match(r"^\s*USER\s+(?!root\b|0\b)\S+", line, re.IGNORECASE) for line in lines)
+        if not leaves_root and "nonroot" not in last:  # an image tagged nonroot already runs as a plain user
+            flag(froms[-1], "the container runs as root: the file has no USER line. Add a user with no special rights and switch to it")
     return found
 
 
