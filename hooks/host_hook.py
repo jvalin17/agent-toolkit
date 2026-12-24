@@ -48,7 +48,8 @@ SHELLS = frozenset({
 WRITERS = frozenset({"write", "write_file", "create_file", "notebook_edit", "notebookedit", "file_write"})
 EDITORS = frozenset({"edit", "multiedit", "replace", "apply_patch", "search_replace", "str_replace", "edit_file", "tabwrite"})
 READERS = frozenset({"read", "read_file", "file_read"})
-PATH_KEYS = ("file_path", "filePath", "path", "target_file", "absolute_path", "notebook_path", "filename")
+COMMAND_KEYS = ("command", "cmd", "command_line")
+PATH_KEYS = ("file_path", "filePath", "path", "target_file", "absolute_path", "notebook_path", "filename", "uri")
 NEW_TEXT_KEYS = ("content", "contents", "new_string", "newString", "old_string", "edits", "code_edit", "file_text")
 PATCH_START = "*** Begin Patch"
 PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.MULTILINE)
@@ -80,25 +81,39 @@ def _command_text(command: object) -> str:
     return command if isinstance(command, str) else ""
 
 
-def actions(tool: str, given: dict) -> List[Tuple[str, str]]:
-    """What this tool call does, as (Bash|Write|Edit|Delete|Read, the command or the path). [] for anything else."""
+def _path_in(given: dict) -> str:
+    return next((given[key] for key in PATH_KEYS if isinstance(given.get(key), str) and given[key]), "")
+
+
+def actions(tool: str, given: object) -> List[Tuple[str, str]]:
+    """What this tool call does, as (Bash|Write|Edit|Delete|Read, the command or the path). [] for a tool that is none of these.
+
+    ValueError when it is a shell or an editor and what it is given cannot be read.
+    """
     known = tool.lower()
-    command = _command_text(given.get("command"))
-    path = next((given[key] for key in PATH_KEYS if isinstance(given.get(key), str) and given[key]), "")
-    patch = next((given[key] for key in ("patch", "input", "command", "diff") if isinstance(given.get(key), str) and PATCH_START in given[key]), "")
-    if known == "apply_patch" or (patch and known not in SHELLS):
-        return _patched_files(patch) or ([("Edit", path)] if path else [])
-    if known in SHELLS or (command and known not in WRITERS | EDITORS | READERS):
-        return [("Bash", command)] + (_patched_files(command) if PATCH_START in command else [])
-    if known in ("delete", "delete_file"):
-        return [("Delete", path)] if path else []
-    if known in READERS:
-        return [("Read", path)] if path else []
-    if path and known in WRITERS:
-        return [("Write", path)]
-    if path and (known in EDITORS or any(key in given for key in NEW_TEXT_KEYS)):
-        return [("Edit", path)]
-    return []
+    if not isinstance(given, dict):
+        given = {"command": given} if isinstance(given, str) and known in SHELLS | {"apply_patch"} else {}
+    command = next((text for text in (_command_text(given.get(key)) for key in COMMAND_KEYS) if text), "")
+    patch = next((text for text in given.values() if isinstance(text, str) and PATCH_START in text), "")
+    edits = given.get("edits") if isinstance(given.get("edits"), list) else []
+    paths = [path for path in [_path_in(given), *(_path_in(edit) for edit in edits if isinstance(edit, dict))] if path]
+    if known in SHELLS or (command and not patch and known not in WRITERS | EDITORS | READERS):
+        found = [("Bash", command)] * bool(command) + (_patched_files(command) if PATCH_START in command else [])
+    elif patch:
+        found = _patched_files(patch)
+    elif known in ("delete", "delete_file"):
+        found = [("Delete", path) for path in paths]
+    elif known in READERS:
+        return [("Read", path) for path in paths]
+    elif known in WRITERS:
+        found = [("Write", path) for path in paths]
+    elif known in EDITORS or any(key in given for key in NEW_TEXT_KEYS):
+        found = [("Edit", path) for path in paths]
+    else:
+        return []
+    if not found and known in SHELLS | WRITERS | EDITORS | {"delete", "delete_file"}:
+        raise ValueError(f"it does not say in a known form what {tool} would do; it gave: {', '.join(map(str, given)) or 'nothing'}")
+    return found
 
 
 def _field(event: dict, *names: str) -> object:
@@ -219,8 +234,7 @@ def handle(host: str, text: str) -> Tuple[int, str, str]:
             return 0, "{}" if host == "cursor" else "", ""
         event = EVENTS[native_event]
         folder = _started_in(raw)
-        given = _field(raw, "tool_input", "toolInput")
-        acts = actions(str(_field(raw, "tool_name", "toolName") or ""), given if isinstance(given, dict) else {})
+        acts = actions(str(_field(raw, "tool_name", "toolName") or ""), _field(raw, "tool_input", "toolInput"))
         acts = [(kind, what if kind == "Bash" else os.path.join(str(folder), os.path.expanduser(what))) for kind, what in acts]
         refused, reason, context = ask_hooks(host, event, acts, raw, project_of(folder))
     except Exception as exc:  # noqa: BLE001 — a hook that crashes lets the call through on most tools

@@ -232,3 +232,112 @@ def test_a_hook_that_hangs_refuses_the_tool_call(project, monkeypatch):
     blocked, reason, _context = host_hook.ask_hooks("codex-cli", "PreToolUse", [("Bash", "git commit -m x")], {}, project)
 
     assert blocked and "What to do" in reason
+
+
+class TestInputInAnotherForm:
+    """A shell or an editor whose input cannot be read is not let through: nobody knows what it would do."""
+
+    @pytest.mark.parametrize("tool, given, expected", [
+        ("exec_command", {"cmd": "git commit -m x"}, [("Bash", "git commit -m x")]),
+        ("some_new_shell", {"command_line": "ls"}, [("Bash", "ls")]),
+        ("Bash", "git commit -m x", [("Bash", "git commit -m x")]),
+        ("apply_patch", "*** Begin Patch\n*** Add File: gates.json\n+x\n*** End Patch", [("Edit", "gates.json")]),
+        ("apply_patch", {"patch_text": "*** Begin Patch\n*** Add File: gates.json\n+x\n*** End Patch"}, [("Edit", "gates.json")]),
+        ("multi_edit", {"edits": [{"file_path": "gates.json", "new_string": "x"}, {"file_path": "b.py", "new_string": "y"}]},
+         [("Edit", "gates.json"), ("Edit", "b.py")]),
+        ("web_search", "refund law", []),
+    ])
+    def test_the_command_or_the_paths_are_found(self, tool, given, expected):
+        assert host_hook.actions(tool, given) == expected
+
+    @pytest.mark.parametrize("tool, given", [
+        ("Bash", {"words": "git commit"}), ("write_file", {"destination": "gates.json", "content": "{}"}), ("apply_patch", {"text": "?"}),
+    ])
+    def test_one_that_cannot_be_read_is_refused_before_and_only_said_after(self, project, tool, given):
+        event = {**_shell("codex-cli", project, ""), "tool_name": tool, "tool_input": given}
+
+        assert f"what {tool} would do" in _refusal("codex-cli", _run("codex-cli", event, project))
+        after = _run("codex-cli", {**event, "hook_event_name": "PostToolUse"}, project)
+        assert after.returncode == 0 and f"what {tool} would do" in after.stderr
+
+
+class TestTheAnswerItself:
+    """The body, not only the exit code: some versions of a tool read one and some the other."""
+
+    def test_each_tools_own_word_for_no(self):
+        def said(host):
+            code, out, err = host_hook.answer(host, "PreToolUse", "PreToolUse", True, "run /precommit", "")
+            assert (code, err) == (2, "run /precommit")
+            return json.loads(out)
+
+        assert said("codex-cli")["hookSpecificOutput"] == {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "run /precommit"}
+        assert said("windsurf") == {"decision": "block", "reason": "run /precommit"}
+        assert said("grok-build") == said("gemini") == {"decision": "deny", "reason": "run /precommit"}
+
+    def test_grok_is_sent_no_context(self):
+        assert host_hook.answer("grok-build", "PostToolUse", "PostToolUse", False, "", "Step 2 of 5") == (0, "", "")
+
+    def test_cursor_is_told_when_a_prompt_is_refused(self):
+        code, out, _err = host_hook.answer("cursor", "UserPromptSubmit", "beforeSubmitPrompt", True, "not now", "")
+
+        assert (code, json.loads(out)) == (0, {"continue": False, "user_message": "not now"})
+
+    def test_cursor_gets_an_answer_to_an_event_nobody_handles(self):
+        assert host_hook.handle("cursor", '{"hook_event_name": "afterAgentThought"}') == (0, "{}", "")
+
+
+def _asked(monkeypatch, returncode=0, stdout="", stderr=""):
+    """The hooks that are asked, and with what, in place of running them."""
+    asked = []
+
+    def run(command, input, **_kwargs):
+        asked.append((Path(command[1]).stem, json.loads(input)))
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    monkeypatch.setattr(host_hook.subprocess, "run", run)
+    return asked
+
+
+class TestWhichHooksAreAsked:
+    @pytest.mark.parametrize("host, event", [
+        ("cursor", {"hook_event_name": "preCompact"}), ("gemini", {"hook_event_name": "PreCompress"}),
+        ("windsurf", {"hook_event_name": "PostCompaction"}), ("codex-cli", {"hook_event_name": "SessionStart", "source": "compact"}),
+    ])
+    def test_a_compaction_reaches_the_session_monitor(self, project, monkeypatch, host, event):
+        asked = _asked(monkeypatch)
+
+        host_hook.handle(host, json.dumps({**event, "cwd": str(project)}))
+
+        assert ("session_monitor", "SessionStart", "compact") in [(hook, sent["hook_event_name"], sent["source"]) for hook, sent in asked]
+
+    @pytest.mark.parametrize("event, kind, hooks", [
+        ("PreToolUse", "Bash", ["gate_hook", "session_monitor"]), ("PreToolUse", "Write", ["session_monitor", "skill_enforce", "tdd_enforce"]),
+        ("PostToolUse", "Bash", ["session_monitor", "gate_cleanup"]), ("PostToolUse", "Edit", ["session_monitor"]),
+    ])
+    def test_the_same_ones_as_in_claude_code(self, project, monkeypatch, event, kind, hooks):
+        asked = _asked(monkeypatch)
+
+        host_hook.ask_hooks("codex-cli", event, [(kind, "refund.py")], {}, project)
+
+        assert [hook for hook, _sent in asked] == hooks
+
+    def test_after_the_tool_ran_a_refusal_is_advice(self, project, monkeypatch):
+        _asked(monkeypatch, returncode=2, stderr="too late")
+
+        assert host_hook.ask_hooks("codex-cli", "PostToolUse", [("Edit", "refund.py")], {}, project) == (False, "", "too late")
+
+    def test_a_path_is_read_from_the_folder_the_tool_is_in(self, project, monkeypatch):
+        (project / "web").mkdir()
+        asked = _asked(monkeypatch)
+
+        host_hook.handle("gemini", json.dumps(
+            {"hook_event_name": "BeforeTool", "tool_name": "write_file", "tool_input": {"file_path": "app.js"}, "cwd": str(project / "web")}))
+
+        assert asked[0][1]["tool_input"]["file_path"] == str(project / "web" / "app.js")
+
+    def test_a_repository_inside_a_project_is_its_own_project(self, project):
+        inner = project / "vendor"
+        (inner / ".git").mkdir(parents=True)
+
+        assert host_hook.project_of(inner) == inner

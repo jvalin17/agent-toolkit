@@ -22,7 +22,14 @@ from config_generator import HOST_DEST, NO_LONGER_USED, host_config_data  # noqa
 from host_config import load_host_config  # noqa: E402
 
 # A hook of this toolkit, from this copy or another, from this version or an earlier one.
-OURS = re.compile(r"/hooks/(?:host_hook|gate_hook|session_monitor|session_init|skill_enforce|skill_passed|tdd_enforce|taxonomy_enforce|gate_cleanup|route_to_skill|deferral_detect)\.py|/update\.sh")
+OURS = re.compile(r"/hooks/(?:host_hook|gate_hook|session_monitor|session_init|skill_enforce|skill_passed|tdd_enforce|taxonomy_enforce|gate_cleanup|route_to_skill|deferral_detect)\.py")
+OUR_UPDATE = re.compile(r"^bash (\S+)/update\.sh \|\| true$")  # what an earlier version wrote; a user may have an update.sh too
+
+
+def _is_ours(hook: object) -> bool:
+    command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+    update = OUR_UPDATE.match(command)
+    return bool(OURS.search(command) or (update and (Path(update[1]) / "hooks" / "gate_hook.py").is_file()))
 
 
 def _without_ours(entries: list) -> list:
@@ -30,10 +37,10 @@ def _without_ours(entries: list) -> list:
     kept = []
     for entry in entries:
         if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
-            theirs = [hook for hook in entry["hooks"] if not (isinstance(hook, dict) and OURS.search(str(hook.get("command", ""))))]
+            theirs = [hook for hook in entry["hooks"] if not _is_ours(hook)]
             if theirs:
                 kept.append({**entry, "hooks": theirs})
-        elif not (isinstance(entry, dict) and OURS.search(str(entry.get("command", "")))):
+        elif not _is_ours(entry):
             kept.append(entry)
     return kept
 

@@ -170,3 +170,27 @@ class TestWhereItShows:
         run_route_to_skill(json.dumps({"prompt": "/pilot-assist"}), project)
 
         assert (project / ".scratch/pilot-assist/state.json").read_text() == before
+
+
+def test_a_document_is_no_evidence_of_code(project):
+    record.record(project, "edit", file="docs/refund.md", test=False)
+    _plan(project, ("implementation", "done"), ("push", "pending"))
+
+    assert state_module.unproven_steps(project) == ["implementation"]
+
+
+def test_a_commit_made_through_the_gate_is_evidence(project):
+    record.record(project, "gated_clean", commit="a1b2c3d4")
+    _plan(project, ("commit", "done"), ("push", "pending"))
+
+    assert state_module.unproven_steps(project) == []
+
+
+def test_a_record_that_cannot_be_read_accuses_nobody(project, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise ValueError("damaged")
+
+    _plan(project, ("verify", "done"), ("push", "pending"))
+    monkeypatch.setattr(record, "read_record", broken)
+
+    assert state_module.unproven_steps(project) == []

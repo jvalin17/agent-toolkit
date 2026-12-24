@@ -4,6 +4,7 @@ It must answer, take simple data, refuse a visitor who is not logged in, and sti
 """
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -326,3 +327,43 @@ class TestInsidePrecommit:
 
         for word in (".scratch/pilot-assist/app-check.json", '"needs_login"', '"cannot_run"', '"pilot_assist_app_check": false'):
             assert word in text
+
+
+def test_a_description_from_an_earlier_run_does_not_count(project):
+    _describe(project)
+    old = time.time() - 3600
+    os.utime(project / app_check.CHECK_RELATIVE, (old, old))
+
+    reasons, _notes = _check(project)
+
+    assert len(reasons) == 1 and reasons[0].startswith("app check missing")
+
+
+def test_an_app_that_answers_only_with_errors_is_not_ready(project):
+    server = project / "server.py"
+    server.write_text(server.read_text().replace("self._answer(200, b'{\"ok\": true}')", "self._answer(500)"))
+    _describe(project, wait_seconds=1)
+
+    reasons, _notes = _check(project)
+
+    assert len(reasons) == 1 and "it answered 500" in reasons[0]
+
+
+def test_an_error_to_a_simple_request_blocks_without_an_expected_status(project):
+    _describe(project, send=[{"path": "/no-such-page"}])
+
+    reasons, _notes = _check(project)
+
+    assert len(reasons) == 1 and "GET /no-such-page answered 404 to a simple request" in reasons[0]
+
+
+@pytest.mark.parametrize("changes, said", [
+    ({"port": 70000}, '"port" must be'), ({"env": ["A=1"]}, '"env" must be'), ({"start": "python3 'app.py"}, "cannot be read as a command"),
+    ({"send": [{"path": "/refunds", "headers": "none"}]}, '"headers" must be'), ({"https": {"by": "hosting", "name": " "}}, "name the hosting"),
+])
+def test_a_description_with_a_mistake_says_which(project, changes, said):
+    _describe(project, **changes)
+
+    reasons, _notes = _check(project)
+
+    assert len(reasons) == 1 and reasons[0].startswith("app check not usable") and said in reasons[0]

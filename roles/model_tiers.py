@@ -41,7 +41,8 @@ def model_id(model: str) -> str:
 
 
 def tier_of(model: str) -> Optional[str]:
-    """The tier of a model given by name or by any id that holds the name; None when it is not in the table."""
+    """The tier of a model given by its id, by name or by another id that holds the name; None when it is not in the table."""
     model = (model or "").lower()
-    found = [(len(one), tier) for tier in TIERS for one in _TABLE["tiers"][tier].values() if one.lower() in model]
-    return max(found)[1] if found else None
+    texts = [(text.lower(), tier) for tier in TIERS for one in _TABLE["tiers"][tier].values() for text in (one, model_id(one))]
+    found = [(len(text), tier) for text, tier in texts if text in model]
+    return max(found)[1] if found else None  # the longest: one name can sit inside another model's id

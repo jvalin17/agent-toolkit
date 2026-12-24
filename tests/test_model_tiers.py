@@ -87,3 +87,10 @@ def test_the_manager_text_names_tiers_and_the_table():
 
     assert "roles/models.json" in text
     assert not PRODUCT.search(text)
+
+
+@pytest.mark.parametrize("tier", model_tiers.TIERS)
+def test_an_api_id_has_the_tier_of_its_name(tier):
+    """One name can sit inside the id of another, cheaper model."""
+    for model in model_tiers.names([tier]):
+        assert model_tiers.tier_of(model_tiers.model_id(model)) == tier

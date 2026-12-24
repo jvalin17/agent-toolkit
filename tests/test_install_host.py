@@ -161,3 +161,21 @@ def test_the_document_says_what_is_enforced_where():
         assert name in table
     assert re.search(r"not (?:been )?tried", table), "it must say that no real tool was run"
     assert set(SUPPORTED_TOOLS) == {"claude-code", *FILES}
+
+
+def test_a_hook_of_the_user_that_is_called_update_stays(tmp_path):
+    path = tmp_path / ".cursor" / "hooks.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"version": 1, "hooks": {"preToolUse": [{"command": "/opt/team/update.sh --check"}, {"command": f"bash {ROOT}/update.sh || true"}]}}))
+
+    commands = _commands("cursor", _install("cursor", tmp_path), "preToolUse")
+
+    assert "/opt/team/update.sh --check" in commands
+    assert not any(f"{ROOT}/update.sh" in command for command in commands)
+
+
+def test_an_old_file_that_is_not_ours_is_not_named(tmp_path):
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "config.toml").write_text('model = "o3"\n')
+
+    assert "no_longer_used" not in install_host_hooks("codex-cli", tmp_path, toolkit_root=ROOT)
