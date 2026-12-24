@@ -177,7 +177,7 @@ def cmd_learn(project_dir: Path, what: str, args) -> int:
     import pilot_assist_learning as learning
 
     if what == "note":
-        written, message = learning.add_note(project_dir, args.file, args.method, args.item, args.why, args.concept)
+        written, message = learning.add_note(project_dir, args.file, args.method, args.item, args.why, args.concept, args.pattern)
         print(f"pilot-assist: {message}")
         return 0 if written else 1
     if what == "stale":
@@ -321,6 +321,7 @@ def main(argv=None) -> int:
     p_run.add_argument("--item", default="", help="learn note, learn explain: the plan item (slab) it belongs to")
     p_run.add_argument("--why", default="", help="learn note: one or two plain sentences")
     p_run.add_argument("--concept", default="", help="learn note: an idea the reader may not know, named and explained in a line")
+    p_run.add_argument("--pattern", default="", help='learn note: the code or design pattern the method uses, as "Name: what it solves here"')
     p_run.add_argument("--name", default="", help="learn idea: the thing explained; alone, prints what was saved about it")
     p_run.add_argument("--text", default="", help="learn idea: one or two sentences, kept for the whole project")
     p_run.add_argument("--replace", action="store_true", help="learn idea: save it again because the old text is no longer true")

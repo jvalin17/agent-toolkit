@@ -25,6 +25,8 @@ python3 <toolkit>/scripts/atk.py pilot-assist learn note --file src/cart/total.p
 - `--why` is one or two plain sentences: what it is for, and why it is written this way and not the obvious other way.
 - `--concept` names anything the reader may not know: an interface, an abstraction, a construct of the language (a list comprehension, a decorator, a generic). **Nothing of that kind is introduced without a note that names it.**
 
+- `--pattern "Adapter: the shop calls our own refund function, so the payment library can be swapped"` when the method uses a code pattern (guard clause, early return, dependency injection) or a design pattern (adapter, repository, strategy). Write the usual English name first; the script looks it up in the toolkit's book notes and shows what they say. Only a pattern you applied on purpose: never name one after the fact to make the code look better, and never add one so that there is something to teach.
+
 **Infrastructure, settings and schema count too.** A Terraform resource, a Dockerfile stage, a Kubernetes or Compose service, a table or a migration gets a note like a method does: `--method` is its name as it stands in the file (`shop` for `resource "aws_db_instance" "shop"`, `api` for a Compose service, `refunds` for `CREATE TABLE refunds`), `--why` says what it is for and what talks to it, and `--concept` names the idea behind it (a security group, a foreign key, a multi-stage build, why a column is added before the old one is dropped).
 
 ```

@@ -46,6 +46,7 @@ CONFIG_SWITCH = "pilot_assist_learning"
 CONFIG_NOTES = "pilot_assist_notes"
 DEFAULT_NOTES = "docs/feature-notes.jsonl"
 PROMPT_FILE = Path(__file__).resolve().parent.parent / "skills" / "learning" / "after-slab.md"
+BOOK_NOTES = Path(__file__).resolve().parent.parent / "roles" / "books-knowledge.json"
 PLAN_RELATIVE = Path(".scratch") / "execution-plan.json"
 MAX_TEXT_CHARS = 400
 MAX_TESTS = 6
@@ -248,6 +249,48 @@ def idea(project_dir: Path, name: str, text: str = "", replace: bool = False) ->
     return (False, f"pilot-assist: nothing saved: {problem}") if problem else (True, f"pilot-assist: saved: {name}")
 
 
+# Book notes that speak of one platform's own classes, and the files they are for.
+PLATFORM_NOTES = {"android": (".kt", ".java"), "ios": (".swift", ".m")}
+
+
+def _pattern_name(text: str) -> str:
+    """"The Adapter Pattern: why" and "adapter" are one name."""
+    return re.sub(r"^the\s+|\s+(?:design\s+)?(?:pattern|principle)s?$", "", text.split(":", 1)[0].strip().lower()).strip()
+
+
+def _is_entry_of(title: str, name: str) -> bool:
+    """An entry is found by its whole name or the first it lists; by its beginning only when that is two words or more."""
+    first = re.split(r"[,(/]", title)[0].strip()
+    return name in (title, first) or name + "s" in (title, first) or (" " in name and title.startswith(name + " "))
+
+
+def from_the_books(pattern: str, relative: str = "") -> str:
+    """What the toolkit's book notes say of this pattern, with the books they name as their source. "" when it is not in them.
+
+    Only the name an entry carries counts (its bold words), not a word somewhere in a sentence: no book is credited by chance.
+    """
+    name = _pattern_name(pattern)
+    if len(name) < 4:
+        return ""
+    try:
+        notes = json.loads(BOOK_NOTES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    found: List[Tuple[int, int, str]] = []
+    for role, text in notes.items() if isinstance(notes, dict) else ():
+        if role in PLATFORM_NOTES and not relative.endswith(PLATFORM_NOTES[role]):
+            continue
+        named = re.search(r"(?m)^\*(?:Primary source|Sources): *([^*\n]+)\*", str(text))
+        drawn_from = f"{role}, drawn from {named.group(1).strip()}" if named else role
+        for line in str(text).split("\n"):
+            entry = re.match(r"\s*(?:[-|]|\d+\.)\s*\*\*([^*]+)\*\*(.*)", line)
+            title = _pattern_name(entry.group(1).rstrip(".:")) if entry else ""
+            if entry and _is_entry_of(title, name):
+                said = re.sub(r"^[\s|:.—-]+|[\s|]+$", "", entry.group(2)).replace("**", "")
+                found.append((title != name, not named, f"({drawn_from}):** {entry.group(1).rstrip('.:')}: {_clean(said)}"))
+    return min(found, key=lambda one: one[:2])[2] if found else ""
+
+
 def after_slab(project_dir: Path) -> str:
     """The prompt that turns the facts of a slab into the explanation, with the names of what the user was already told. "" with learning off."""
     if not is_on(project_dir):
@@ -256,7 +299,7 @@ def after_slab(project_dir: Path) -> str:
     return f"\n---\n\n{PROMPT_FILE.read_text(encoding='utf-8').strip()}\n\nAlready explained, do not explain again: {known}\n"
 
 
-def add_note(project_dir: Path, relative: str, method: str, item: str, why: str, concept: str = "") -> Tuple[bool, str]:
+def add_note(project_dir: Path, relative: str, method: str, item: str, why: str, concept: str = "", pattern: str = "") -> Tuple[bool, str]:
     """Record why one method is there. Returns (written, what to tell the caller)."""
     project_dir = Path(project_dir)
     relative, method, item, why, concept = _clean(relative), _clean(method), _clean(item), _clean(why), _clean(concept)
@@ -279,7 +322,7 @@ def add_note(project_dir: Path, relative: str, method: str, item: str, why: str,
         return False, f"no note written: {why_not}"
     entry = {
         "date": time.strftime("%Y-%m-%d", time.localtime()), "run": (work_record._read_run(project_dir) or {}).get("number", 0),
-        "file": relative, "method": method, "item": item, "why": why, "concept": concept, "commit": _head(project_dir),
+        "file": relative, "method": method, "item": item, "why": why, "concept": concept, "pattern": _clean(pattern), "commit": _head(project_dir),
         "pending": _pending(project_dir, relative, line),
     }
     problem = _append(path, entry)
@@ -337,6 +380,7 @@ def explain(project_dir: Path, item: str = "") -> str:
     if not notes:
         return "Nothing to explain: no note was written" + (f' for "{item}"' if item else " in this run") + ".\n"
     reasons = _plan_reasons(project_dir)
+    known = {_pattern_name(name) for name in read_ideas(project_dir)}  # explained before: only named now
     out: List[str] = []
     by_item: Dict[str, List[dict]] = {}
     for note in notes:
@@ -354,6 +398,13 @@ def explain(project_dir: Path, item: str = "") -> str:
                 out.append(f"- **What goes in:** {takes}")
             if note.get("concept"):
                 out.append(f"- **New idea here:** {note['concept']}")
+            if note.get("pattern"):
+                out.append(f"- **Pattern used:** {note['pattern']}")
+                told = _pattern_name(note["pattern"])
+                book = "" if told in known else from_the_books(note["pattern"], note["file"])
+                known.add(told)
+                if book:
+                    out.append(f"- **From the toolkit's book notes {book}")
             tests = _covering_tests(project_dir, note["method"])
             shown = ", ".join(f"`{test}`" for test in tests[:MAX_TESTS]) + (f" and {len(tests) - MAX_TESTS} more" if len(tests) > MAX_TESTS else "")
             out.append(f"- **Tests that cover it:** {shown or 'none mention it by name'}\n")

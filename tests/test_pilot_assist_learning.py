@@ -507,6 +507,68 @@ class TestThePromptAfterASlab:
     def test_the_prompt_is_short_and_asks_for_what_the_user_wanted(self):
         text = learning.PROMPT_FILE.read_text()
 
-        assert len(text.split()) <= 260  # it is read after every slab
+        assert len(text.split()) <= 300  # it is read after every slab
         for wanted in ("connect", "setting", "syntax", "Check it yourself", "learn idea", "never its value", "exam"):
             assert wanted in text, wanted
+
+
+class TestPatternsAndBooks:
+    """The user, 2026-12-24: name code and design patterns, and the toolkit's book knowledge when it was applied."""
+
+    PATTERN = "Adapter: the shop calls our own refund function, so the payment library can be swapped."
+
+    def _explained(self, project, capsys, pattern):
+        assert _learn(project, "note", "--file", "cart/total.py", "--method", "round_total", "--item", "round totals", "--why", WHY, "--pattern", pattern) == 0
+        capsys.readouterr()
+        _learn(project, "explain", "--item", "round totals")
+        return capsys.readouterr().out
+
+    def test_a_pattern_is_shown_with_what_the_book_notes_say_of_it(self, project, capsys):
+        out = self._explained(project, capsys, self.PATTERN)
+
+        assert f"- **Pattern used:** {self.PATTERN}" in out
+        line = next(one for one in out.split("\n") if one.startswith("- **From the toolkit's book notes"))
+        assert "Adapter" in line and "|" not in line and "**" not in line.split(":**", 1)[1]
+        assert "GoF" in line  # the notes name their sources; the reader is told which
+
+    @pytest.mark.parametrize("pattern", ["Guard clause: a wrong refund is sent back first.", "a: too short to look up", "for: a word that stands in every line"])
+    def test_no_book_is_named_for_a_pattern_the_notes_do_not_have(self, project, capsys, pattern):
+        out = self._explained(project, capsys, pattern)
+
+        assert "**Pattern used:**" in out and "- **From the toolkit's book notes" not in out
+
+    @pytest.mark.parametrize("name", ["Adapter pattern", "adapter", "The Adapter Pattern"])
+    def test_the_name_is_found_however_it_is_written(self, name):
+        assert "Adapter" in learning.from_the_books(name)
+
+    @pytest.mark.parametrize("name", ["Clean", "Data", "Strategy for refunds"])
+    def test_the_first_word_of_an_entry_is_not_its_name(self, name):
+        assert learning.from_the_books(name) == ""
+
+    def test_an_entry_that_lists_several_is_found_by_each_first_name(self):
+        assert "Circuit breakers" in learning.from_the_books("Circuit breaker")
+        assert "Single Responsibility" in learning.from_the_books("Single Responsibility Principle")
+
+    def test_notes_on_one_platform_are_kept_to_its_files(self):
+        """The Android notes on Repository speak of ViewModel and Room: no use to the reader of a Python shop."""
+        assert "ViewModel" in learning.from_the_books("Repository", "app/RefundRepository.kt")
+        assert learning.from_the_books("Repository", "shop/refunds.py") == ""
+
+    def test_a_pattern_explained_before_is_only_named(self, project, capsys):
+        _learn(project, "idea", "--name", "Adapter", "--text", "An adapter puts our own function in front of a library.")
+
+        out = self._explained(project, capsys, self.PATTERN)
+
+        assert "**Pattern used:**" in out and "- **From the toolkit's book notes" not in out
+
+    def test_a_note_with_no_pattern_says_nothing_of_one(self, project):
+        _note(project)
+        assert "Pattern used" not in learning.explain(project, "round totals")
+
+    def test_without_the_book_notes_the_explanation_still_comes(self, project, monkeypatch, tmp_path):
+        monkeypatch.setattr(learning, "BOOK_NOTES", tmp_path / "none.json")
+        assert learning.from_the_books("Adapter") == ""
+
+    def test_the_prompt_and_the_skill_ask_for_it(self):
+        prompt, skill = learning.PROMPT_FILE.read_text(), (ROOT / "skills" / "learning" / "SKILL.md").read_text()
+        assert "Pattern used" in prompt and "book" in prompt and "--pattern" in skill
