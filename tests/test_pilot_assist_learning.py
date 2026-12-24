@@ -357,3 +357,48 @@ class TestInfrastructureAndSchemaAreTaughtToo:
         text = (ROOT / "skills" / "learning" / "SKILL.md").read_text()
 
         assert "Infrastructure, settings and schema count too" in text and "--file infra/db.tf --method shop" in text
+
+
+class TestWhatCountsAsANewMethod:
+    @pytest.mark.parametrize("line", [
+        "async with timeout(5):", "    async for row in stream(rows):", "export default defineConfig({", "    static async with(lock):",
+    ])
+    def test_a_call_after_a_word_of_the_language_is_not_a_method(self, line):
+        assert "timeout" not in learning.methods_defined({1: line}) and "defineConfig" not in learning.methods_defined({1: line})
+        assert "stream" not in learning.methods_defined({1: line})
+
+    def test_methods_of_a_moved_file_need_no_new_notes_but_what_was_added_there_does(self, project):
+        (project / "cart" / "labels.py").write_text("def label(item):\n    return item.title()\n\n\ndef short(item):\n    return item[:8]\n")
+        _git(project, "add", "cart/labels.py")
+        _git(project, "commit", "-q", "-m", "labels", "cart/labels.py")
+        _git(project, "mv", "cart/labels.py", "cart/names.py")
+        with (project / "cart" / "names.py").open("a") as handle:
+            handle.write("\n\ndef upper(item):\n    return item.upper()\n")
+        assert _note(project)[0]
+
+        blocking, _notes = learning.precommit_reasons(project)
+
+        assert blocking == ["learning notes missing: learning is on and 1 of 2 new methods or files have no note — cart/names.py: upper"]
+
+    @pytest.mark.parametrize("written", ["./cart/total.py", "cart//total.py", "cart/../cart/total.py"])
+    def test_a_path_written_another_way_is_the_same_file(self, project, written):
+        done, said = _note(project, relative=written)
+        if ".." in written:
+            assert not done  # refused as before: a path is given from the project's folder
+            return
+        assert done, said
+        assert learning.precommit_reasons(project)[0] == []
+
+    def test_a_change_to_a_noted_method_is_seen_also_when_another_method_was_uncommitted_then(self, project):
+        two = "def first(a):\n    return a\n\n\ndef second(b):\n    return b\n"
+        (project / "cart" / "pair.py").write_text(two)
+        _git(project, "add", "cart/pair.py")
+        _git(project, "commit", "-q", "-m", "pair", "cart/pair.py")
+        (project / "cart" / "pair.py").write_text(two.replace("return b", "return b + 1"))
+        assert _note(project, relative="cart/pair.py", method="first")[0]
+        _git(project, "commit", "-q", "-am", "second")
+        assert learning.stale(project) == []
+        (project / "cart" / "pair.py").write_text(two.replace("return b", "return b + 1").replace("return a", "return a + 1"))
+        _git(project, "commit", "-q", "-am", "first")
+
+        assert len(learning.stale(project)) == 1 and learning.stale(project)[0].startswith("cart/pair.py:1 first was changed in ")

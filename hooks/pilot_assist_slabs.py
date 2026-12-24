@@ -15,10 +15,14 @@ Slabs run together only when their file lists do not overlap and none
 depends on another (``depends_on``), at most five at a time. Every other
 slab is built by the main implementer, one at a time, in plan order.
 
-Each parallel agent works in its own git worktree on its own branch. When a
-slab is done the script commits it there (``finish``) and its branch is merged, in plan order; a branch that changed a
-file outside the slab's list is refused, and a conflict stops the merging
-and leaves everything as it was. A slab whose tests fail is returned: it
+Each parallel agent works in its own git worktree on its own branch, which
+starts from the project as it is now, uncommitted work included. When a slab
+is done the script commits it there (``finish``), and ``merge`` brings the
+finished slabs in, in plan order, as changes that are not committed: they go
+through precommit, the commit gate and the user's own yes like every other
+line of the run, and the script never commits on the user's branch. A branch
+that changed a file outside the slab's list is refused, and a conflict stops
+the merging and leaves everything as it was. A slab whose tests fail is returned: it
 goes back to the main implementer and is never handed to a cheap agent
 again.
 
@@ -33,8 +37,10 @@ Standard library only.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -44,6 +50,13 @@ PLAN_RELATIVE = Path(".scratch") / "execution-plan.json"
 STATE_RELATIVE = work_record.RECORD_DIR / "slabs.json"
 WORKTREES_RELATIVE = Path(".scratch") / "pilot-assist" / "slabs"
 BRANCH_PREFIX = "pilot-assist-slab/"
+BASE_PREFIX = "refs/pilot-assist/slab-base/"  # what each slab started from
+# The script's own commits are only a place to keep a slab: the project's git hooks and signing belong to the real commit.
+OWN_COMMIT = (
+    "-c", "user.name=pilot-assist", "-c", "user.email=pilot-assist@localhost", "-c", "commit.gpgsign=false",
+    "-c", f"core.hooksPath={os.devnull}",
+)
+NOT_THE_PROJECTS = (".scratch", ".session", ".gates")
 MAX_TOGETHER = 5
 CHEAP_MODEL = "cheapest"
 MAIN_MODEL = "the main implementer"
@@ -67,9 +80,12 @@ PER_SLAB_TOKENS = 4000
 READ_AND_REWRITE = 3
 
 
-def _git(project_dir: Path, *args: str) -> Tuple[int, str]:
+def _git(project_dir: Path, *args: str, env: Optional[Dict[str, str]] = None) -> Tuple[int, str]:
     try:
-        done = subprocess.run(["git", *args], cwd=str(project_dir), capture_output=True, text=True, errors="replace", timeout=120)
+        done = subprocess.run(
+            ["git", *args], cwd=str(project_dir), capture_output=True, text=True, errors="replace", timeout=120,
+            env={**os.environ, **env} if env else None,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     return done.returncode, (done.stdout + done.stderr).strip()
@@ -93,6 +109,11 @@ def read_slabs(project_dir: Path) -> Tuple[List[dict], str]:
     names = [str(slab["name"]) for slab in slabs]
     if len(set(_slug(name) for name in names)) != len(names):
         return [], f"{PLAN_RELATIVE}: two slabs have the same name"
+    for slab in slabs:
+        if slab.get("depends_on") is not None and not isinstance(slab["depends_on"], list):
+            return [], f'{PLAN_RELATIVE}: "depends_on" of {slab["name"]} must be a list of slab names'
+        if isinstance(slab.get("files"), list):  # "./cart/total.py" and "cart/total.py" are one file
+            slab["files"] = [re.sub(r"^(?:\./+)+", "", one) if isinstance(one, str) else one for one in slab["files"]]
     return slabs, ""
 
 
@@ -194,6 +215,32 @@ def _slab(project_dir: Path, name: str) -> Tuple[Optional[dict], str]:
     return None, f"the plan has no slab called {name}"
 
 
+def _work_so_far(project_dir: Path) -> Tuple[str, str]:
+    """(a commit holding the project as it is now, why there is none). It is on no branch and the user's index is not touched.
+
+    A slab that builds on an earlier one must see it, and what was merged or written since the last commit is not in HEAD.
+    """
+    code, head = _git(project_dir, "rev-parse", "--verify", "-q", "HEAD")
+    if code != 0:
+        return "", "the project has no commit yet; make the first commit before slabs are built side by side"
+    with tempfile.TemporaryDirectory() as folder:
+        own_index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        code, output = _git(project_dir, "read-tree", "HEAD", env=own_index)
+        if code == 0:
+            code, output = _git(project_dir, "add", "-A", "--", ":/", env=own_index)
+        if code == 0:  # the toolkit's own folders go back to what HEAD holds of them, usually nothing
+            code, output = _git(project_dir, "reset", "-q", "HEAD", "--", *NOT_THE_PROJECTS, env=own_index)
+        if code == 0:
+            code, output = _git(project_dir, "write-tree", env=own_index)
+    if code != 0:
+        return "", output.splitlines()[-1] if output else "git failed"
+    tree = output.splitlines()[-1]
+    if tree == _git(project_dir, "rev-parse", "HEAD^{tree}")[1]:
+        return head, ""
+    code, commit = _git(project_dir, *OWN_COMMIT, "commit-tree", tree, "-p", "HEAD", "-m", "The project when the slab was started")
+    return (commit, "") if code == 0 else ("", commit)
+
+
 def start(project_dir: Path, name: str) -> Tuple[bool, str]:
     """Give a cheap slab its own worktree and branch. Returns (started, the worktree's path or why not)."""
     project_dir = Path(project_dir)
@@ -207,12 +254,34 @@ def start(project_dir: Path, name: str) -> Tuple[bool, str]:
     place = project_dir / WORKTREES_RELATIVE / slug
     if place.exists():
         return False, f"{slab['name']} already has a worktree at {place.relative_to(project_dir).as_posix()}"
+    base, problem = _work_so_far(project_dir)
+    if not base:
+        return False, f"the worktree could not be made ({problem})"
     place.parent.mkdir(parents=True, exist_ok=True)
-    code, output = _git(project_dir, "worktree", "add", "-q", "-b", BRANCH_PREFIX + slug, str(place), "HEAD")
+    code, output = _git(project_dir, "worktree", "add", "-q", "-b", BRANCH_PREFIX + slug, str(place), base)
+    if code == 0:
+        code, output = _git(project_dir, "update-ref", BASE_PREFIX + slug, base)
     if code != 0:
         return False, f"the worktree could not be made ({output.splitlines()[-1] if output else 'git failed'})"
     work_record.record(project_dir, "slab_started", slab=str(slab["name"]))
     return True, place.relative_to(project_dir).as_posix()
+
+
+def _is_its_worktree(place: Path, branch: str) -> bool:
+    """Whether this folder is the slab's own worktree. In any other folder git would answer for the project around it."""
+    code, top = _git(place, "rev-parse", "--show-toplevel")
+    return code == 0 and os.path.realpath(top) == os.path.realpath(place) and _git(place, "symbolic-ref", "--short", "-q", "HEAD")[1] == branch
+
+
+def _ignored(project_dir: Path, place: Path, slab: dict) -> List[str]:
+    """Files on the slab's list that are there and that git ignores: a commit would leave them out and removing the worktree lose them."""
+    prefix = _git(project_dir, "rev-parse", "--show-prefix")[1].strip()
+    names = [prefix + str(one) for one in slab.get("files") or []]
+    return [
+        name[len(prefix):] for name in names
+        if (place / name).exists() and _git(place, "ls-files", "--error-unmatch", "--", name)[0] != 0
+        and _git(place, "check-ignore", "-q", "--", name)[0] == 0
+    ]
 
 
 def finish(project_dir: Path, name: str) -> Tuple[bool, str]:
@@ -221,18 +290,26 @@ def finish(project_dir: Path, name: str) -> Tuple[bool, str]:
     slab, problem = _slab(project_dir, name)
     if slab is None:
         return False, problem
-    place = project_dir / WORKTREES_RELATIVE / _slug(str(slab["name"]))
+    slug = _slug(str(slab["name"]))
+    place = project_dir / WORKTREES_RELATIVE / slug
     if not place.is_dir():
         return False, f"{slab['name']} has no worktree; start it first (slabs start)"
+    if not _is_its_worktree(place, BRANCH_PREFIX + slug):
+        return False, f"{place.relative_to(project_dir).as_posix()} is not the slab's own worktree; nothing was committed. Run slabs return, then build the slab yourself"
+    left_out = _ignored(project_dir, place, slab)
+    if left_out:
+        return False, (
+            f"{slab['name']}: git ignores {', '.join(left_out[:5])}, so it would not come across; nothing was committed. "
+            "Such a slab is for the main implementer (slabs return)"
+        )
     changed = [line for line in _git(place, "status", "--porcelain")[1].splitlines() if line]
     if not changed:
+        if _git(place, "rev-list", "--count", f"{BASE_PREFIX}{slug}..HEAD")[1] not in ("", "0"):
+            return True, f"{slab['name']} is already committed in its worktree; merge it with slabs merge"
         return False, f"{slab['name']}: nothing was changed in its worktree"
     code, output = _git(place, "add", "-A")
     if code == 0:
-        code, output = _git(
-            place, "-c", "user.name=pilot-assist", "-c", "user.email=pilot-assist@localhost",
-            "commit", "-q", "-m", f"Slab: {slab['name']}",
-        )
+        code, output = _git(place, *OWN_COMMIT, "commit", "-q", "-m", f"Slab: {slab['name']}")
     if code != 0:
         said = next((line.strip() for line in output.splitlines() if line.strip()), "git gave no reason")
         return False, f"{slab['name']}: its work could not be committed ({said})"
@@ -247,6 +324,7 @@ def _remove(project_dir: Path, slug: str) -> None:
         _git(project_dir, "worktree", "remove", "--force", str(place))
     _git(project_dir, "worktree", "prune")  # a folder deleted by hand is still listed, and its branch could not be deleted
     _git(project_dir, "branch", "-D", BRANCH_PREFIX + slug)
+    _git(project_dir, "update-ref", "-d", BASE_PREFIX + slug)
 
 
 def give_back(project_dir: Path, name: str) -> Tuple[bool, str]:
@@ -264,8 +342,44 @@ def give_back(project_dir: Path, name: str) -> Tuple[bool, str]:
     return True, f"{slab['name']} goes back to the main implementer; its worktree and branch are removed"
 
 
+def _bring_in(project_dir: Path, base: str, branch: str) -> Tuple[bool, str]:
+    """Put what the branch changed since ``base`` into the project's files, all of it or nothing. The index and HEAD stay as they are."""
+    top = Path(_git(project_dir, "rev-parse", "--show-toplevel")[1])
+    with tempfile.TemporaryDirectory() as folder:
+        patch = str(Path(folder) / "slab.patch")
+        code, output = _git(
+            project_dir, "diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", f"--output={patch}", base, branch,
+        )
+        if code != 0:
+            return False, output
+        apply = ("apply", "--whitespace=nowarn", "-p1")
+        code, output = _git(top, *apply, patch)
+        if code != 0 and _git(top, *apply, "--check", "-R", patch)[0] == 0:
+            return True, ""  # it is in already: an earlier merge was stopped before it could clean up
+    return code == 0, output
+
+
+def _carry_seen_edits(project_dir: Path, place: Path, names: List[str], prefix: str) -> None:
+    """The hooks saw the slab's edits in its worktree; note them for the same files in the project.
+
+    Only a file that still is what the hooks saw is noted, so one changed through the shell stays unseen.
+    """
+    try:
+        import gate_integrity
+
+        seen = gate_integrity.seen_file_hashes(project_dir)
+        for name in names:
+            there, here = place / name, project_dir / name[len(prefix):]
+            known = seen.get(os.path.realpath(there))
+            if known and known == gate_integrity._file_hash(there):
+                gate_integrity.record_seen_file(project_dir, str(here.resolve()))
+    except Exception:  # noqa: BLE001 — not noted is the stricter outcome: the gate check then names the file
+        pass
+
+
 def merge(project_dir: Path) -> dict:
-    """Merge the finished slab branches in plan order. Stops at the first that cannot be merged and changes nothing for it.
+    """Bring the finished slabs into the project, in plan order, as uncommitted changes. Stops at the first that does not fit and changes nothing for it.
 
     A slab whose branch holds no commit yet is still being built: it waits and holds up no other.
     """
@@ -282,7 +396,7 @@ def merge(project_dir: Path) -> dict:
 
     for slab in slabs:
         slug = _slug(str(slab["name"]))
-        branch = BRANCH_PREFIX + slug
+        branch, base = BRANCH_PREFIX + slug, BASE_PREFIX + slug
         if _git(project_dir, "rev-parse", "--verify", "-q", branch)[0] != 0:
             continue
         place = project_dir / WORKTREES_RELATIVE / slug
@@ -290,7 +404,7 @@ def merge(project_dir: Path) -> dict:
             waiting.append(str(slab["name"]))  # still being built: `slabs finish` commits it when its agent is done
             continue
         # Without rename detection: a rename shows both names, so a file moved away is seen as changed.
-        code, changed = _git(project_dir, "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", f"HEAD...{branch}")
+        code, changed = _git(project_dir, "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", base, branch)
         if code != 0:
             return stop(f"{slab['name']}: its branch cannot be compared ({changed})")
         names = [line for line in changed.splitlines() if line]
@@ -304,26 +418,15 @@ def merge(project_dir: Path) -> dict:
                 f"{slab['name']}: its branch changed files that are not on the slab's list ({', '.join(outside[:5])}); "
                 "the slab goes back to the main implementer (slabs return)"
             )
-        before = _git(project_dir, "rev-parse", "HEAD")[1].strip()
-        code, output = _git(
-            project_dir, "-c", "user.name=pilot-assist", "-c", "user.email=pilot-assist@localhost",
-            "merge", "--no-ff", "--no-edit", "-m", f"Merge slab: {slab['name']}", branch,
-        )
-        if code != 0:
-            conflict = bool(_git(project_dir, "diff", "--name-only", "--diff-filter=U")[1])
-            if _git(project_dir, "rev-parse", "-q", "--verify", "MERGE_HEAD")[0] == 0:
-                _git(project_dir, "merge", "--abort")
-            if conflict:
-                return stop(
-                    f"{slab['name']}: its branch conflicts with what is already merged; nothing was changed. "
-                    "Stop and tell the user, or hand the slab to the main implementer (slabs return)"
-                )
+        fits, output = _bring_in(project_dir, base, branch)
+        if not fits:
             said = next((line.strip() for line in output.splitlines() if line.strip()), "git gave no reason")
             return stop(
-                f"{slab['name']}: git would not merge its branch ({said}). Nothing was changed and the slab's work is kept on its branch. "
-                "Changes in the project that are not committed are the usual cause: commit them or put them aside, then merge again"
+                f"{slab['name']}: its branch conflicts with what is in the project now ({said}); nothing was changed and the slab's work "
+                "is kept on its branch. Stop and tell the user, or hand the slab to the main implementer (slabs return)"
             )
+        _carry_seen_edits(project_dir, place, names, prefix)
+        work_record.record(project_dir, "slab_merged", slab=str(slab["name"]))
         _remove(project_dir, slug)
         merged.append(str(slab["name"]))
-        work_record.record(project_dir, "slab_merged", slab=str(slab["name"]), before=before)  # the code check counts from here
     return {"merged": merged, "stopped": "", "waiting": waiting}

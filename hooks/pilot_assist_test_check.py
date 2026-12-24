@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for gate.atte
 
 import pilot_assist_code_check as code_check
 import pilot_assist_record as work_record
+from gate.attest import not_run
 
 CONFIG_SWITCH = "pilot_assist_test_check"
 CONFIG_BREAKS = "test_check_breaks"
@@ -44,7 +45,7 @@ DEFAULT_BREAKS = 5
 DEFAULT_SECONDS = 300
 RESTORE_RELATIVE = work_record.RECORD_DIR / "test-check-restore.json"
 MAX_LISTED = 8
-NOT_RUN = ("no test runner detected", "skipped inside pytest")
+RESTORED_NOTE = "TEST CHECK (non-blocking): a file an earlier check was stopped on was put back as it was"
 
 # (what to find, what it becomes). Each is tried only outside quotes.
 BREAKS: List[Tuple[re.Pattern, str]] = [
@@ -53,6 +54,7 @@ BREAKS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"(?<![<=])<=(?!=)"), ">"), (re.compile(r"(?<![>=\-])>=(?!=)"), "<"),
     (re.compile(r"(?<=\s)<(?=\s)"), ">="), (re.compile(r"(?<=\s)>(?=\s)"), "<="),
     (re.compile(r"(?<=\s)\+(?=\s)"), "-"), (re.compile(r"(?<=\s)-(?=\s)"), "+"), (re.compile(r"(?<=\s)\*(?=\s)"), "/"),
+    (re.compile(r"(?<=\s)/(?=\s)"), "*"), (re.compile(r"(?<=\s)\*\*(?=\s)"), "*"),
     (re.compile(r"&&"), "||"), (re.compile(r"\|\|"), "&&"),
     (re.compile(r"\band\b"), "or"), (re.compile(r"\bor\b"), "and"),
     (re.compile(r"\btrue\b"), "false"), (re.compile(r"\bfalse\b"), "true"),
@@ -259,7 +261,7 @@ def check(
         if result is None:
             continue
         passed, detail = result
-        if passed and detail.startswith(NOT_RUN):
+        if passed and not_run(detail):
             return [], [f"TEST CHECK (non-blocking): not done, because the project's tests were not run ({detail})"]
         done += 1
         if passed:
@@ -290,7 +292,7 @@ def precommit_reasons(project_dir: Path, ready_so_far: bool) -> Tuple[List[str],
 
     project_dir = Path(project_dir)
     restored = restore_leftover(project_dir)
-    notes = ["TEST CHECK (non-blocking): a file an earlier check was stopped on was put back as it was"] if restored else []
+    notes = [RESTORED_NOTE] if restored else []
     if not run_is_going(project_dir):
         return [], notes
     config = code_check._config(project_dir)

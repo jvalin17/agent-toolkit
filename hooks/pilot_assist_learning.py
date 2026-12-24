@@ -113,7 +113,7 @@ DEFINED = (
     # const name = (...) =>, const name = function
     re.compile(r"^\s*" + MODIFIERS + r"*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)"),
     # public static Type name(
-    re.compile(r"^\s*" + MODIFIERS + r"+(?:[\w<>\[\],.?]+\s+)+([A-Za-z_]\w*)\s*\("),
+    re.compile(r"^\s*" + MODIFIERS + r"+(?:(?!(?:with|for|if|while|return|await|yield|throw|new|else|in|default|export|async)\b)[\w<>\[\],.?]+\s+)+([A-Za-z_]\w*)\s*\("),
 )
 
 
@@ -137,13 +137,35 @@ def _inside(project_dir: Path, relative: str) -> bool:
         return False
 
 
-def _pending(project_dir: Path, relative: str) -> bool:
-    """True when the file has work that is not committed yet: the commit that takes it in is not a later change."""
+def _pending(project_dir: Path, relative: str, line: int) -> bool:
+    """True when the method on this line has work that is not committed yet: the commit that takes it in is not a later change."""
+    import pilot_assist_code_check as code_check
+
     try:
-        done = subprocess.run(["git", "status", "--porcelain", "--", relative], cwd=str(project_dir), capture_output=True, text=True, timeout=30)
-        return done.returncode == 0 and bool(done.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
+        added = code_check.added_lines(Path(project_dir)).get(relative, {})
+        lines = (Path(project_dir) / relative).read_bytes().decode("utf-8", errors="replace").split("\n")
+    except OSError:
         return False
+    indent = len(lines[line - 1]) - len(lines[line - 1].lstrip())
+    end = line
+    for text in lines[line:]:  # to the next line that stands as far left and does not close the method
+        if text.strip() and len(text) - len(text.lstrip()) <= indent and not re.match(r"\s*[)\]}]", text):
+            break
+        end += 1
+    return any(line <= number <= end for number in added)
+
+
+def _methods_moved(project_dir: Path) -> Dict[str, int]:
+    """The defining lines of methods in files this work took away: found again elsewhere, they are moved, not new."""
+    import pilot_assist_code_check as code_check
+
+    moved: Dict[str, int] = {}
+    gone = code_check._git(Path(project_dir), "diff", "--name-only", "--no-renames", "--diff-filter=D", "--relative", "HEAD") or ""
+    for name in (code_check._unquoted(one) for one in gone.split("\n") if one):
+        for line in (code_check._git(Path(project_dir), "show", f"HEAD:./{name}") or "").split("\n"):
+            if any(shape.match(line) for shape in DEFINED):
+                moved[line.strip()] = moved.get(line.strip(), 0) + 1
+    return moved
 
 
 def find_method(project_dir: Path, relative: str, method: str) -> Tuple[int, str]:
@@ -183,6 +205,8 @@ def add_note(project_dir: Path, relative: str, method: str, item: str, why: str,
     missing = [name for name, value in (("--file", relative), ("--method", method), ("--item", item), ("--why", why)) if not value]
     if missing:
         return False, f"no note written: give {', '.join(missing)}"
+    if relative and ".." not in Path(relative).parts:
+        relative = Path(relative).as_posix()  # "./cart/total.py" and "cart/total.py" are one file
     if not _inside(project_dir, relative):
         return False, f"no note written: {relative} is not a file inside the project"
     if method.lower() in NOT_A_METHOD:
@@ -198,7 +222,7 @@ def add_note(project_dir: Path, relative: str, method: str, item: str, why: str,
     entry = {
         "date": time.strftime("%Y-%m-%d", time.localtime()), "run": (work_record._read_run(project_dir) or {}).get("number", 0),
         "file": relative, "method": method, "item": item, "why": why, "concept": concept, "commit": _head(project_dir),
-        "pending": _pending(project_dir, relative),
+        "pending": _pending(project_dir, relative, line),
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -351,12 +375,17 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
         noted = {note["file"] for note in this_run}
         noted_methods = {(note["file"], note["method"]) for note in this_run}
         added = {name: lines for name, lines in sorted(code_check.added_lines(project_dir).items()) if lines and _is_taught(name)}
+        moved = _methods_moved(project_dir)
         blocking: List[str] = []
         missing: List[str] = []
         wanted = 0
         for name, lines in added.items():
             # A method of its own needs a note of its own; a file that defines none (settings, a schema) needs one note.
             methods = methods_defined(lines) if code_check._is_source(name) else []
+            if methods and moved:
+                methods = methods_defined({number: line for number, line in lines.items() if line.strip() not in moved})
+                if not methods:
+                    continue  # the file only moved
             wanted += len(methods) or 1
             without = [method for method in methods if (name, method) not in noted_methods]
             if without:

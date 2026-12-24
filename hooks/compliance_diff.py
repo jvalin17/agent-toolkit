@@ -130,6 +130,7 @@ def check_diff_for_untested_functions(diff_text: str) -> List[str]:
     current_file = None
     source_functions: Dict[str, List[str]] = {}  # file -> [func_names]
     test_functions: List[str] = []
+    had: Dict[str, set] = {}  # file -> functions whose line was taken out: a changed line is not a new function
 
     for line in diff_text.split("\n"):
         # Track which file we're in
@@ -140,6 +141,14 @@ def check_diff_for_untested_functions(diff_text: str) -> List[str]:
             continue
 
         if current_file is None:
+            continue
+
+        if line.startswith("-"):
+            for pattern in FUNCTION_DEF_PATTERNS:
+                m = pattern.match("+" + line[1:])
+                if m:
+                    had.setdefault(current_file, set()).add(m.group(1))
+                    break
             continue
 
         # Only look at added lines
@@ -170,6 +179,8 @@ def check_diff_for_untested_functions(diff_text: str) -> List[str]:
     warnings = []
     for filepath, funcs in source_functions.items():
         for func in funcs:
+            if func in had.get(filepath, ()):
+                continue
             # Look for test_<func> or <func> mentioned in any test function name
             has_test = any(
                 func in test_name or func.lower() in test_name.lower()

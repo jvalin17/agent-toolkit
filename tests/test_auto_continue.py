@@ -495,3 +495,57 @@ class TestMaxSessionCap:
         assert result == 1
         # Ran 2 sessions, then incremented to 3 and stopped
         assert mock_run.call_count == 2
+
+
+class TestTheRunSurvivesANewSession:
+    """The run's record, its frozen list and the gate check's starting point decide what blocks: a new session must find them."""
+
+    KEPT = ("pilot-assist/run.json", "pilot-assist/work.jsonl", "pilot-assist/requirements-frozen.json", "gate-baseline.json",
+            "gate-passes.jsonl", "gate-seen-files.jsonl", "plans-accepted.json")
+
+    def test_only_what_belongs_to_the_session_is_cleared(self, runner):
+        session = runner.project_dir / ".session"
+        for name in (*self.KEPT, "state.json", "exchange-count"):
+            (session / name).parent.mkdir(parents=True, exist_ok=True)
+            (session / name).write_text("{}")
+
+        runner._clean_session_dir()
+
+        assert sorted(path.relative_to(session).as_posix() for path in session.rglob("*") if path.is_file()) == sorted(self.KEPT)
+
+    def test_the_second_session_carries_on_the_same_run(self, runner):
+        from pilot_assist_record import _read_run, handle_prompt
+
+        prompts = []
+
+        def session(prompt):
+            prompts.append(prompt)
+            handle_prompt(runner.project_dir, prompt)
+            if len(prompts) == 2:
+                (runner.project_dir / "HANDOFF.md").unlink()
+            return 0
+
+        with patch.object(runner, "_launch_session", side_effect=session):
+            assert runner.run() == 0
+
+        assert len(prompts) == 2
+        run = _read_run(runner.project_dir)
+        assert (run["number"], run["task"], run["status"]) == (1, "Build auth system auto", "open")
+
+    def _state(self, runner, status):
+        path = runner.project_dir / ".scratch" / "pilot-assist" / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"task": "t", "status": status, "steps": [{"name": "commit", "status": "done"}]}))
+        return path
+
+    def test_a_plan_marked_complete_ends_the_relaunching(self, runner):
+        with patch.object(runner, "_launch_session", side_effect=lambda _prompt: self._state(runner, "complete") and 0) as launch:
+            assert runner.run() == 0
+        assert launch.call_count == 1
+
+    def test_a_plan_an_earlier_task_left_complete_does_not(self, runner, monkeypatch):
+        os.utime(self._state(runner, "complete"), (1_000_000_000, 1_000_000_000))
+        monkeypatch.setenv("AGENT_TOOLKIT_MAX_SESSIONS", "2")
+        with patch.object(runner, "_launch_session", return_value=0) as launch:
+            assert runner.run() == 1
+        assert launch.call_count == 2

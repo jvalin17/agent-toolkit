@@ -372,7 +372,7 @@ def _builds_a_feature(project_dir: Path) -> bool:
     """True when this run has requirements, ran /requirements, or its plan says "build"."""
     import pilot_assist_requirements as requirements
 
-    if any(not row.get("removed") for row in requirements.read_kept(project_dir).values()):
+    if any(not row.get("removed_at") for row in requirements.read_kept(project_dir).values()):
         return True
     skills = work_record.summary(project_dir).get("skills_run", [])
     if "requirements" in skills:

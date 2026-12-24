@@ -157,7 +157,7 @@ reviewers = recommend_reviewers(build_role="frontend", slab_name="auth-screen", 
    "new_public_interface": false, "depends_on": []}
 ], "created_at": "<ISO date>"}
 ```
-Precommit reads this file and blocks if any planned skill was skipped.
+Precommit reads this file and blocks if any planned skill was skipped. In a `/pilot-assist` run write `"skills": ["precommit"]`: `reviewer` and `evaluate` belong to the push stage there and have not run at the first precommit.
 
 `requirements` (per slab, needed in a `/pilot-assist` run with a requirement list): the IDs of the requirements this slab builds. There a script matches the plan with the list: every requirement needs a slab, every slab names at least one requirement, and only IDs on the list count. A gap blocks precommit and `/reviewer`.
 
@@ -177,7 +177,7 @@ Derive from architecture + requirements priorities. Dependencies first, must bef
 
 ## Per-Slab Cycle — ONE FEATURE AT A TIME
 
-**Do not start the next slab until the current one is committed, reviewed, and confirmed working.** This is the most important rule in implementation. Rushing through multiple features produces coupled, untested, unreviewable code.
+**Do not start the next slab until the current one is committed, reviewed, and confirmed working.** (In a `/pilot-assist` run: until its tests pass. That run makes one commit, after the last slab.) This is the most important rule in implementation. Rushing through multiple features produces coupled, untested, unreviewable code.
 
 ```
 0. MOCK OUTPUT — if this slab generates/processes/displays data:

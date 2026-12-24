@@ -68,6 +68,14 @@ class TestHowManyAgents:
         assert json.loads(printed[:printed.rindex("}") + 1])["agents"] == [["security"], ["backend", "dba"]]
         assert "pilot-assist: spawn 2 role agents" in printed
 
+    def test_the_stated_choice_that_no_role_has_a_say_spawns_none(self, project):
+        (project / "Dockerfile").write_text("FROM python:3.12-slim\n")
+        (project / "package.json").write_text(json.dumps({"dependencies": {"react": "18.2.0"}}))
+        assert role_agents.plan(project)["agents"] != []  # with no file the project's own files decide
+        _checks(project)
+
+        assert role_agents.plan(project)["agents"] == []
+
     def test_no_agent_is_spawned_while_the_scripted_review_has_a_gap(self, project, capsys):
         record_suite(project, False, "precommit's own run")
         _checks(project, {"role": "security", "input": "Refunds need a login"})
@@ -127,7 +135,7 @@ class TestEveryRoleIsAnswered:
 
         assert role_agents.reviewer_gaps(project) == []
 
-    @pytest.mark.parametrize("verdict", [".", "ok", "looks good to me, nothing to add", "pass", "pass: ok"])
+    @pytest.mark.parametrize("verdict", [".", "ok", "looks good to me, nothing to add", "pass", "pass: ok", "pass: looks fine to me", "pass-through of errors is broken in cart/total.py:3"])
     def test_a_verdict_that_is_not_pass_or_fail_with_what_shows_it_blocks(self, project, verdict):
         _checks(project, {"role": "security", "input": "Refunds need a login", "verdict": verdict})
 

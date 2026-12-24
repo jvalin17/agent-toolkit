@@ -211,7 +211,7 @@ class TestWorktreesAndMerging:
 
         found = slabs.merge(project)
 
-        assert found["merged"] == [] and "conflicts with what is already merged; nothing was changed" in found["stopped"]
+        assert found["merged"] == [] and "conflicts with what is in the project now" in found["stopped"]
         assert (project / "cart" / "total.py").read_text() == "def total(lines):\n    return float(sum(lines))\n"
         assert _git(project, "status", "--porcelain") == ""
 
@@ -227,17 +227,16 @@ class TestWorktreesAndMerging:
         assert found["merged"] == [] and "changed files that are not on the slab's list (cart/labels.py)" in found["stopped"]
         assert (project / "cart" / "labels.py").is_file()
 
-    def test_a_merge_git_refuses_for_another_reason_is_not_called_a_conflict_and_keeps_the_slab(self, project):
+    def test_a_file_being_edited_in_the_project_is_left_alone_and_the_slab_is_kept(self, project):
         _plan(project, TOTALS)
         self._build(project, "round totals", {"cart/total.py": "def total(lines):\n    return round(sum(lines), 2)\n"})
         (project / "cart" / "total.py").write_text("def total(lines):\n    return sum(lines)  # being edited\n")
 
         found = slabs.merge(project)
 
-        assert found["merged"] == [] and "conflicts" not in found["stopped"] and "slabs return" not in found["stopped"]
-        assert found["stopped"].startswith("round totals: git would not merge its branch (")
-        assert "the slab's work is kept on its branch" in found["stopped"]
-        assert "being edited" in (project / "cart" / "total.py").read_text()
+        assert found["merged"] == [] and found["stopped"].startswith("round totals: its branch conflicts with what is in the project now (")
+        assert "nothing was changed and the slab's work is kept on its branch" in found["stopped"]
+        assert (project / "cart" / "total.py").read_text() == "def total(lines):\n    return sum(lines)  # being edited\n"
         assert "pilot-assist-slab/round-totals" in _git(project, "branch", "--list")
 
     def test_a_slab_with_no_commit_yet_waits_and_does_not_hold_up_the_finished_ones(self, project):
@@ -320,6 +319,166 @@ class TestWorktreesAndMerging:
 
         assert slabs.finish(project, "round totals") == (False, "round totals: nothing was changed in its worktree")
         assert slabs.finish(project, "upper-case labels") == (False, "the plan has no slab called upper-case labels")
+
+    def test_a_merged_slab_is_uncommitted_work_like_any_other_and_no_commit_is_made_for_the_user(self, project):
+        _plan(project, TOTALS)
+        before = _git(project, "rev-parse", "HEAD")
+        self._build(project, "round totals", {
+            "cart/total.py": "def total(lines):\n    return round(sum(lines), 2)\n", "tests/test_total.py": "def test_total():\n    assert True\n",
+        })
+
+        assert slabs.merge(project)["merged"] == ["round totals"]
+
+        assert _git(project, "rev-parse", "HEAD") == before
+        assert _git(project, "status", "--porcelain").splitlines() == [" M cart/total.py", "?? tests/"]
+
+    def test_the_gate_check_finds_nothing_after_slabs_whose_edits_the_hooks_saw(self, project):
+        import gate_integrity
+        from gate_integrity_checks import deliver
+
+        _plan(project, TOTALS, LABELS)
+        gate_integrity.ensure_baseline(project)
+        for name, relative, body in (
+            ("round totals", "cart/total.py", "def total(lines):\n    return round(sum(lines), 2)\n"),
+            ("upper-case labels", "cart/labels.py", "def label(item):\n    return item.upper()\n"),
+        ):
+            place = project / slabs.start(project, name)[1]
+            (place / relative).write_text(body)
+            gate_integrity.record_seen_file(project, str(place / relative))
+            assert slabs.finish(project, name)[0]
+        assert slabs.merge(project)["merged"] == ["round totals", "upper-case labels"]
+
+        assert deliver(project, True) == ""
+
+    def test_a_slab_file_changed_through_the_shell_is_still_reported(self, project):
+        import gate_integrity
+        from gate_integrity_checks import detect
+
+        _plan(project, TOTALS)
+        gate_integrity.ensure_baseline(project)
+        place = project / slabs.start(project, "round totals")[1]
+        (place / "cart" / "total.py").write_text("def total(lines):\n    return 0\n")
+        assert slabs.finish(project, "round totals")[0] and slabs.merge(project)["merged"] == ["round totals"]
+
+        assert [(found["code"], found["where"]) for found in detect(project)] == [("file-changed-outside-hooks", "cart/total.py")]
+
+    def test_a_later_slab_starts_from_the_work_so_far_also_what_is_not_committed(self, project):
+        _plan(project, TOTALS, _slab("tax labels", ["cart/labels.py"], depends_on=["round totals"]))
+        self._build(project, "round totals", {"cart/total.py": "def total(lines):\n    return round(sum(lines), 2)\n"})
+        assert slabs.merge(project)["merged"] == ["round totals"]
+        (project / "cart" / "rates.py").write_text("RATE = 0.21\n")  # the main implementer's own new file
+
+        place = project / slabs.start(project, "tax labels")[1]
+
+        assert "round(sum(lines), 2)" in (place / "cart" / "total.py").read_text()
+        assert (place / "cart" / "rates.py").read_text() == "RATE = 0.21\n"
+        assert _git(place, "status", "--porcelain") == ""
+        (place / "cart" / "labels.py").write_text("def label(item):\n    return item.upper()\n")
+        assert slabs.finish(project, "tax labels")[0]
+        assert slabs.merge(project)["merged"] == ["tax labels"]
+        assert _git(project, "diff", "--cached", "--name-only") == ""  # what the user has staged is not touched
+
+    def test_a_project_that_does_not_ignore_the_toolkits_folders_gives_no_slab_a_copy_of_them(self, project):
+        (project / ".gitignore").unlink()
+        _git(project, "commit", "-q", "-am", "no ignore file")
+        _plan(project, TOTALS, LABELS)
+        assert slabs.start(project, "round totals")[0]
+
+        done, place = slabs.start(project, "upper-case labels")
+
+        assert done, place
+        assert not (project / place / ".scratch").exists() and not (project / place / ".session").exists()
+
+    def test_a_merge_that_was_cut_short_is_finished_by_the_next_one(self, project):
+        _plan(project, TOTALS)
+        body = "def total(lines):\n    return round(sum(lines), 2)\n"
+        self._build(project, "round totals", {"cart/total.py": body})
+        (project / "cart" / "total.py").write_text(body)  # the lines were brought in, then the script was killed
+
+        assert slabs.merge(project) == {"merged": ["round totals"], "stopped": "", "waiting": []}
+        assert (project / "cart" / "total.py").read_text() == body
+        assert "pilot-assist-slab" not in _git(project, "branch", "--list")
+
+    def test_work_someone_else_commits_after_a_merge_is_not_counted_as_the_runs(self, project):
+        import pilot_assist_code_check as code_check
+
+        _plan(project, TOTALS)
+        self._build(project, "round totals", {"cart/total.py": "def total(lines):\n    return round(sum(lines), 2)\n"})
+        assert slabs.merge(project)["merged"] == ["round totals"]
+        (project / "cart" / "other.py").write_text("LIMIT = 5\n")
+        _git(project, "add", "cart/other.py")
+        _git(project, "commit", "-q", "-m", "pulled from a colleague", "cart/other.py")
+
+        assert list(code_check.added_lines(project)) == ["cart/total.py"]
+
+    def test_finish_never_commits_the_project_itself(self, project):
+        _plan(project, TOTALS)
+        (project / "cart" / "total.py").write_text("def total(lines):\n    return 1\n")
+        (project / ".scratch" / "pilot-assist" / "slabs" / "round-totals").mkdir(parents=True)
+        before = _git(project, "rev-parse", "HEAD")
+
+        done, message = slabs.finish(project, "round totals")
+
+        assert not done and "is not the slab's own worktree" in message
+        assert _git(project, "rev-parse", "HEAD") == before
+
+    def test_a_listed_file_that_git_ignores_is_not_lost_without_a_word(self, project):
+        (project / ".gitignore").write_text(".scratch/\n.session/\nbuild/\n")
+        _git(project, "commit", "-q", "-am", "ignore build")
+        _plan(project, _slab("round totals", ["cart/total.py", "build/helper.py"]))
+        place = project / slabs.start(project, "round totals")[1]
+        (place / "cart" / "total.py").write_text("from build import helper\n")
+        (place / "build").mkdir()
+        (place / "build" / "helper.py").write_text("X = 1\n")
+
+        done, message = slabs.finish(project, "round totals")
+
+        assert not done and "git ignores build/helper.py" in message and "slabs return" in message
+        assert (place / "build" / "helper.py").is_file()
+
+    def test_finish_after_the_agent_committed_by_itself_says_to_merge(self, project):
+        _plan(project, TOTALS)
+        self._build(project, "round totals", {"cart/total.py": "def total(lines):\n    return round(sum(lines), 2)\n"})
+
+        assert slabs.finish(project, "round totals") == (True, "round totals is already committed in its worktree; merge it with slabs merge")
+
+    def test_the_projects_own_git_hooks_do_not_run_on_a_slabs_commit(self, project):
+        hook = project / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        _plan(project, TOTALS)
+        place = project / slabs.start(project, "round totals")[1]
+        (place / "cart" / "total.py").write_text("def total(lines):\n    return round(sum(lines), 2)\n")
+
+        assert slabs.finish(project, "round totals")[0]  # they run on the real commit
+
+    def test_a_listed_file_written_with_a_leading_dot_is_the_same_file(self, project):
+        _plan(project, _slab("round totals", ["./cart/total.py"]), _slab("tax on totals", ["cart/total.py"]))
+        assert [step["slabs"] for step in slabs.schedule(project)["steps"]] == [["round totals"], ["tax on totals"]]
+        self._build(project, "round totals", {"cart/total.py": "def total(lines):\n    return round(sum(lines), 2)\n"})
+
+        assert slabs.merge(project)["merged"] == ["round totals"]
+
+    def test_depends_on_written_as_text_is_refused_not_ignored(self, project):
+        _plan(project, TOTALS, _slab("tax labels", ["cart/tax_labels.py"], depends_on="round totals"))
+
+        assert slabs.schedule(project)["problem"] == (
+            '.scratch/execution-plan.json: "depends_on" of tax labels must be a list of slab names'
+        )
+
+    def test_letters_outside_ascii_binary_files_and_deleted_files_come_across(self, project):
+        (project / "cart" / "caf\u00e9.bin").write_bytes(bytes(range(256)))
+        _git(project, "add", "-A")
+        _git(project, "commit", "-q", "-m", "binary")
+        _plan(project, _slab("clean up", ["cart/caf\u00e9.bin", "cart/labels.py"]))
+        place = project / slabs.start(project, "clean up")[1]
+        (place / "cart" / "caf\u00e9.bin").write_bytes(bytes(reversed(range(256))))
+        (place / "cart" / "labels.py").unlink()
+        assert slabs.finish(project, "clean up")[0]
+
+        assert slabs.merge(project)["merged"] == ["clean up"]
+        assert (project / "cart" / "caf\u00e9.bin").read_bytes() == bytes(reversed(range(256)))
+        assert not (project / "cart" / "labels.py").exists()
 
     def test_a_slab_whose_tests_failed_goes_back_for_good(self, project, capsys):
         _plan(project, TOTALS, LABELS)

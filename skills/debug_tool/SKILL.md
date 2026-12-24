@@ -31,6 +31,8 @@ Use ONLY for small, obvious, localized fixes. If the fix touches more than 2-3 l
 
 ### QF-1: Reproduce — write a failing test
 
+First write `.scratch/test-plan_<slug>.json` (schema: `/implementation`, step 4) with the case that reproduces the bug: precommit asks for a test plan whenever source files changed.
+
 Write a test that captures the exact failure. Run it. It must fail.
 
 ```bash
@@ -231,6 +233,8 @@ Before fixing, confirm with a reproducing test:
 > **Reproducing test:** [test file:line] — fails with [error]
 
 ## Phase 5: Fix (optional — user chooses)
+
+First write `.scratch/test-plan_<slug>.json` (schema: `/implementation`, step 4) with the case that reproduces the bug: precommit asks for a test plan whenever source files changed.
 
 > "I've found the root cause. Want me to fix it?"
 > - **Yes, fix it** — I'll fix and verify

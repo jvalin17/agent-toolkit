@@ -126,7 +126,9 @@ def _check_stamps(project_dir: Path, findings: dict) -> list[str]:
 
     impl_stamp = project_dir / ".gates" / "stamps" / "implementation"
     exec_plan = project_dir / ".scratch" / "execution-plan.json"
-    if impl_stamp.is_file() and not exec_plan.is_file():
+    from finalize_plans import plans_were_accepted
+
+    if impl_stamp.is_file() and not exec_plan.is_file() and not plans_were_accepted(project_dir):
         issues.append(
             "execution plan missing — /implementation ran in this session but "
             ".scratch/execution-plan.json is not there"

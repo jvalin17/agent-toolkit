@@ -34,6 +34,7 @@ Standard library only.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import subprocess
@@ -51,7 +52,6 @@ DEFAULT_KEEP = (
 )
 SKIPPED_FOLDERS = frozenset({"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__", "site-packages", "Pods"})
 SHOWN_RELATIVE = work_record.RECORD_DIR / "cleanup-shown.json"
-MAX_LISTED = 200
 
 
 def _config(project_dir: Path) -> dict:
@@ -67,6 +67,23 @@ def _kept_names(project_dir: Path) -> List[str]:
     setting = _config(project_dir).get(CONFIG_KEEP)
     names = [str(name).strip() for name in setting if str(name).strip()] if isinstance(setting, list) else list(DEFAULT_KEEP)
     return list(dict.fromkeys(names + [STATE_FILE]))  # the project state is kept whatever the setting says
+
+
+def _keep_problem(project_dir: Path) -> str:
+    """Why the project's keep list cannot be used: a list nobody could read must not be taken for no list."""
+    config = _config(project_dir)
+    if config.get("_config_error"):
+        return "gates.json cannot be read, so the files it says to keep are not known"
+    if config.get(CONFIG_KEEP) is not None and not isinstance(config[CONFIG_KEEP], list):
+        return f'"{CONFIG_KEEP}" in gates.json must be a list, such as ["README.md", "docs/"]'
+    return ""
+
+
+def _fingerprint(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 
 def _keeps(entry: str, relative: str) -> bool:
@@ -113,6 +130,9 @@ def plan(project_dir: Path) -> dict:
         return _refusal("this is the toolkit's own repository: its skills are Markdown files")
     if not _in_git(project_dir):
         return _refusal("this folder is not in a git repository, so nothing deleted could be brought back")
+    problem = _keep_problem(project_dir)
+    if problem:
+        return _refusal(problem)
     keep = _kept_names(project_dir)
     used: set = set()
     delete: List[str] = []
@@ -158,9 +178,7 @@ def describe(found: dict) -> str:
         return "   (has changes that are not committed: those are gone for good)" if name in changed else ""
 
     lines = [f"The clean-up would delete {len(found['delete'])} .md files:"]
-    lines += [f"  {name}{mark(name)}" for name in found["delete"][:MAX_LISTED]]
-    if len(found["delete"]) > MAX_LISTED:
-        lines.append(f"  and {len(found['delete']) - MAX_LISTED} more")
+    lines += [f"  {name}{mark(name)}" for name in found["delete"]]  # every one: the yes is for this list
     lines.append(f"Kept: {', '.join(found['keep']) or 'nothing'}")
     if found.get("unused_keep"):
         lines.append(f'In "{CONFIG_KEEP}" this matched no file: {", ".join(found["unused_keep"])}')
@@ -181,7 +199,7 @@ def show(project_dir: Path) -> str:
         path = project_dir / SHOWN_RELATIVE
         if found["delete"]:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"delete": found["delete"]}), encoding="utf-8")
+            path.write_text(json.dumps({"delete": {name: _fingerprint(project_dir / name) for name in found["delete"]}}), encoding="utf-8")
         elif path.is_file():
             path.unlink()
     except OSError:
@@ -211,7 +229,7 @@ def delete(project_dir: Path) -> Tuple[bool, str]:
         return False, "nothing deleted: this run is hands-off, and the clean-up needs the user's yes"
     shown_path = project_dir / SHOWN_RELATIVE
     try:
-        shown = set(json.loads(shown_path.read_text(encoding="utf-8"))["delete"])
+        shown = dict(json.loads(shown_path.read_text(encoding="utf-8"))["delete"])
     except (OSError, ValueError, KeyError, TypeError):
         return False, "nothing deleted: show the user the list first (atk.py pilot-assist cleanup)"
     found["delete"] = [name for name in found["delete"] if name in shown]  # what the user saw, and still not kept
@@ -221,8 +239,12 @@ def delete(project_dir: Path) -> Tuple[bool, str]:
         pass
     gone: List[str] = []
     failed: List[str] = []
+    changed: List[str] = []
     for relative in found["delete"]:
         path = project_dir / relative
+        if _fingerprint(path) != shown[relative]:
+            changed.append(relative)
+            continue
         try:
             path.unlink()
             gone.append(relative)
@@ -240,4 +262,6 @@ def delete(project_dir: Path) -> Tuple[bool, str]:
     message = f"{len(gone)} .md files deleted; kept: {', '.join(found['keep']) or 'nothing'}"
     if failed:
         message += f"; could not delete: {'; '.join(failed[:5])}"
-    return not failed, message
+    if changed:
+        message += f"; {', '.join(changed)} {'was' if len(changed) == 1 else 'were'} changed after the list was shown, so {'it was' if len(changed) == 1 else 'they were'} kept"
+    return not failed and not changed, message

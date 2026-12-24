@@ -114,8 +114,11 @@ def _close_work_record(project_dir: Path) -> None:
     import pilot_assist_record as work_record
     from pilot_assist_state import is_active
 
-    # While the agent's plan still has steps to do, the same run carries on after the commit.
-    if not is_active(project_dir):
+    # While the agent's plan still has steps to do, the same run carries on after the commit. It ends when the
+    # plan is marked complete with nothing edited since (pilot_assist_record._is_finished).
+    if is_active(project_dir):
+        work_record.record(project_dir, "gated_clean")
+    else:
         work_record.close_run(project_dir, "a commit went through the gate with nothing found")
 
 

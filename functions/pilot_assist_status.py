@@ -31,6 +31,7 @@ def run(args: Dict[str, Any], toolkit_root: Optional[Path] = None) -> Dict[str, 
         "taken_off_the_list": compared["removed"],
         "problem": compared["problem"],
     }
+    result["next_free_requirement"] = f"REQ-{pilot_assist_requirements.next_free_number(project)}"
     import pilot_assist_exam
 
     result["exam"] = pilot_assist_exam.status(project)

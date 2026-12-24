@@ -539,7 +539,7 @@ class TestWhatABreakageMustNotGetPast:
 
     def test_user_root_is_no_user_and_a_digest_is_a_fixed_version(self):
         assert [message for _n, message in _found("Dockerfile", "FROM python:3.12-slim\nUSER root\n")] == [
-            "the container runs as root: the file has no USER line"]
+            "the container runs as root: its last USER line says so"]
         assert _found("Dockerfile", "FROM python@sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0\nUSER app\n") == []
 
     def test_a_terraform_block_is_read_from_the_whole_file_when_one_line_was_added(self):

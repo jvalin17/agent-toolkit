@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -30,6 +31,10 @@ from gate_hook import get_config_value, load_gate_config  # noqa: E402
 
 
 NO_GOAL = "(continued from HANDOFF.md)"
+# What in .session/ belongs to the run and not to one session: the hooks' record of the run, the gate check's
+# starting point and what it saw, and the plans a precommit accepted. Without them the next session's gates know nothing.
+OF_THE_RUN = ("pilot-assist", "gate-*", "plans-accepted.json", ".gitignore")
+STATE_RELATIVE = Path(".scratch") / "pilot-assist" / "state.json"
 
 
 class AutoContinue:
@@ -52,6 +57,7 @@ class AutoContinue:
         self.handoff_file = project_dir / "HANDOFF.md"
         self.history_log = project_dir / "handoff-history.log"
         self.session_count = 0
+        self.started_at = time.time()
         # Model: CLI arg > gates.json > "auto"
         config = load_gate_config(project_dir)
         self.model = model or get_config_value(config, "model", "auto")
@@ -191,9 +197,16 @@ class AutoContinue:
     def _is_complete(self) -> bool:
         """Check if the goal is complete.
 
-        Complete if: HANDOFF.md doesn't exist (agent cleaned up)
+        Complete if: the run's plan was marked complete since this wrapper started,
+        or HANDOFF.md doesn't exist (agent cleaned up)
         or contains ## COMPLETE as a standalone section header (not inside goal text).
         """
+        plan = self.project_dir / STATE_RELATIVE
+        try:
+            if plan.stat().st_mtime >= self.started_at - 1 and json.loads(plan.read_text(encoding="utf-8")).get("status") == "complete":
+                return True
+        except (OSError, ValueError, AttributeError):
+            pass
         if not self.handoff_file.is_file():
             return True
         content = self.handoff_file.read_text(encoding="utf-8")
@@ -221,10 +234,19 @@ class AutoContinue:
         return " ".join(str(text or "").split())
 
     def _clean_session_dir(self) -> None:
-        """Remove .session/ directory for a fresh context window."""
+        """Clear what .session/ holds of the last session, for a fresh context window. What belongs to the run stays."""
         session_dir = self.project_dir / ".session"
-        if session_dir.exists():
-            shutil.rmtree(session_dir)
+        if not session_dir.is_dir():
+            return
+        for entry in session_dir.iterdir():
+            if any(entry.match(name) for name in OF_THE_RUN):
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        if not any(session_dir.iterdir()):
+            session_dir.rmdir()
 
     def _detect_exit_reason(self) -> str:
         """Determine why session ended."""

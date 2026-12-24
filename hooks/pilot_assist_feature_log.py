@@ -26,9 +26,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for gate.attest
 
 import pilot_assist_record as work_record
 import pilot_assist_requirements as requirements
@@ -37,7 +40,6 @@ CONFIG_LOG = "pilot_assist_feature_log"
 DEFAULT_LOG = "docs/feature-log.jsonl"
 MAX_CHANGE_CHARS = 300
 MAX_TESTS_LISTED = 12
-NOT_RUN = ("no test runner detected", "skipped inside pytest")
 COUNTS = re.compile(r"\b(\d+) (passed|failed|errors?|skipped)\b")
 QUOTED = re.compile(r"[\"'`]([^\"'`]{1,120})[\"'`]")
 NAMED = re.compile(r"\b(?:func|fn|def|function|void|fun)\s+(\w+)\s*\(|\b(\w+)\s*\(")
@@ -134,8 +136,10 @@ def _feature(project_dir: Path) -> str:
 
 
 def _suite(result: Result) -> str:
+    from gate.attest import not_run
+
     passed, detail = result
-    if passed and detail.startswith(NOT_RUN):
+    if passed and not_run(detail):
         return f"not run ({detail})"
     counts = ", ".join(f"{number} {what}" for number, what in COUNTS.findall(detail))
     return ("passed" if passed else "failed") + (f" ({counts})" if counts else "")

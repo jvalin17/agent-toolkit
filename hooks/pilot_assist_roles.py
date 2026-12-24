@@ -40,7 +40,8 @@ DEFAULT_CAP = 4
 DEFAULT_DEDICATED = ("security",)
 CHECKS_RELATIVE = Path(".scratch") / "pilot-assist" / "role-checks.json"
 MAX_LISTED = 10
-VERDICT = re.compile(r"^(pass|fail)\s*[:\-\u2013\u2014]\s*\S.{4,}$", re.IGNORECASE)  # pass or fail, then what shows it
+# "pass: …" or "fail: …" (a dash needs a space before it: "pass-through" is a word). A pass names what shows it.
+VERDICT = re.compile(r"^(?:fail(?:\s*:|\s+[-\u2013\u2014])\s*\S.{4,}|pass(?:\s*:|\s+[-\u2013\u2014])\s*(?=\S.{4,})(?=.*(?:[\w-]\.[A-Za-z]\w{0,9}\b|\w/\w|\btest\w*[_A-Z]\w|:\d|\blines? \d)).*)$", re.IGNORECASE)
 ALL_ROLES_AT_MOST = 19
 
 
@@ -92,8 +93,11 @@ def detected_roles(project_dir: Path) -> List[str]:
 
 
 def active_roles(project_dir: Path) -> List[str]:
-    entries, _problem = read_checks(project_dir)
-    return [entry["role"] for entry in entries] or detected_roles(project_dir)
+    """The roles of the run's own list; an empty list is the stated choice that none has a say. With no usable file the project's files decide."""
+    entries, problem = read_checks(project_dir)
+    if (Path(project_dir) / CHECKS_RELATIVE).is_file() and not problem:
+        return [entry["role"] for entry in entries]
+    return detected_roles(project_dir)
 
 
 def clusters(roles: List[str], cap: int = DEFAULT_CAP, dedicated: Tuple[str, ...] = DEFAULT_DEDICATED) -> List[List[str]]:

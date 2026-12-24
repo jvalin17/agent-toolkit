@@ -257,11 +257,55 @@ def _other_test_at(lines: List[str], index: int, starts: "re.Pattern[str]") -> b
     return False
 
 
-def find_tests(project_dir: Path, identifiers: List[str]) -> Dict[str, List[str]]:
-    """id -> where a test carries it: ``file::test_name`` for Python, ``file:line`` elsewhere."""
+def _start_line_of(lines: List[str], index: int, starts: "re.Pattern[str]") -> str:
+    """The first line of the test a tag belongs to, in a language other than Python: what tells the test apart when lines move."""
+    if lines[index].lstrip().startswith(COMMENT_STARTS):
+        for below in range(index, min(index + 1 + LINES_ABOVE_A_TEST, len(lines))):
+            if starts.search(lines[below]):
+                return lines[below].strip()
+            if not lines[below].lstrip().startswith(COMMENT_STARTS):
+                break
+    return next((lines[above].strip() for above in range(index, -1, -1) if starts.search(lines[above])), "")
+
+
+def _tagged(name: str, text: str, tags: "re.Pattern[str]") -> List[Tuple[str, str, str]]:
+    """(id, where it is shown to be, which test that is) for every tag that belongs to a test in this file."""
+    found: List[Tuple[str, str, str]] = []
+    lines = text.splitlines()
+    starts = None if name.endswith(".py") else _test_start(name)
+    for index, line in enumerate(lines):
+        if "REQ-" not in line:
+            continue
+        for identifier in set(tags.findall(line)):
+            if starts is None:
+                test = _python_test_at(lines, index)
+                if test:
+                    found.append((identifier, f"{name}::{test}", test))
+            elif _other_test_at(lines, index, starts):
+                found.append((identifier, f"{name}:{index + 1}", _start_line_of(lines, index, starts)))
+    return found
+
+
+def _at_the_start(project_dir: Path, name: str) -> str:
+    """This file as it was in git when the run started; "" when it was not there."""
+    head = str((work_record._read_run(project_dir) or {}).get("head") or "")
+    if not re.fullmatch(r"[0-9a-f]{7,64}", head):
+        return ""
+    try:
+        done = subprocess.run(
+            ["git", "show", f"{head}:./{name}"], cwd=project_dir, capture_output=True, timeout=GIT_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else ""
+
+
+def _all_tests(project_dir: Path, identifiers: List[str]) -> Tuple[Dict[str, List[str]], Dict[str, List[str]]]:
+    """(id -> tests that carry it, id -> those of them that carried it before this run started)."""
     found: Dict[str, List[str]] = {identifier: [] for identifier in identifiers}
+    older: Dict[str, List[str]] = {identifier: [] for identifier in identifiers}
     if not identifiers:
-        return found
+        return found, older
     # One pattern for every ID: the cost of a line does not grow with the length of the list.
     tags = re.compile(
         r"(?<![A-Za-z0-9_-])(" + "|".join(re.escape(identifier) for identifier in sorted(identifiers, key=len, reverse=True))
@@ -277,20 +321,33 @@ def find_tests(project_dir: Path, identifiers: List[str]) -> Dict[str, List[str]
             continue
         if "REQ-" not in text:
             continue
-        lines = text.splitlines()
-        starts = None if name.endswith(".py") else _test_start(name)
-        for index, line in enumerate(lines):
-            if "REQ-" not in line:
-                continue
-            for identifier in set(tags.findall(line)):
-                if starts is None:
-                    test = _python_test_at(lines, index)
-                    where = f"{name}::{test}" if test else ""
-                else:
-                    where = f"{name}:{index + 1}" if _other_test_at(lines, index, starts) else ""
-                if where and where not in found[identifier]:
-                    found[identifier].append(where)
-    return found
+        here = _tagged(name, text, tags)
+        before = {(identifier, test) for identifier, _where, test in _tagged(name, _at_the_start(project_dir, name), tags)} if here else set()
+        for identifier, where, test in here:
+            if where not in found[identifier]:
+                found[identifier].append(where)
+                if (identifier, test) in before:
+                    older[identifier].append(where)
+    return found, older
+
+
+def find_tests(project_dir: Path, identifiers: List[str]) -> Dict[str, List[str]]:
+    """id -> where a test carries it: ``file::test_name`` for Python, ``file:line`` elsewhere."""
+    return _all_tests(project_dir, identifiers)[0]
+
+
+def next_free_number(project_dir: Path) -> int:
+    """One above the highest REQ number any test or this run's list uses, so a new requirement never borrows an old test."""
+    highest = 0
+    for name in test_files(project_dir):
+        try:
+            text = (Path(project_dir) / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        highest = max([highest, *(int(number) for number in re.findall(r"(?<![A-Za-z0-9_-])REQ-(\d{1,4})(?!\d)", text))])
+    for key in read_kept(project_dir):
+        highest = max(highest, int(re.sub(r"\D", "", key) or 0))
+    return highest + 1
 
 
 def not_in_git(project_dir: Path, places: List[str]) -> List[str]:
@@ -304,8 +361,17 @@ def compare(project_dir: Path) -> dict:
     """The requirement list set against the tests. Nothing here blocks; ``precommit_reasons`` decides."""
     kept, problem = sync(project_dir)
     active = {key: row for key, row in kept.items() if not row.get("removed_at")}
-    tests = find_tests(project_dir, sorted(active))
+    tests, older = _all_tests(project_dir, sorted(active))
+    earlier = work_record.earlier_requirements(project_dir)
+    borrowed: Dict[str, List[str]] = {}
+    for key, places in older.items():
+        # A number used again for something else: the earlier task's tests say nothing about it.
+        if places and active[key].get("text", "") not in earlier.get(key, []):
+            tests[key] = [place for place in tests[key] if place not in places]
+            if not tests[key]:
+                borrowed[key] = places
     return {
+        "borrowed": borrowed,
         "problem": problem,
         "covered": {key: tests[key] for key in sorted(active) if tests[key]},
         "uncovered": {key: active[key].get("text", "") for key in sorted(active) if not tests[key]},
@@ -340,6 +406,10 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
             )
     if result["uncovered"]:
         names = "; ".join(f"{key} ({text})" for key, text in result["uncovered"].items())
+        for key, places in result["borrowed"].items():
+            names += f"; {key} is already used by tests from before this run ({', '.join(places[:3])}), and they do not count for it"
+        if result["borrowed"]:
+            names += f"; the next free number is REQ-{next_free_number(project_dir)}"
         blocking.append(f"requirements without a test: {len(result['uncovered'])} of {listed} — {names}")
     if result["covered"]:
         names = "; ".join(f"{key} → {', '.join(where[:3])}" for key, where in result["covered"].items())

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -34,9 +35,14 @@ MAX_FIELD_CHARS = 300
 # `/pilot-assist <task>` as the user types it, with or without the plugin prefix.
 INVOCATION = re.compile(r"^\s*/(?:agent-toolkit:)?pilot-assist(?![\w-])[ \t]*(.*)", re.DOTALL)
 STOP_WORDS = frozenset({"stop", "end", "abandon"})
+# `resume`, alone or followed by a colon and instructions: carry on with the run, never a task of its own.
+RESUME = re.compile(r"^resume\s*(?:$|[:.,])", re.IGNORECASE)
 # A run nothing has been written to for this long is over: it is closed the next time it is looked at.
 STALE_AFTER_SECONDS = 7 * 24 * 3600
 PREVIOUS_RECORD_RELATIVE = RECORD_DIR / "work.previous.jsonl"
+# Requirements of earlier runs, id to the wordings it had: the same requirement carried on keeps its tests.
+EARLIER_REQUIREMENTS_RELATIVE = RECORD_DIR / "requirements-earlier.json"
+AGENT_NOTES = (".scratch/", ".session/", ".gates/")
 
 TEST_PROGRAMS = frozenset({"pytest", "py.test", "jest", "vitest", "mocha", "rspec", "phpunit", "tox", "nox"})
 PACKAGE_RUNNERS = frozenset({"npm", "yarn", "pnpm", "bun"})
@@ -125,7 +131,27 @@ def run_is_open(project_dir: Path) -> bool:
     if time.time() - _last_activity(project_dir, run) > STALE_AFTER_SECONDS:
         close_run(project_dir, "nothing was recorded for a week")
         return False
+    if _is_finished(project_dir):
+        close_run(project_dir, "the plan is complete and its last commit went through the gate with nothing found")
+        return False
     return True
+
+
+def _is_finished(project_dir: Path) -> bool:
+    """True when the agent's plan says complete and nothing was built since the last clean gated commit.
+
+    The agent marks its plan complete after the commit, so the commit itself cannot end the run.
+    Its word alone ends nothing: the commit must be in the hooks' record, with no edit after it.
+    """
+    try:
+        from pilot_assist_state import read_state
+
+        if (read_state(project_dir) or {}).get("status") != "complete":
+            return False
+        events = [entry["event"] for entry in read_record(project_dir)]
+        return "gated_clean" in events and "edit" not in events[len(events) - events[::-1].index("gated_clean"):]
+    except Exception:  # noqa: BLE001 — a record that cannot be read ends nothing
+        return False
 
 
 def _append(project_dir: Path, entry: dict) -> bool:
@@ -151,8 +177,39 @@ def _write_run(project_dir: Path, run: dict) -> bool:
         return False
 
 
+def earlier_requirements(project_dir: Path) -> Dict[str, List[str]]:
+    try:
+        data = json.loads((Path(project_dir) / EARLIER_REQUIREMENTS_RELATIVE).read_text(encoding="utf-8"))
+        return {str(key): [str(text) for text in texts] for key, texts in data.items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def _keep_earlier_requirements(project_dir: Path) -> None:
+    try:
+        rows = json.loads((Path(project_dir) / KEPT_REQUIREMENTS_RELATIVE).read_text(encoding="utf-8"))["requirements"]
+        earlier = earlier_requirements(project_dir)
+        for key, row in rows.items():
+            if row.get("text") and row["text"] not in earlier.setdefault(key, []):
+                earlier[key].append(row["text"])
+        (Path(project_dir) / EARLIER_REQUIREMENTS_RELATIVE).write_text(json.dumps(earlier, sort_keys=True) + "\n", encoding="utf-8")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        pass
+
+
+def _head(project_dir: Path) -> str:
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=str(project_dir), capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def _begin_new_record(project_dir: Path) -> None:
     """A new run starts with an empty requirement list and an empty record; the last record is kept beside it."""
+    _keep_earlier_requirements(project_dir)
     for relative in (KEPT_REQUIREMENTS_RELATIVE,):
         try:
             (Path(project_dir) / relative).unlink()
@@ -185,7 +242,9 @@ def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool
             run = _read_run(project_dir)
         number = int((run or {}).get("number", 0)) + 1
         _begin_new_record(project_dir)
-        if not _write_run(project_dir, {"status": STATUS_OPEN, "task": task, "started_at": _now(), "number": number}):
+        (Path(project_dir) / RECORD_DIR.parent).mkdir(parents=True, exist_ok=True)
+        keep_out_of_git(Path(project_dir) / RECORD_DIR.parent)  # a project need not ignore .session/ itself
+        if not _write_run(project_dir, {"status": STATUS_OPEN, "task": task, "started_at": _now(), "number": number, "head": _head(project_dir)}):
             return False
         return _append(project_dir, {"at": _now(), "event": "run_started", "task": task, "source": source, "run": number})
     except Exception:  # noqa: BLE001 — recording must never break the hook that calls it
@@ -199,6 +258,9 @@ def handle_prompt(project_dir: Path, prompt: str) -> None:
         return
     if task.lower() in STOP_WORDS:
         close_run(project_dir, "the user ended it")
+    elif RESUME.match(task):
+        if not run_is_open(project_dir):
+            _open_from_plan(project_dir)
     else:
         start_run(project_dir, task, source="prompt")
 
@@ -277,6 +339,8 @@ def record_edit(project_dir: Path, file_path: str) -> bool:
     from strict_mode import is_test_file
 
     relative = relative_path(project_dir, file_path)
+    if relative.startswith(AGENT_NOTES):
+        return False  # the agent's own notes (its plan, its lists) are not work on the project
     written = record(project_dir, "edit", file=relative, test=bool(is_test_file("/" + relative)))
     try:
         from pilot_assist_code_check import _is_source

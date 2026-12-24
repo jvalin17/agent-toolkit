@@ -14,6 +14,14 @@ from typing import Any
 from gate.reports import skill_results_from_reports
 
 
+# How the detail of a "tests" result starts when no test was run. Such a result does not block, and it is not a pass either.
+NOT_RUN = ("no test runner detected", "skipped inside pytest", "tests not run")
+
+
+def not_run(detail: str) -> bool:
+    return str(detail).startswith(NOT_RUN)
+
+
 @dataclass
 class CheckResult:
     name: str
@@ -99,6 +107,7 @@ def run_command(cmd: list[str], cwd: Path, timeout: int = 600) -> CheckResult:
             cwd=cwd,
             capture_output=True,
             text=True,
+            errors="replace",  # a tool may print in any encoding
             timeout=timeout,
         )
         ok = proc.returncode == 0
@@ -136,8 +145,6 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
     other = _other_test_command(cwd)
     if other:
         return run_command(other, cwd)
-    if has_package:
-        return run_command(["npm", "test", "--if-present"], cwd)
     missing = _missing_test_program(cwd)
     if missing:
         marker, program = missing
@@ -145,6 +152,8 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
             name="tests", passed=True,
             detail=f"tests not run: {marker} is here and `{program}` is not installed. Install it or name a test_command in gates.json",
         )
+    if has_package:
+        return run_command(["npm", "test", "--if-present"], cwd)
     return CheckResult(name="tests", passed=True, detail="no test runner detected — skipped")
 
 
@@ -152,7 +161,8 @@ def _has_npm_test_script(cwd: Path) -> bool:
     """True when package.json names a test script, and when it cannot be read (npm is then asked, as before)."""
     try:
         scripts = json.loads((cwd / "package.json").read_text(encoding="utf-8")).get("scripts")
-        return isinstance(scripts, dict) and bool(str(scripts.get("test") or "").strip())
+        script = str(scripts.get("test") or "").strip() if isinstance(scripts, dict) else ""
+        return bool(script) and "no test specified" not in script  # what `npm init` writes is no test script
     except (OSError, ValueError, AttributeError):
         return True
 

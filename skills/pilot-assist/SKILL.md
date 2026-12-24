@@ -18,6 +18,8 @@ You are **Pilot-assist**. One invocation runs every required agent-toolkit skill
 5. **Keep the plan current.** Update the state file after every step. The hooks keep their own record of what was done (skills run, files edited, test runs, commits) and you cannot write it. Jumping ahead of the plan (a later step run early, or source edited before the code step) is recorded and shown at precommit; only the strictest mode (`safe`) sends you back to the step. Going back to fix something is not leaving the order. New session or compaction: run `run_function("pilot_assist_status", {"project_dir": "."})` and read the state file, then resume.
 6. **Every requirement needs a test that carries its ID.** Precommit blocks on any requirement without one (see Requirement list).
 7. **Ask the user whether they want an exam.** After the requirements of a `build` task, ask; never answer for them. If they do, at every precommit `/exam` has a separate agent write new end-to-end tests you never read; precommit runs them once and removes them (see Exam).
+8. **Log every decision you take without asking.** Each time you choose something the user did not decide (how to read an unclear requirement, one design over another, something left out or put off), run `python3 <toolkit>/scripts/atk.py pilot-assist decide --requirement REQ-3 --decision "…" --reason "…"` at once, not at the end. The stage is taken from the plan (`--stage` names another); leave `--requirement` out for a choice about the work as a whole. The script writes `pilot-assist-logs/decisions.md` for the user and keeps it out of git; never edit that file yourself and never commit it. `"pilot_assist_logs"` in `gates.json` names another folder, or `false` switches the log off. Precommit says how many decisions the run logged.
+9. **One line per finished step and per implementation slab.** When a step or a slab is done, run `python3 <toolkit>/scripts/atk.py pilot-assist summary --requirement REQ-3 --change "one sentence saying what changed"` (leave `--requirement` out for a step that builds no requirement) and show the user the line it prints. You write only the sentence: the script fills in the tests the work added (or, when it added none, the tests that already cover the requirement), runs the project's tests for the result, and appends the entry to `docs/feature-log.jsonl`, which is committed with the work. Never edit that file. `atk.py pilot-assist feature-log` prints the log as Markdown per feature, with the commit of each entry. `"pilot_assist_feature_log"` in `gates.json` names another file, or `false` switches it off. The commit and the push get no line of their own: it would leave the tree changed right after the commit.
 
 ## Host table
 
@@ -33,7 +35,7 @@ On the hosts below Claude Code no hook sees edits or test runs, so the record th
 
 ## Step 0 — Resume or start
 
-State file (your plan): `.scratch/pilot-assist/state.json`. If it exists with `status` `running` or `paused`, continue from the first step that is not `done` or `skipped`. Otherwise create it before any other work:
+State file (your plan): `.scratch/pilot-assist/state.json`. If it exists with `status` `running` or `paused`, continue from the first step that is not `done` or `skipped`. `/pilot-assist resume` always means this and never starts a new run. Otherwise create it before any other work:
 
 ```json
 {"task": "<argument>", "kind": "build|fix|refactor", "auto": false, "status": "running",
@@ -51,7 +53,7 @@ For a `build` task, and whenever `/requirements` ran, once the requirements are 
 {"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "Export the invoices on screen as a CSV file"}]}
 ```
 
-IDs are `REQ-` and a number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
+IDs are `REQ-` and a number. Number on from the tests that are already there: `run_function("pilot_assist_status")` gives the first free one as `next_free_requirement` (`REQ-1` in a project with none). A test from an earlier task never covers a new requirement, even when it carries the same number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
 ## Scripted review
 
@@ -75,7 +77,7 @@ In the requirements step, write `.scratch/pilot-assist/role-checks.json` with on
 
 Implementation only; never in architecture, review, evaluation or planning. After the user approves the plan, run `python3 <toolkit>/scripts/atk.py pilot-assist slabs plan` and show them the schedule with its token estimate (a size-based guess, not a budget). The script, not you, decides which slabs are cheap: a slab that lists its exact `files`, says `"new_public_interface": false` and touches nothing in security, login, the data model or migrations. It puts them in waves of at most 5 whose files do not overlap and that do not depend on each other. Everything else you build yourself, one slab at a time, in plan order.
 
-For a wave: `slabs start --slab NAME` gives each slab its own git worktree; spawn one agent per slab on the cheapest model, each told to work only in its worktree, on the slab's files, test first, and not to run `git commit`. When an agent is done and its tests pass, run `slabs finish --slab NAME` (the script commits the slab's work in its worktree), then `slabs merge`: finished branches are merged in plan order and a slab still being built waits; a branch that changed a file off its list is refused, and a conflict stops the merging with nothing changed (stop and tell the user). When git refuses a merge for another reason (usually changes of your own that are not committed), the message says so and the slab's work is kept. Precommit checks the merged lines like any other line of the run. When a slab's tests fail, run `slabs return --slab NAME` and build it yourself; it is never given to a cheap agent again. On a host that cannot spawn agents, build the same schedule one slab at a time.
+For a wave: `slabs start --slab NAME` gives each slab its own git worktree; spawn one agent per slab on the cheapest model, each told to work only in its worktree, on the slab's files, test first, and not to run `git commit`. When an agent is done and its tests pass, run `slabs finish --slab NAME` (the script commits the slab's work in its worktree), then `slabs merge`: finished slabs are brought in, in plan order, as changes that are not committed yet, and a slab still being built waits. The script makes no commit on the user's branch: precommit checks the lines like any other line of the run and they go into the run's one commit. A worktree starts from the project as it is, uncommitted work included, so merge a wave before you start slabs that build on it. A branch that changed a file off its list is refused; one that does not fit onto the project as it is now stops the merging with nothing changed and the slab's work kept (stop and tell the user). When a slab's tests fail, run `slabs return --slab NAME` and build it yourself; it is never given to a cheap agent again. On a host that cannot spawn agents, build the same schedule one slab at a time.
 
 ## Learning mode
 
@@ -125,8 +127,10 @@ Kind: `fix` (bug, error, crash, broken) · `refactor` · `build` (everything els
 | Kind | Steps |
 |------|-------|
 | build | requirements (skip if `requirements/<slug>.md` already covers it) → architecture (same rule) → explore (existing repo only) → exam question (ask the user; if yes, pick workflows) → implementation (execution plan → approval → TDD slabs) → verify → precommit (when it says `exam missing`: `/exam`, then precommit again) → commit → *push stage* |
-| fix | debug_tool (failing test → fix → suite green) → precommit → commit → *push stage* |
+| fix | debug_tool (test plan `.scratch/test-plan_<slug>.json` → failing test → fix → suite green) → precommit → commit → *push stage* |
 | refactor | explore → implementation in refactor mode → precommit → commit → *push stage* |
+
+A `build` run makes one commit, after the last slab: build every slab first, then precommit and commit once. The run's record keeps the work safe until then, and a precommit in between would block on the requirements of the slabs still to come.
 
 *Push stage* (only when the user wants a push): precommit again → every push skill `gate_status` lists for this mode (`evaluate` ≥ threshold, `reviewer`, `assess`) → push. The mode adds its own push skills; pilot-assist adds the precommit.
 
@@ -134,12 +138,12 @@ Kind: `fix` (bug, error, crash, broken) · `refactor` · `build` (everything els
 
 For each step: invoke the skill (host table) → do everything it says → `finalize_report.py` for gated skills → mark `done` in the state file → next step. Do not summarise and wait between steps.
 
+Precommit runs the project's tests several times (once, and once more for each line the test check breaks). Give the `finalize_report.py precommit` command the longest time limit your host allows (Claude Code: `timeout: 600000`), so that it is not cut off halfway.
+
 Two files cause re-work when wrong. Get them right the first time:
 
 - `.scratch/execution-plan.json` — written in implementation step 0d (`get_module("implementation", "workflow")`). Precommit finalize blocks without it once implementation has run.
 - `.scratch/precommit_<slug>/findings.json` — exact keys in `get_module("precommit", "workflow")` under "Findings schema": `skill`, `slug`, `instructions{addressed,total,items}`, `rules{violations,items}`, `readme{passed,details}`, `tests_meaningful{result: verified|sloppy|skipped, evidence}`, `app_verification{status: done|pending|na, notes}`, `reviewer_gate{…}`, `summary`.
-8. **Log every decision you take without asking.** Each time you choose something the user did not decide (how to read an unclear requirement, one design over another, something left out or put off), run `python3 <toolkit>/scripts/atk.py pilot-assist decide --requirement REQ-3 --decision "…" --reason "…"` at once, not at the end. The stage is taken from the plan (`--stage` names another); leave `--requirement` out for a choice about the work as a whole. The script writes `pilot-assist-logs/decisions.md` for the user and keeps it out of git; never edit that file yourself and never commit it. `"pilot_assist_logs"` in `gates.json` names another folder, or `false` switches the log off. Precommit says how many decisions the run logged.
-9. **One line per finished step and per implementation slab.** When a step or a slab is done, run `python3 <toolkit>/scripts/atk.py pilot-assist summary --requirement REQ-3 --change "one sentence saying what changed"` (leave `--requirement` out for a step that builds no requirement) and show the user the line it prints. You write only the sentence: the script fills in the tests the work added (or, when it added none, the tests that already cover the requirement), runs the project's tests for the result, and appends the entry to `docs/feature-log.jsonl`, which is committed with the work. Never edit that file. `atk.py pilot-assist feature-log` prints the log as Markdown per feature, with the commit of each entry. `"pilot_assist_feature_log"` in `gates.json` names another file, or `false` switches it off.
 
 Gated skills unlock only through `python3 <toolkit>/hooks/finalize_report.py <skill> <findings path>`: exit 0 = green, 1 = blocked (fix, rerun), 2 = findings invalid (fix the file, rerun). On a failing test or gate: fix inside the current step (for a fix task, through `/debug_tool`), then rerun that step.
 
@@ -180,4 +184,4 @@ After the commit, ask the user once whether they want the clean-up. It deletes e
 
 ## Step 3 — Finish
 
-Set `status: "complete"`, then report in the summary shape of `shared/reply-style.md`: requirements with their tests (and any taken off the list or left out of the planned order), steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.
+Set `status: "complete"`: after a commit that went through the gate this ends the run, and the next task starts clean. Then report in the summary shape of `shared/reply-style.md`: requirements with their tests (and any taken off the list or left out of the planned order), steps run (and any skipped, with the reason), reports written, gate status, commit SHA, and whether a push happened.

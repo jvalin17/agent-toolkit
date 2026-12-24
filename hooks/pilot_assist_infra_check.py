@@ -29,6 +29,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import bisect
 import re
 import sqlite3
 from pathlib import Path
@@ -53,18 +54,23 @@ TOOL_STATE = frozenset({
 MIGRATION_PATH = re.compile(r"(?:^|/)(?:migrations?|migrate|changelogs?|flyway|liquibase|alembic)/", re.IGNORECASE)
 # A .sql file outside those folders is a migration only when its name says so: 003_refunds.sql, V7__refunds.sql, reseed_migration.sql.
 MIGRATION_NAME = re.compile(r"(?:^|/)(?:[VUR]\d+(?:[._]\d+)*__[^/]*|\d{3,}[_-][^/]*|[^/]*migrat[^/]*)\.sql$", re.IGNORECASE)
-NOT_A_MIGRATION = re.compile(r"(?:^|/)(?:tests?|spec|fixtures?|testdata|queries|seeds?)/|(?:^|[/_.\-])seeds?(?:[_.\-]|$)", re.IGNORECASE)
+NOT_A_MIGRATION = re.compile(r"(?:^|/)(?:tests?|spec|fixtures?|testdata|queries|seeds?)/|(?:^|/)seeds?\.\w+$", re.IGNORECASE)
+# Settings kept for the tests. A folder called test further down is often an environment (environments/test, overlays/test).
+IS_TEST_DATA = re.compile(r"(?:^|/)(?:tests|__tests__|specs?|e2e|testdata|fixtures?)/|^test/|(?:^|/)src/test/|(?:_test|_spec|\.test|\.spec)\.\w+$", re.IGNORECASE)
 # The way back of a migration: its own file (001_x.down.sql, U1__x.sql), or a part of the file (def downgrade, exports.down).
-DOWN_FILE = re.compile(r"(?:^|[._\-])(?:down|downgrade|rollback|undo)(?:[._\-]|$)|^U\d+(?:[._]\d+)*__", re.IGNORECASE)
-DOWN_STARTS = re.compile(
-    r"^\s*(?:(?:async\s+)?def\s+(?:downgrade|down)\b|exports\.down\b|module\.exports\.down\b|(?:public\s+|protected\s+)?(?:async\s+)?function\s+down\b|"
-    r"(?:async\s+)?down\s*(?:\(|:|=)|(?:protected\s+|public\s+)?override\s+void\s+Down\b)"
+# Only as the last word of the name: 005_drop_down_options.sql drops something, and so does 006_drop_down.sql.
+DOWN_FILE = re.compile(r"(?:^|(?<!drop)[._\-])(?:down|downgrade|rollback|undo)\.\w+$|^U\d+(?:[._]\d+)*__", re.IGNORECASE)
+_PART = (
+    r"^\s*(?:def\s+(?:self\.)?(?:%(words)s)\b|async\s+def\s+(?:%(words)s)\b|(?:module\.)?exports\.%(word)s\b|"
+    r"(?:(?:export|default|public|protected|private|static|override|async|const|let|var)\s+)*(?:(?:function|void)\s+)?%(word)s\s*(?:\(|:|=)|"
+    r"\w+\.%(word)s\s*(?:do\b|\{)|--\s*(?:\+goose\s+|\+migrate\s+|migrate:)%(word)s\b)"
 )
-UP_STARTS = re.compile(
-    r"^\s*(?:(?:async\s+)?def\s+(?:upgrade|up|change)\b|exports\.up\b|module\.exports\.up\b|(?:public\s+|protected\s+)?(?:async\s+)?function\s+up\b|"
-    r"(?:async\s+)?up\s*(?:\(|:|=)|(?:protected\s+|public\s+)?override\s+void\s+Up\b)"
-)
+DOWN_STARTS = re.compile(_PART % {"words": "downgrade|down", "word": "[dD]own"})
+UP_STARTS = re.compile(_PART % {"words": "upgrade|up|change", "word": "[uU]p"})
+DOWN_IS_A_MARKER = re.compile(r"^\s*--")
+REVERSE_SQL = re.compile(r"\breverse_sql\s*=")  # Django: the SQL that undoes the step
 MAX_LISTED = 8
+MAX_LINE_CHARS = 2000
 
 SECRET_NAME = r"(?:password|passwd|pwd|secret|api[-_]?key|access[-_]?key|token|private[-_]?key|client[-_]?secret|auth[-_]?key)"
 SECRET = re.compile(
@@ -81,7 +87,7 @@ NOT_A_SECRET_NAME = re.compile(
 )
 A_REFERENCE = re.compile(
     r"^(?:\$|<|\{|%|!|\[|\(|var\.|local\.|data\.|module\.|aws_|google_|azurerm_|random_|vault|secretsmanager|ssm:|arn:|ENC\[|sops|"
-    r"[a-z_]+\(|env\(|os\.|process\.|null|none|true|false|changeme|change-me|todo|xxx+|\*+|your[-_]|example|placeholder|dummy|redacted)",
+    r"[a-z_][a-z0-9_]*\(|env\(|os\.|process\.|null|none|true|false|changeme|change-me|todo|xxx+|\*+|your[-_]|example|placeholder|dummy|redacted)",
     re.IGNORECASE,
 )
 # What a local database or a CI service is started with: no secret to anyone.
@@ -90,7 +96,7 @@ A_DEFAULT = frozenset({"postgres", "password", "root", "test", "testing", "admin
 KEY_SHAPED = re.compile(r"\b(?:sk_" + r"live_|rk_" + r"live_)[0-9A-Za-z]{10,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 URL_PASSWORD = re.compile(r"\b[a-z][a-z0-9+.\-]*://[^/\s:@]+:(?P<value>[^@\s/]{3,})@", re.IGNORECASE)
 SQL_PASSWORD = re.compile(r"\b(?:WITH\s+)?PASSWORD\s+'(?P<value>[^']{4,})'", re.IGNORECASE)
-YAML_NAMED = re.compile(r"\bname\s*:\s*[\"']?[\w.\-]*" + SECRET_NAME + r"[\w.\-]*[\"']?\s*(?:,|$)", re.IGNORECASE)
+YAML_NAMED = re.compile(r"\bname\s*:\s*[\"']?(?P<name>[\w.\-]*" + SECRET_NAME + r"[\w.\-]*)[\"']?\s*(?:,|$)", re.IGNORECASE)
 YAML_VALUE = re.compile(r"\bvalue\s*:\s*[\"']?(?P<value>[^\s\"'#,;}]{6,})")
 
 PUBLIC_ACL = re.compile(r"\bacl\s*=\s*\"public-read(?:-write)?\"|\bpublic_access\s*=\s*\"?true|\b[aA]llUsers\b")
@@ -102,7 +108,7 @@ ANY_PORT = re.compile(r"\b(?:from_port|to_port|port|ports|destination_port_range
 INBOUND = re.compile(r"ingress|direction\s*=\s*\"(?:INGRESS|Inbound)\"|source_ranges|source_address_prefix", re.IGNORECASE)
 FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(?P<image>\S+)(?:\s+AS\s+(?P<stage>\S+))?\s*$", re.IGNORECASE)
 PIPED_SCRIPT = re.compile(
-    r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:sh|bash|zsh|python\d?)\b|"
+    r"\b(?:curl|wget)\b(?:[^|;&]|&(?!&))*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:sh|bash|zsh)\b|python\d?\b(?!\s+-[mc]\b))|"
     r"\b(?:sh|bash|zsh)\s+(?:-c\s+)?[\"']?(?:\$\(|<\()\s*(?:curl|wget)\b"
 )
 YAML_IMAGE = re.compile(r"^\s*-?\s*image\s*:\s*[\"']?(?P<image>[^\s\"'#]+)")
@@ -114,11 +120,13 @@ YAML_FLAWS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"\bhostNetwork\s*:\s*" + YES + r"|\bnetwork_mode\s*:\s*[\"']?host\b|\bhostPID\s*:\s*" + YES), "the container shares the host's network or processes. Give it its own"),
 ]
 # Dropping a rule about the data (NOT NULL, a default, a constraint, an index) loses no data.
-KEEPS_THE_DATA = r"(?:NOT\s+NULL|DEFAULT|CONSTRAINT|INDEX|IDENTITY|EXPRESSION|FOREIGN\s+KEY|PRIMARY\s+KEY|CHECK|UNIQUE)\b"
+KEEPS_THE_DATA = r"(?:NOT\s+NULL|DEFAULT|CONSTRAINT|INDEX|IDENTITY|EXPRESSION|FOREIGN\s+KEY|PRIMARY\s+KEY|CHECK|UNIQUE|KEY\s+\S)"
 SQL_DESTRUCTIVE = re.compile(
-    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bALTER\s+TABLE\b.*?\bDROP\s+(?!" + KEEPS_THE_DATA + r")|\bTRUNCATE\b",
-    re.IGNORECASE | re.DOTALL,
+    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bTRUNCATE\b(?!\s*\()", re.IGNORECASE,
 )
+ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
+DROPS_A_COLUMN = re.compile(r"\bDROP\s+(?!" + KEEPS_THE_DATA + r")", re.IGNORECASE)
+DROPPED_TABLE = re.compile(r"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?P<name>[\w.\"`\[\]]+)\s*$", re.IGNORECASE)
 DELETE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
 A_CONDITION = re.compile(r"\bWHERE\b(?!\s*\(?\s*(?:1\s*=\s*1|true)\s*\)?\s*$)", re.IGNORECASE)
 # Migrations written in code or in Liquibase: the call that drops.
@@ -129,7 +137,7 @@ CODE_DESTRUCTIVE = re.compile(
 )
 # SQL handed to the database from code, on one line: op.execute("DELETE FROM users")
 SQL_IN_CODE = re.compile(
-    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(?:TABLE\s+)?[\w.\"`]+|\bDELETE\s+FROM\s+[\w.\"`\[\]]+\s*[\"'`]?\s*\)?\s*;?\s*$",
+    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bALTER\s+TABLE\s+\S+\s+DROP\s+(?!" + KEEPS_THE_DATA + r")|\bTRUNCATE\s+(?:TABLE\s+)?[\w.\"`]+|\bDELETE\s+FROM\s+[\w.\"`\[\]]+\s*[\"'`]?\s*\)?\s*;?\s*$",
     re.IGNORECASE,
 )
 SQL_COMMENT = re.compile(r"^\s*(?:--|#|//|/\*|\*)")
@@ -172,9 +180,9 @@ def _is_a_value(value: str) -> bool:
     """A value that could be a secret: not a reference, a default, a number or a plain word."""
     if A_REFERENCE.match(value) or value.lower() in A_DEFAULT or len(set(value)) <= 2:
         return False
-    if value.isdigit():
+    if value.replace("_", "").isdigit():
         return False  # a count, a port, a number of seconds
-    if re.fullmatch(r"[A-Za-z_\-./:? ]+", value):
+    if re.fullmatch(r"(?:[^\W\d]|[\-./:? \u2026\u3001\u3002\uff01\uff1f])+", value):  # letters of any language
         return False  # a word or the name of a thing: a secret has a digit or a sign in it
     return True
 
@@ -183,12 +191,15 @@ def _secret(line: str, above: str = "") -> bool:
     line = line.lstrip("\ufeff")
     if KEY_SHAPED.search(line):
         return True
+    if len(line) > MAX_LINE_CHARS:
+        return False  # built by a program, not written by hand
     for shape in (URL_PASSWORD, SQL_PASSWORD):
         found = shape.search(line)
         if found and _is_a_value(found.group("value")):
             return True
     pair = YAML_VALUE.search(line)
-    if pair and _is_a_value(pair.group("value")) and (YAML_NAMED.search(line) or YAML_NAMED.search(above)):
+    named = pair and (YAML_NAMED.search(line) or YAML_NAMED.search(above))
+    if pair and named and _is_a_value(pair.group("value")) and not NOT_A_SECRET_NAME.search(named.group("name")):
         return True  # - name: DB_PASSWORD / value: ... on one line or two
     for found in SECRET.finditer(line):
         name, value = found.group("name"), found.group("value")
@@ -202,6 +213,8 @@ def _untagged(image: str) -> bool:
         return False
     if "@sha256:" in image:
         return False
+    if image.startswith(("/", ".")) or re.search(r"\.(?:png|jpe?g|gif|svg|webp|avif|ico)$", image, re.IGNORECASE):
+        return False  # a picture
     last = image.rsplit("/", 1)[-1]
     return ":" not in last or last.endswith(":latest")
 
@@ -223,6 +236,63 @@ def _block_around(lines: List[str], index: int) -> List[str]:
     return lines[start:end + 1]
 
 
+def _ports_of(block: List[str]) -> List[str]:
+    """The lines of a block that name ports, without remarks; a list over several lines as one."""
+    found: List[str] = []
+    is_open = False
+    for line in (re.sub(r"\s*(?:#|//).*$", "", one) for one in block):
+        if is_open:
+            found[-1] += " " + line.strip()
+        elif ANY_PORT.search(line):
+            found.append(line)
+        else:
+            continue
+        is_open = "[" in found[-1] and "]" not in found[-1]
+    return found
+
+
+def _same_service(lines: List[str], index: int) -> List[str]:
+    """The YAML lines that stand beside this one: the other settings of the same service."""
+    def indent(line: str) -> int:
+        return len(line) - len(line.lstrip())
+
+    mine = indent(lines[index])
+    beside: List[str] = []
+    for step in (-1, 1):
+        at = index + step
+        while 0 <= at < len(lines) and (not lines[at].strip() or indent(lines[at]) >= mine):
+            if lines[at].strip() and indent(lines[at]) == mine:
+                beside.append(lines[at])
+            at += step
+    return beside
+
+
+def _joined(lines: List[str], index: int, text: str) -> str:
+    """A shell command that goes on over the next lines, as one line."""
+    while text.rstrip().endswith("\\") and index + 1 < len(lines) and len(text) <= MAX_LINE_CHARS:
+        index += 1
+        text = text.rstrip()[:-1] + " " + lines[index].strip()
+    return text
+
+
+def _ends_as(lines: List[str]) -> str:
+    """The user the last stage of a Dockerfile runs as; "" when no USER line says so."""
+    users: Dict[str, str] = {}
+    user = ""
+    stage = ""
+    for line in lines:
+        image = FROM.match(line)
+        if image:
+            user = users.get(image.group("image").lower(), "")  # a stage built on an earlier one starts as its user
+            stage = (image.group("stage") or "").lower()
+        named = re.match(r"^\s*USER\s+(\S+)", line, re.IGNORECASE)
+        if named:
+            user = named.group(1)
+        if stage:
+            users[stage] = user
+    return user
+
+
 def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Finding]:
     """What is wrong on the added lines of this settings file."""
     kind = kind_of(relative)
@@ -237,6 +307,8 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
     for number, text in sorted(added.items()):
         if SQL_COMMENT.match(text) and kind != "env":
             continue
+        if len(text) > MAX_LINE_CHARS and not KEY_SHAPED.search(text):
+            continue
         if _secret(text, lines[number - 2] if 2 <= number <= len(lines) + 1 else ""):
             flag(number, "a password, key or token is written into this file. Keep it in a secrets store or the environment and refer to it here")
         if kind == "terraform":
@@ -249,7 +321,7 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
             if EVERYONE.search(text) and 0 < number <= len(lines):
                 block = _block_around(lines, number - 1)
                 inbound = any(INBOUND.search(one) for one in block)
-                ports = [one for one in block if ANY_PORT.search(one)]
+                ports = _ports_of(block)
                 if inbound and not (ports and all(WEB_PORT.search(one) for one in ports)):
                     flag(number, "this lets the whole internet in on a port that is not a web port. Name the addresses that need it")
         elif kind == "docker":
@@ -258,25 +330,29 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
                 stages = {match.group("stage").lower() for match in (FROM.match(one) for one in lines) if match and match.group("stage")}
                 if image.group("image").lower() not in stages:
                     flag(number, "the image has no fixed version, so the build changes without anyone changing it. Name a version")
-            if PIPED_SCRIPT.search(text):
+            if PIPED_SCRIPT.search(_joined(lines, number - 1, text)):
                 flag(number, "a script is downloaded and run in one go, unseen. Download a fixed version, check it, then run it")
         elif kind == "yaml":
             for pattern, message in YAML_FLAWS:
                 if pattern.search(text):
                     flag(number, message)
             image = YAML_IMAGE.match(text)
-            near = lines[max(number - 6, 0):number + 5]
-            built_here = any(re.match(r"^\s*build\s*:", one) for one in near)  # Compose: the image is built from this project
+            # Compose: the image is built from this project
+            built_here = bool(image) and 0 < number <= len(lines) and any(re.match(r"^\s*build\s*:", one) for one in _same_service(lines, number - 1))
             if image and _untagged(image.group("image")) and not built_here:
                 flag(number, "the image has no fixed version, so what runs changes without anyone changing it. Name a version")
-        if PIPED_SCRIPT.search(text) and kind == "yaml":
+        if kind == "yaml" and PIPED_SCRIPT.search(_joined(lines, number - 1, text)):
             flag(number, "a script is downloaded and run in one go, unseen. Download a fixed version, check it, then run it")
     froms = [index for index, line in enumerate(lines, start=1) if FROM.match(line)]
     if kind == "docker" and froms and all(index in added for index in froms):
         # A Dockerfile this run wrote (every FROM line is new) that never leaves root.
         last = FROM.match(lines[froms[-1] - 1]).group("image").lower()  # type: ignore[union-attr]
-        leaves_root = any(re.match(r"^\s*USER\s+(?!root\b|0\b)\S+", line, re.IGNORECASE) for line in lines)
-        if not leaves_root and "nonroot" not in last:  # an image tagged nonroot already runs as a plain user
+        user = _ends_as(lines)
+        if re.match(r"(?:root|0)(?::|$)", user, re.IGNORECASE):
+            flag(froms[-1], "the container runs as root: its last USER line says so. End with a user that has no special rights")
+        elif not user and any(re.match(r"^\s*USER\s", line, re.IGNORECASE) for line in lines) and "nonroot" not in last:
+            flag(froms[-1], "the container runs as root: the USER line is in an earlier stage and does not count for this one. Add one here")
+        elif not user and "nonroot" not in last:  # an image tagged nonroot already runs as a plain user
             flag(froms[-1], "the container runs as root: the file has no USER line. Add a user with no special rights and switch to it")
     return found
 
@@ -284,8 +360,11 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
 # --- Migrations -----------------------------------------------------------------------------
 
 
-def _sql_statements(lines: Dict[int, str]) -> List[Tuple[int, int, str]]:
-    """(first line, last line, text) of each statement, with remarks and quoted text taken out."""
+def _sql_statements(lines: Dict[int, str], backslash_escapes: bool = False) -> List[Tuple[int, int, str]]:
+    """(first line, last line, text) of each statement, with remarks and quoted text taken out.
+
+    ``backslash_escapes``: read \\' inside quotes as a quote (MySQL). In standard SQL the backslash is a letter like any other.
+    """
     statements: List[Tuple[int, int, str]] = []
     text, first, in_remark, quote = "", 0, False, ""
     for number in sorted(lines):
@@ -296,11 +375,13 @@ def _sql_statements(lines: Dict[int, str]) -> List[Tuple[int, int, str]]:
                 if pair == "*/":
                     in_remark, position = False, position + 1
             elif quote:
-                if char == quote:
+                if char == "\\" and backslash_escapes:
+                    position += 1
+                elif char == quote:
                     quote = ""
             elif pair == "/*":
                 in_remark, position = True, position + 1
-            elif pair == "--" or char == "#":
+            elif pair == "--" or (char == "#" and pair not in ("#>", "#-")):  # `#>` and `#-` are JSON operators in PostgreSQL
                 break
             elif char in "'":
                 quote = char
@@ -320,16 +401,47 @@ def _sql_statements(lines: Dict[int, str]) -> List[Tuple[int, int, str]]:
 
 
 def _down_lines(lines: Dict[int, str]) -> set:
-    """Line numbers inside the part of a migration that undoes it."""
-    inside, found = False, set()
+    """Line numbers inside the part of a migration that undoes it.
+
+    A part ends where the next one starts, and at the next line that stands as far left as its first line and does
+    not open or close it: what comes after (a helper, another step) is not part of it. In SQL only a marker ends it.
+    """
+    inside, found, indent, in_text = False, set(), 0, False
     for number in sorted(lines):
-        if DOWN_STARTS.match(lines[number]):
-            inside = True
-        elif UP_STARTS.match(lines[number]):
+        line = lines[number]
+        if DOWN_STARTS.match(line):
+            inside, indent, in_text = True, len(line) - len(line.lstrip()), False
+        elif UP_STARTS.match(line):
             inside = False
+        elif inside and not in_text and line.strip() and not DOWN_IS_A_MARKER.match(lines[min(found)] if found else ""):
+            if len(line) - len(line.lstrip()) <= indent and not re.match(r"\s*(?:[)\]}{]|end\b)", line):
+                inside = False
         if inside:
             found.add(number)
+            if (line.count('"""') + line.count("'''") + line.count("`")) % 2:
+                in_text = not in_text  # SQL in a text over several lines may stand anywhere
     return found
+
+
+def _built_again(statements: List[Tuple[int, int, str]]) -> set:
+    """Tables that are copied into a new one, dropped, and replaced by it (how SQLite changes a table): nothing is lost."""
+    def plain(name: str) -> str:
+        return re.sub(r"[\"`\[\]]", "", name).lower()
+
+    copied = {plain(name) for _f, _l, text in statements if re.search(r"\bINSERT\s+INTO\b", text, re.IGNORECASE)
+              for name in re.findall(r"\bFROM\s+([\w.\"`\[\]]+)", text, re.IGNORECASE)}
+    renamed = {plain(name) for _f, _l, text in statements for name in re.findall(r"\bRENAME\s+TO\s+([\w.\"`\[\]]+)", text, re.IGNORECASE)}
+    return copied & renamed
+
+
+def _loses_data(text: str, built_again: set) -> bool:
+    dropped = DROPPED_TABLE.search(text.strip())
+    if dropped and re.sub(r"[\"`\[\]]", "", dropped.group("name")).lower() in built_again:
+        return False
+    if SQL_DESTRUCTIVE.search(text) or (DELETE.search(text) and not A_CONDITION.search(text.strip())):
+        return True
+    altered = ALTER_TABLE.search(text)
+    return bool(altered and DROPS_A_COLUMN.search(text, altered.end()))
 
 
 def destructive(relative: str, added: Dict[int, str], lines: Dict[int, str]) -> List[Finding]:
@@ -342,17 +454,23 @@ def destructive(relative: str, added: Dict[int, str], lines: Dict[int, str]) -> 
         return f"`{' '.join(text.split())[:80]}` throws data away"
 
     if relative.lower().endswith(".sql"):
-        return [
-            (relative, first, shown(text + ";"))
-            for first, last, text in _sql_statements(lines)
-            if any(first <= number <= last for number in added)
-            and (SQL_DESTRUCTIVE.search(text) or (DELETE.search(text) and not A_CONDITION.search(text.strip())))
-        ]
+        way_back = _down_lines(lines)
+        numbers = sorted(added)
+        found: Dict[int, Finding] = {}
+        # Read both ways where the dialects differ: a quote taken wrongly would hide what comes after it.
+        for backslash_escapes in ((False, True) if any("\\" in line for line in lines.values()) else (False,)):
+            statements = _sql_statements(lines, backslash_escapes)
+            built_again = _built_again(statements)
+            for first, last, text in statements:
+                at = bisect.bisect_left(numbers, first)
+                if at < len(numbers) and numbers[at] <= last and first not in way_back and _loses_data(text, built_again):
+                    found.setdefault(first, (relative, first, shown(text + ";")))
+        return [found[first] for first in sorted(found)]
     way_back = _down_lines(lines)
     return [
         (relative, number, shown(text))
         for number, text in sorted(added.items())
-        if number not in way_back and not SQL_COMMENT.match(text) and (CODE_DESTRUCTIVE.search(text) or SQL_IN_CODE.search(text))
+        if number not in way_back and not SQL_COMMENT.match(text) and not REVERSE_SQL.search(text) and (CODE_DESTRUCTIVE.search(text) or SQL_IN_CODE.search(text))
     ]
 
 

@@ -18,16 +18,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import finalize_checks as checks  # noqa: E402
+import finalize_plans as plans  # noqa: E402
 from compliance import (  # noqa: E402
     check_diff_for_noqa_in_tests,
     check_diff_for_tautological_tests,
     check_diff_for_ui_without_e2e,
     check_diff_for_untested_functions,
-    check_execution_plan_compliance,
     check_test_plan_coverage,
     format_test_plan_summary,
     generate_session_summary,
-    validate_execution_plan,
     validate_test_plan,
 )
 from finalize_render import compose_precommit_markdown  # noqa: E402
@@ -195,6 +194,8 @@ def _require_test_plan(project_dir: Path, diff_text: str) -> dict:
     scratch = project_dir / ".scratch"
     if scratch.is_dir() and list(scratch.glob("test-plan_*.json")):
         return not_blocked
+    if plans.plans_were_accepted(project_dir):
+        return not_blocked
 
     state_file = project_dir / "project-state.md"
     if state_file.is_file():
@@ -355,37 +356,6 @@ def _changed_files_for_spot_check(project_dir: Path) -> list[str]:
     ]
 
 
-def _apply_execution_plan_check(project_dir: Path, ready: bool, reasons: list[str]) -> bool:
-    """Verify every planned skill ran; delete the plan on a clean pass. Returns ready."""
-    exec_plan_file = project_dir / ".scratch" / "execution-plan.json"
-    if not exec_plan_file.is_file():
-        return ready
-    try:
-        exec_plan = json.loads(exec_plan_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        reasons.append("execution plan: cannot read .scratch/execution-plan.json")
-        return ready
-
-    plan_errors = validate_execution_plan(exec_plan)
-    if plan_errors:
-        reasons.append(f"execution plan invalid: {'; '.join(plan_errors)}")
-        return False
-
-    skill_audit = checks._check_session_audit()
-    skills_from_audit = skill_audit.get("skills_invoked", []) if skill_audit.get("available") else []
-    compliance = check_execution_plan_compliance(exec_plan, skills_from_audit)
-    if compliance["blocked"]:
-        reasons.extend(compliance["reasons"])
-        return False
-
-    if ready:
-        try:
-            exec_plan_file.unlink()
-        except OSError as exc:
-            sys.stderr.write(f"finalize_report: could not remove execution plan: {exc}\n")
-    return ready
-
-
 def _policy_reasons(
     project_dir: Path, findings: dict, mode_name: str, action_audit: dict, diff_text: str,
 ) -> tuple[list[str], dict]:
@@ -435,7 +405,16 @@ def _write_precommit_report(
     return out_path
 
 
+def _start_clean(project_dir: Path) -> list[str]:
+    """Before anything is judged: the last pass is taken away, and a file a killed test check left broken is put back."""
+    (project_dir / ".gates" / "precommit-passed").unlink(missing_ok=True)
+    from pilot_assist_test_check import RESTORED_NOTE, restore_leftover
+
+    return [RESTORED_NOTE] if restore_leftover(project_dir) else []
+
+
 def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
+    put_back = _start_clean(project_dir)
     findings = validate_precommit_findings(read_findings(findings_path))
     config = load_gate_config(project_dir)
     test, lint = checks._run_mechanical(project_dir, config)
@@ -467,7 +446,9 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
         ready = False
         reasons.extend(policy_reasons)
 
-    ready = _apply_execution_plan_check(project_dir, ready, reasons)
+    plan_reasons = plans.execution_plan_reasons(project_dir)
+    ready = ready and not plan_reasons
+    reasons.extend(plan_reasons + put_back)
     integrity_reasons, repaired = _gate_integrity_reasons(project_dir)
     untested_requirements, compared = checks._pilot_assist_reasons(project_dir, test.passed, ready and not integrity_reasons)
     ready = ready and not integrity_reasons and not untested_requirements
@@ -482,6 +463,7 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
     if ready and test_plan_results.get("plans"):
         _cleanup_test_plans(project_dir, test_plan_results["plans"])
     if ready:
+        plans.accept_plans(project_dir)
         _append_session_summary(project_dir)
 
     return checks._emit_response(

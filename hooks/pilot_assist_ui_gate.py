@@ -26,6 +26,7 @@ A script, any language, no model. Standard library only.
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 from pathlib import Path
@@ -44,9 +45,10 @@ INDENTED = (".pug", ".jade", ".haml", ".slim")  # a tag is the first word of its
 NATIVE = (".dart", ".swift", ".kt")  # a control is a call
 UI_FILES = MARKUP + INDENTED + NATIVE
 NOT_THE_APP = re.compile(
-    r"(?:^|/)(?:docs?|documentation|emails?|mail|mailers?|newsletters?|stories|storybook|__stories__|\.storybook)/|\.stories\.", re.IGNORECASE
+    r"(?:^|/)(?:docs?|documentation|emails?|mailers?|newsletters?|stories|storybook|__stories__|\.storybook|dist|build|vendor|node_modules)/|"
+    r"\.stories\.|\.min\.|(?:^|/)mail/[^/]*\.(?!jsx$|tsx$|vue$|svelte$)\w+$", re.IGNORECASE  # mail/ holds templates, or an inbox screen
 )
-REMARK = re.compile(r"<!--.*?-->|\{/\*.*?\*/\}|^\s*(?://|\*|/\*).*$")
+REMARK = re.compile(r"<!--.*?-->|\{/\*.*?\*/\}|^[ \t]*/\*.*?\*/|^[ \t]*(?://|\*(?!/)).*?$", re.DOTALL | re.MULTILINE)
 # A capital-letter tag is a component only where a tag can stand: Promise<Link> is a type, not a link.
 COMPONENT = r"(?<![\w.])<(?:%s)\b"
 PRESSED = re.compile(
@@ -64,8 +66,10 @@ HANDLER = re.compile(
 )
 INDENTED_PRESSED = re.compile(r"^\s*%?(?:button|a)\b(?=[(.#\s{]|$)")
 INDENTED_FILLED = re.compile(r"^\s*%?(?:form|select|textarea|input)\b(?=[(.#\s{]|$)")
-NATIVE_PRESSED = re.compile(r"\b(?:Button|ElevatedButton|TextButton|OutlinedButton|IconButton|FloatingActionButton|NavigationLink|GestureDetector|InkWell)\s*[({]")
-NATIVE_FILLED = re.compile(r"\b(?:TextField|TextFormField|SecureField|Toggle|Picker|Checkbox|Switch|Slider|DropdownButton)\s*[({]")
+NATIVE_PRESSED = re.compile(r"\b(?:Button|ElevatedButton|TextButton|OutlinedButton|IconButton|FloatingActionButton|NavigationLink|GestureDetector|InkWell)(?:\.\w+)?\s*[({]")
+NATIVE_FILLED = re.compile(r"\b(?:TextField|TextFormField|SecureField|Toggle|Picker|Checkbox|Switch|Slider|DropdownButton)(?:\.\w+)?\s*[({]")
+TAG_OPENS = re.compile(r"(?<![\w.])<([A-Za-z][\w.:-]*)")
+MAX_TAG_CHARS = 4000
 MIN_WORDS = 3
 SAYS_NOTHING = ("nothing", "none", "na", "n/a", "tbd", "todo", "")
 ENDPOINT = re.compile(
@@ -84,23 +88,68 @@ def _is_ui_file(relative: str) -> bool:
     )
 
 
-def _on_line(relative: str, text: str) -> Tuple[int, int]:
-    """(buttons and links, fields and forms) this line holds. A control with its handler on the same line is one control."""
+def _tag_end(text: str, start: int) -> int:
+    """Where the tag that opens at ``start`` ends: its own ``>``, not one inside quotes or braces (`onClick={() => save()}`)."""
+    depth, quote = 0, ""
+    for at in range(start + 1, min(len(text), start + MAX_TAG_CHARS)):
+        char = text[at]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'`" and (depth or text[at - 1] in "= "):
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth = max(depth - 1, 0)
+        elif not depth and char == ">":
+            return at + 1
+        elif not depth and char == "<":
+            return at  # never closed: the next tag starts here
+    return min(len(text), start + MAX_TAG_CHARS)
+
+
+def _controls_in(relative: str, lines: List[str], added: Dict[int, str]) -> List[Tuple[int, int, int]]:
+    """(line, buttons and links, fields and forms) for every control the added lines bring. A tag over several lines is one control."""
     if relative.endswith(INDENTED):
-        return (1 if INDENTED_PRESSED.match(text) else 0), (1 if INDENTED_FILLED.match(text) else 0)
+        return [
+            (number, int(bool(INDENTED_PRESSED.match(text))), int(bool(INDENTED_FILLED.match(text)))) for number, text in sorted(added.items())
+        ]
+    # A remark is blanked, not removed, so that every line keeps its number.
+    whole = REMARK.sub(lambda hit: re.sub(r"[^\n]", " ", hit.group(0)), "\n".join(lines))
     if relative.endswith(NATIVE):
-        return len(NATIVE_PRESSED.findall(text)), len(NATIVE_FILLED.findall(text))
-    text = REMARK.sub("", text)
-    pressed, filled = len(PRESSED.findall(text)), len(FILLED.findall(text))
-    if not pressed and not filled and HANDLER.search(text):
-        pressed = 1  # something that is pressed, though its tag is on another line or is the project's own
-    return pressed, filled
+        clean = whole.split("\n")
+        return [
+            (number, len(NATIVE_PRESSED.findall(clean[number - 1])), len(NATIVE_FILLED.findall(clean[number - 1])))
+            for number in sorted(added) if 0 < number <= len(clean)
+        ]
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    found: List[Tuple[int, int, int]] = []
+    for opening in TAG_OPENS.finditer(whole):
+        end = _tag_end(whole, opening.start())
+        first, last = bisect.bisect_right(starts, opening.start()), bisect.bisect_right(starts, end - 1)
+        if not any(number in added for number in range(first, last + 1)):
+            continue
+        tag = " ".join(whole[opening.start():end].split("\n"))
+        if FILLED.match(tag):
+            found.append((first, 0, int(first in added)))
+        elif PRESSED.match(tag) or re.search(r"\brole\s*=\s*[\"']button[\"']", tag):
+            found.append((first, int(first in added), 0))
+        else:  # any other element is pressed when it was given a handler
+            handlers = [
+                number for number in range(first, last + 1)
+                if number in added and HANDLER.search(whole[max(starts[number - 1], opening.start()):min(starts[number], end)])
+            ]
+            if handlers:
+                found.append((handlers[0], 1, 0))
+    return found
 
 
 def _moved_lines(project_dir: Path) -> Dict[str, int]:
     """Lines the work took away, by their text: the same line added elsewhere was moved or indented again, not added."""
     diff = code_check._git(
-        Path(project_dir), "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--relative", code_check._base(Path(project_dir)),
+        Path(project_dir), "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--relative", "HEAD",
     )
     gone: Dict[str, int] = {}
     for line in (diff or "").split("\n"):
@@ -119,11 +168,15 @@ def _counted(project_dir: Path) -> Dict[str, Tuple[int, int]]:
         if not _is_ui_file(relative):
             continue
         pressed = filled = 0
-        for _number, text in sorted(lines.items()):
-            one_pressed, one_filled = _on_line(relative, text)
+        whole = list(code_check._whole_file(Path(project_dir), relative).values())
+        on_line: Dict[int, Tuple[int, int]] = {}
+        for number, one, other in _controls_in(relative, whole, lines):
+            before = on_line.get(number, (0, 0))
+            on_line[number] = (before[0] + one, before[1] + other)
+        for number, (one_pressed, one_filled) in sorted(on_line.items()):
             if not one_pressed and not one_filled:
                 continue
-            same = " ".join(text.split())
+            same = " ".join(lines[number].split())
             if gone.get(same):
                 gone[same] -= 1
                 continue
