@@ -94,3 +94,9 @@ def test_an_api_id_has_the_tier_of_its_name(tier):
     """One name can sit inside the id of another, cheaper model."""
     for model in model_tiers.names([tier]):
         assert model_tiers.tier_of(model_tiers.model_id(model)) == tier
+
+
+def test_the_ids_are_the_current_ones():
+    """Checked against platform.claude.com/docs/en/models/overview on 2026-12-24."""
+    assert [model_tiers.model_id(tier) for tier in model_tiers.TIERS] == [
+        "-".join(("claude", *parts)) for parts in (("haiku", "5", "5"), ("sonnet", "5", "6"), ("opus", "5", "6"), ("fable", "5", "2"))]

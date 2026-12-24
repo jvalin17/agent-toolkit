@@ -471,6 +471,80 @@ def _names_toolkit_home_in_disguise(command: str) -> bool:
     return RECORD_AS_REDIRECT_TARGET.search(text) is not None
 
 
+# --- The other protected names behind a glob ------------------------------------------------
+#
+# `tee gate*.json` and `rm gat{es,x}.json` name gates.json as well as its full
+# name does. Each word of a command that acts is read the way the shell would:
+# lists in braces become one word each, and a glob counts when it fits a
+# protected name and spells out part of it. `*.json` and `*` do not count: they
+# are everyday words. A name decided at run time ($name) is not seen here.
+
+WORD_END = re.compile(r"[\s'\"<>|;&()=]+")
+MAKES_WORDS = re.compile(r"[*?\[{]")
+MAX_GLOB_WORD = 1000  # characters from the end; no real path is longer
+MAX_GLOB_WORDS = 500
+MAX_BRACE_WORDS = 64
+# rule, the letters a glob must spell out, the path
+GLOB_TARGETS = (
+    ("G-SESSION-1", 1, ".session"), ("G-GATE-1", 1, ".gates"), ("G-GATE-1", 1, ".gate"), ("G-REPORT-1", 3, "reports"),
+    ("G-CONFIG-1", 2, "gates.json"), ("G-CONFIG-1", 4, ".claude/settings.json"), ("G-CONFIG-1", 4, ".claude/settings.local.json"),
+    ("G-CONFIG-1", 4, ".cursor/hooks.json"), ("G-CONFIG-1", 4, ".windsurf/hooks.json"), ("G-CONFIG-1", 4, ".codex/hooks.json"),
+    ("G-CONFIG-1", 4, ".codex/config.toml"), ("G-CONFIG-1", 4, ".gemini/settings.json"), ("G-CONFIG-1", 4, ".devin/hooks.v1.json"),
+    ("G-CONFIG-1", 4, ".grok/hooks/agent-toolkit.json"),
+)
+
+
+def _without_braces(word: str) -> list:
+    """`gat{es,x}.json` as the shell makes it: one word per item."""
+    words, done = [word], []
+    while words and len(words) + len(done) < MAX_BRACE_WORDS:
+        one = words.pop()
+        found = BRACE_LIST.search(one)
+        if found is None:
+            done.append(one)
+        else:
+            words += [one[:found.start()] + item + one[found.end():] for item in found.group(1).split(",")]
+    return done + words
+
+
+def _glob_fits(word: str, target: str, letters: int) -> bool:
+    """True when the end of the word, as many folders deep as the target, could be the target."""
+    wanted = target.split("/")
+    parts = [part for part in word.split("/") if part not in ("", ".")]
+    # A folder is protected with all that is in it; a file is the last part.
+    is_folder = "/" not in target and "." not in target.lstrip(".")
+    starts = range(len(parts)) if is_folder else [len(parts) - len(wanted)]
+    for start in starts:
+        if start < 0:
+            continue
+        spelled = 0
+        for part, name in zip(parts[start:start + len(wanted)], wanted):
+            part = re.sub(r"\*+", "*", part)
+            # The shell's `*` does not stand for the dot a hidden name starts with.
+            if len(part) > MAX_NAME_LENGTH or (name[0] == "." and part[0] != ".") or not fnmatchcase(name, part):
+                break
+            stem = part.rsplit(".", 1)[0] if part.endswith((".json", ".toml")) and part.rsplit(".", 1)[0] else part
+            spelled += len(re.sub(r"\[[^\]]*\]|[^a-z]", "", stem))
+        else:
+            if spelled >= letters:
+                return True
+    return False
+
+
+def _rule_named_by_glob(command: str, state: SessionState) -> Optional[str]:
+    """The rule of the protected name that a glob or a list in braces in this command fits."""
+    text = command.lower()
+    words = [word[-MAX_GLOB_WORD:] for word in WORD_END.split(QUOTED.sub(" ", text)) if MAKES_WORDS.search(word)] + [
+        name for name in FIND_NAME_TEST.findall(text) if any(char in name for char in GLOB_CHARACTERS)
+    ]
+    for word in dict.fromkeys(one for word in words[:MAX_GLOB_WORDS] for one in _without_braces(word)):
+        for rule, letters, target in GLOB_TARGETS:
+            enabled = state.gate_protect if rule == "G-CONFIG-1" else _rule_enabled(rule, state)
+            if enabled and _glob_fits(word, target, letters):
+                return rule
+    return None
+
+
 # --- Checks ---------------------------------------------------------------------------
 
 
@@ -576,6 +650,11 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
             return spec["message"] + READ_ONLY_HINT
     if state.gate_protect and CONFIG_BASH_REF.search(command) and not read_only:
         return CONFIG_MESSAGE.format(name="that policy file")
+    rule = None if read_only else _rule_named_by_glob(command, state)
+    if rule:
+        spec = next((one for one in PROTECTED_PATHS if one["rule"] == rule), None)
+        message = spec["message"] if spec else CONFIG_MESSAGE.format(name="a file this glob fits")
+        return message + " If you mean other files, write their names out in full." + READ_ONLY_HINT
     if not read_only and _names_decision_log(command):
         return DECISION_LOG_MESSAGE + READ_ONLY_HINT
     if state.gate_protect and _runs_setup_cli(command):

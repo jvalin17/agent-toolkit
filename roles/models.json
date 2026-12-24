@@ -24,10 +24,10 @@
     }
   },
   "ids": {
-    "haiku": "claude-haiku-4-5-20251001",
-    "sonnet": "claude-sonnet-4-6",
-    "opus": "claude-opus-4-6",
-    "fable": "claude-fable-5",
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-6",
+    "opus": "claude-opus-5-6",
+    "fable": "claude-fable-5-2",
     "gemini-flash-lite": "gemini-2.5-flash-lite",
     "gemini-flash": "gemini-2.5-flash",
     "gemini-pro": "gemini-2.5-pro",

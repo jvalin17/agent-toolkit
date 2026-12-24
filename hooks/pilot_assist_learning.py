@@ -64,7 +64,7 @@ def is_on(project_dir: Path) -> bool:
     said = (work_record._read_run(Path(project_dir)) or {}).get("learning")
     if said in ("on", "off"):
         return said == "on"
-    return _config(project_dir).get(CONFIG_SWITCH) is not False
+    return str(_config(project_dir).get(CONFIG_SWITCH)).strip().lower() not in ("false", "off", "no", "0")
 
 
 def notes_path(project_dir: Path) -> Tuple[Optional[Path], str]:

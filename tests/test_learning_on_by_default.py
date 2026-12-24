@@ -86,3 +86,10 @@ def test_the_skill_texts_say_so():
         text = (ROOT / "skills" / name / "SKILL.md").read_text()
         assert "learning=off" in text and '"pilot_assist_learning": false' in text
         assert "Off unless" not in text and "off unless" not in text
+
+
+@pytest.mark.parametrize("value, on", [("false", False), ("off", False), (0, False), ("true", True), (None, True)])
+def test_the_projects_switch_in_another_spelling(tmp_path, value, on):
+    (tmp_path / "gates.json").write_text(json.dumps({"pilot_assist_learning": value}))
+
+    assert learning.is_on(tmp_path) is on

@@ -497,3 +497,12 @@ class TestRecordingNeverBreaksAHook:
         assert size > 200
         assert record_edit(project, "src/invoices.py") is False
         assert (project / RECORD_RELATIVE).stat().st_size == size
+
+
+@pytest.mark.parametrize("command, expected", [
+    ("npx playwright test", True), ("playwright test e2e/refund.spec.ts", True), ("npx playwright install", False), ("npx cypress run", True),
+    ("deno test", True), ("deno run app.ts", False), ("npm --prefix web test", True), ("pnpm --filter web run test:unit", True),
+    ("npm --prefix test install", False), ("cargo nextest run", True),
+])
+def test_more_ways_to_run_tests(command, expected):
+    assert is_test_command(command) is expected

@@ -371,7 +371,6 @@ class TestSkillStub:
 class TestCatalog:
     @pytest.mark.parametrize("doc, needle", [
         ("README.md", "`/pilot-assist`"),
-        ("README.md", "Skills (16)"),
         ("docs/skills.md", "`/pilot-assist`"),
         ("docs/workflow.md", "/pilot-assist"),
         ("rules/skills-index.md", "| pilot-assist |"),
@@ -381,8 +380,11 @@ class TestCatalog:
 
     def test_readme_counts_agree(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        assert "**16 skills**" in readme
-        assert "(19 / 16 / 9)" in readme
+        count = len(list((ROOT / "skills").glob("*/SKILL.md")))
+        assert f"**{count} skills**" in readme
+        assert f"{count} skills" in (ROOT / ".claude-plugin" / "plugin.json").read_text()
+        assert f"(19 / {count} / 9)" in readme
+        assert f"### Skills ({count})" in readme
         assert "14 skills" not in readme and "Skills (14)" not in readme
 
 

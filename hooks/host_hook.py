@@ -97,6 +97,9 @@ def actions(tool: str, given: object) -> List[Tuple[str, str]]:
     patch = next((text for text in given.values() if isinstance(text, str) and PATCH_START in text), "")
     edits = given.get("edits") if isinstance(given.get("edits"), list) else []
     paths = [path for path in [_path_in(given), *(_path_in(edit) for edit in edits if isinstance(edit, dict))] if path]
+    if known == "write_stdin":  # typing into a shell that is running
+        typed = given.get("chars")
+        return [("Bash", typed)] if isinstance(typed, str) and typed.strip() else []
     if known in SHELLS or (command and not patch and known not in WRITERS | EDITORS | READERS):
         found = [("Bash", command)] * bool(command) + (_patched_files(command) if PATCH_START in command else [])
     elif patch:

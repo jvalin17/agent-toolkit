@@ -48,6 +48,7 @@ EARLIER_REQUIREMENTS_RELATIVE = RECORD_DIR / "requirements-earlier.json"
 AGENT_NOTES = (".scratch/", ".session/", ".gates/")
 
 TEST_PROGRAMS = frozenset({"pytest", "py.test", "jest", "vitest", "mocha", "rspec", "phpunit", "tox", "nox"})
+OPTIONS_WITH_A_VALUE = frozenset({"--prefix", "-C", "--dir", "--cwd", "-w", "--workspace", "--filter", "-F"})
 PACKAGE_RUNNERS = frozenset({"npm", "yarn", "pnpm", "bun"})
 RUNS_A_PROGRAM = frozenset({"npx", "bunx", "poetry", "pipenv", "uv", "hatch", "pdm", "bundle", "run", "exec", "time", "env"})
 PYTHON = re.compile(r"^(?:python|pypy)[\d.]*$")
@@ -71,9 +72,12 @@ def _is_test_segment(segment: str) -> bool:
             return module in ("pytest", "unittest", "tox", "nox")
         return len(plain) >= 2 and plain[0].endswith("manage.py") and plain[1] == "test"
     if program in PACKAGE_RUNNERS:
+        plain = [word for before, word in zip([""] + rest, rest) if not word.startswith("-") and before not in OPTIONS_WITH_A_VALUE]
         script = plain[1] if plain[:1] == ["run"] and len(plain) > 1 else (plain[0] if plain else "")
         return script == "test" or script.startswith("test:")
-    if program in ("go", "cargo", "dotnet", "make", "swift", "mix", "rake", "sbt"):
+    if program in ("cargo", "cypress") and plain[:1] == ["run" if program == "cypress" else "nextest"]:
+        return True
+    if program in ("playwright", "deno", "go", "cargo", "dotnet", "make", "swift", "mix", "rake", "sbt"):
         return bool(plain) and plain[0] in ("test", "spec")
     if program in ("mvn", "mvnw", "gradle", "gradlew"):
         return any(word in ("test", "verify", "check") or word.endswith(":test") for word in plain)

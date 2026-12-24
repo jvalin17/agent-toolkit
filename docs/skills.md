@@ -1,6 +1,6 @@
 # Skills reference
 
-16 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
+17 skill names. Three of them (`/evaluate`, `/assess`, `/verify`) are short entry points into `/reviewer` and `/precommit`, kept because gate profiles and CI know those names. Invoke with `/skill-name` in Claude Code, or describe the same intent in natural language.
 
 `/pilot-assist <task>` runs every required skill for a task in order and keeps the agent in the pipeline until the gates are green. It asks everything at the start (requirements, exam or not, the plan), then works alone up to the commit; it always asks before a push. After every step it writes `HANDOFF.md`, which stays out of git. `/pilot-assist` with no task continues an unfinished run. It is the one pipeline of the toolkit; the single skills do not chain on their own.
 

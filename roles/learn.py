@@ -276,10 +276,16 @@ def _parse_role_frontmatter(role_path: Path) -> Dict[str, Any]:
     return result
 
 
+# The current models think before they answer, and what they think counts toward max_tokens.
+THINKING_ROOM_TOKENS = 12_000
+LLM_SECONDS = 600
+
+
 def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
     """Call Anthropic Messages API via httpx. No SDK dependency.
 
     Requires ANTHROPIC_API_KEY environment variable.
+    max_tokens: room for the answer; room to think is added to it.
     model: a tier (cheap, mid, expensive, highest), a name in roles/models.json, or a full model ID.
     """
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -303,10 +309,10 @@ def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
         },
         json={
             "model": model_id,
-            "max_tokens": max_tokens,
+            "max_tokens": max_tokens + THINKING_ROOM_TOKENS,
             "messages": [{"role": "user", "content": prompt}],
         },
-        timeout=120,
+        timeout=LLM_SECONDS,
     )
 
     if response.status_code != 200:
@@ -316,6 +322,8 @@ def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
         )
 
     data = response.json()
+    if data.get("stop_reason") in ("max_tokens", "refusal"):
+        raise RuntimeError(f"{model_id} gave no whole answer (stop_reason: {data['stop_reason']})")
     # Extract text from response content blocks
     content_blocks = data.get("content", [])
     text_parts = [

@@ -341,3 +341,8 @@ class TestWhichHooksAreAsked:
         (inner / ".git").mkdir(parents=True)
 
         assert host_hook.project_of(inner) == inner
+
+
+def test_what_is_typed_into_a_running_shell_is_a_command():
+    assert host_hook.actions("write_stdin", {"session_id": 4, "chars": "git commit -m x\n"}) == [("Bash", "git commit -m x\n")]
+    assert host_hook.actions("write_stdin", {"session_id": 4, "chars": ""}) == []  # only waiting for output

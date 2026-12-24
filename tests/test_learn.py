@@ -424,7 +424,7 @@ class TestCallLLM:
 
         assert "Middleware chain" in result
         call_json = self._mock.post.call_args[1]["json"]
-        assert call_json["model"] == "claude-sonnet-4-6"
+        assert call_json["model"] == "claude-sonnet-5-6"
         assert call_json["messages"][0]["content"] == "test prompt"
 
     def test_opus_model_mapping(self, monkeypatch):
@@ -441,7 +441,7 @@ class TestCallLLM:
         learn.call_llm("test", model="opus")
 
         call_json = self._mock.post.call_args[1]["json"]
-        assert call_json["model"] == "claude-opus-4-6"
+        assert call_json["model"] == "claude-opus-5-6"
 
     def test_raises_without_api_key(self, monkeypatch):
         from learn import call_llm
@@ -473,10 +473,31 @@ class TestCallLLM:
         }
         self._mock.post.return_value = mock_response
 
-        learn.call_llm("test", model="claude-sonnet-4-6")
+        learn.call_llm("test", model="claude-sonnet-5")
 
         call_json = self._mock.post.call_args[1]["json"]
-        assert call_json["model"] == "claude-sonnet-4-6"
+        assert call_json["model"] == "claude-sonnet-5"
+
+    def test_thinking_does_not_eat_the_room_for_the_answer(self, monkeypatch):
+        """The current models think first, and what they think counts toward max_tokens."""
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._mock.post.return_value = MagicMock(status_code=200, json=lambda: {
+            "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "## Patterns"}]})
+
+        assert learn.call_llm("Summarise the handbook", max_tokens=3000) == "## Patterns"
+
+        assert self._mock.post.call_args[1]["json"]["max_tokens"] == 3000 + learn.THINKING_ROOM_TOKENS
+
+    @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
+    def test_an_answer_that_is_not_whole_is_an_error(self, monkeypatch, stop_reason):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._mock.post.return_value = MagicMock(status_code=200, json=lambda: {
+            "stop_reason": stop_reason, "content": [{"type": "text", "text": "## Patt"}]})
+
+        with pytest.raises(RuntimeError, match=stop_reason):
+            learn.call_llm("Summarise the handbook")
 
 
 class TestSlug:
