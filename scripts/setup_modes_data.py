@@ -79,6 +79,14 @@ SETTINGS = [
         "options": ["off", "on"],
     },
     {
+        "key": "secret_protect",
+        "label": "Secret protection",
+        "description": "Blocks the agent from opening key and password files it did not create (~/.aws, ~/.ssh, .env)",
+        "example": "on = the list is secret_paths in gates.json; a file the agent creates stays open to it (default)",
+        "type": "bool",
+        "options": ["off", "on"],
+    },
+    {
         "key": "model",
         "label": "Model",
         "description": "Which LLM to use. 'auto' = whatever the tool defaults to",
@@ -87,6 +95,9 @@ SETTINGS = [
         "options": None,
     },
 ]
+
+# The list a new gates.json starts with (the same list hooks/secret_paths.py falls back to).
+DEFAULT_SECRET_PATHS = ["~/.aws", "~/.ssh", ".env", ".env.*"]
 
 PRESETS = {
     "quick": {
@@ -99,6 +110,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": False,
         "report_protect": True,
+        "secret_protect": True,
     },
     "balanced": {
         "mode": "default",
@@ -110,6 +122,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": True,
         "report_protect": True,
+        "secret_protect": True,
     },
     "guarded": {
         "mode": "standard",
@@ -121,6 +134,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": True,
         "report_protect": True,
+        "secret_protect": True,
     },
     "lockdown": {
         "mode": "safe",
@@ -132,6 +146,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": True,
         "report_protect": True,
+        "secret_protect": True,
     },
 }
 
