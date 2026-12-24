@@ -220,7 +220,7 @@ def cmd_pilot_assist(project_dir: Path, action: str, exam_action: str = "", args
         import pilot_assist_cleanup as cleanup
 
         if not args.yes:
-            print(cleanup.describe(cleanup.plan(project_dir)), end="")
+            print(cleanup.show(project_dir), end="")
             return 0
         done, message = cleanup.delete(project_dir)
         print(f"pilot-assist: {message}")

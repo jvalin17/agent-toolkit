@@ -3,30 +3,38 @@
 
 A run leaves notes behind: requirement and architecture documents, plans,
 reports, decision logs, handoffs. When the user wants a clean project, this
-deletes every ``.md`` file in it except ``project-state.md``, ``README.md``,
-``CLAUDE.md`` and ``AGENTS.md``.
+deletes every ``.md`` file in it except the project state, the README, the
+rules the coding tools read (``CLAUDE.md``, ``AGENTS.md``, ``SKILL.md``) and
+the files every project keeps (licence, changelog, contributing, code of
+conduct, security).
 
 It is the user's choice each time, never the agent's:
 
 - with no ``--yes`` it only lists what would be deleted and what is kept;
-- it deletes only after the user has seen that list and said yes;
-- a hands-off run never deletes.
+- ``--yes`` deletes that list and nothing else: a file that appeared after
+  the list was shown stays;
+- a hands-off run never deletes, and a state file that cannot be read counts
+  as hands-off.
 
-What is left alone: the files named in ``"cleanup_keep"`` in gates.json
-(the four above when left out; a file name, kept wherever it is, or a path), hidden
-folders (``.git``, ``.claude``, ``.github``, ``.scratch`` ...: tool
-settings live there), dependency and build folders, and links. It refuses
-to run in the toolkit's own repository, whose skills are Markdown files.
+What is left alone: the files named in ``"cleanup_keep"`` in gates.json (a
+file name kept wherever it is, a path, a folder ending in ``/``, or a
+pattern; letter case does not matter; the list replaces the default one),
+hidden folders, dependency and build folders, links, another repository or
+worktree inside the project, and a copy of the toolkit. It refuses to run
+in the toolkit's own repository and in a folder that is not in a git
+repository.
 
-A file git tracks can be brought back from git until the deletion is
-committed. A file git never tracked is gone for good; the list says which
-is which.
+A file git tracks, as it is in the last commit, can be brought back until
+the deletion is committed. A file git never tracked, and edits that were
+never committed, are gone for good; the list says which is which.
 
 Standard library only.
 """
 
 from __future__ import annotations
 
+import fnmatch
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -36,9 +44,13 @@ import pilot_assist_record as work_record
 
 CONFIG_KEEP = "cleanup_keep"
 STATE_FILE = "project-state.md"
-# The project state, the page people read first, and the rules the coding tools read.
-DEFAULT_KEEP = (STATE_FILE, "README.md", "CLAUDE.md", "AGENTS.md")
+# The project state, the page people read first, the rules the coding tools read, and the files every project keeps.
+DEFAULT_KEEP = (
+    STATE_FILE, "README.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "LICENSE.md", "LICENCE.md", "CHANGELOG.md", "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md", "SECURITY.md",
+)
 SKIPPED_FOLDERS = frozenset({"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__", "site-packages", "Pods"})
+SHOWN_RELATIVE = work_record.RECORD_DIR / "cleanup-shown.json"
 MAX_LISTED = 200
 
 
@@ -57,42 +69,79 @@ def _kept_names(project_dir: Path) -> List[str]:
     return list(dict.fromkeys(names + [STATE_FILE]))  # the project state is kept whatever the setting says
 
 
+def _keeps(entry: str, relative: str) -> bool:
+    """Whether one entry of the keep list covers this file. Letter case does not matter."""
+    entry, relative = entry.lower().replace("\\", "/"), relative.lower()
+    while entry.startswith("./"):
+        entry = entry[2:]
+    if entry.endswith("/"):
+        return relative.startswith(entry)
+    if any(mark in entry for mark in "*?["):
+        return fnmatch.fnmatchcase(relative, entry) or fnmatch.fnmatchcase(relative.rsplit("/", 1)[-1], entry)
+    return relative == entry or ("/" not in entry and relative.rsplit("/", 1)[-1] == entry)
+
+
 def is_the_toolkit(project_dir: Path) -> bool:
     project_dir = Path(project_dir)
     return (project_dir / "skills" / "pilot-assist" / "SKILL.md").is_file() and (project_dir / "hooks" / "finalize_report.py").is_file()
 
 
-def _tracked(project_dir: Path) -> set:
+def _git_names(project_dir: Path, *args: str) -> set:
     try:
-        done = subprocess.run(
-            ["git", "-c", "core.quotepath=off", "ls-files", "-z"], cwd=str(project_dir), capture_output=True, timeout=60,
-        )
+        done = subprocess.run(["git", "-c", "core.quotepath=off", *args, "-z"], cwd=str(project_dir), capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return set()
     return {name for name in done.stdout.decode("utf-8", errors="replace").split("\0") if name} if done.returncode == 0 else set()
+
+
+def _in_git(project_dir: Path) -> bool:
+    try:
+        done = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=str(project_dir), capture_output=True, text=True, timeout=30)
+        return done.returncode == 0 and done.stdout.strip() == "true"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _refusal(reason: str) -> dict:
+    return {"refused": reason, "delete": [], "keep": [], "untracked": [], "changed": [], "unused_keep": []}
 
 
 def plan(project_dir: Path) -> dict:
     """What the clean-up would delete and what it keeps. Nothing is changed."""
     project_dir = Path(project_dir).resolve()
     if is_the_toolkit(project_dir):
-        return {"refused": "this is the toolkit's own repository: its skills are Markdown files", "delete": [], "keep": [], "untracked": []}
+        return _refusal("this is the toolkit's own repository: its skills are Markdown files")
+    if not _in_git(project_dir):
+        return _refusal("this folder is not in a git repository, so nothing deleted could be brought back")
     keep = _kept_names(project_dir)
+    used: set = set()
     delete: List[str] = []
     kept: List[str] = []
     for folder, folders, files in os.walk(project_dir, followlinks=False):
-        folders[:] = sorted(name for name in folders if not name.startswith(".") and name not in SKIPPED_FOLDERS)
+        here = Path(folder)
+        folders[:] = sorted(
+            name for name in folders
+            if not name.startswith(".") and name not in SKIPPED_FOLDERS
+            and not (here / name / ".git").exists()  # another repository or a worktree: not this project's files
+            and not is_the_toolkit(here / name)
+        )
         for name in sorted(files):
-            path = Path(folder) / name
+            path = here / name
             if not name.lower().endswith(".md") or path.is_symlink() or not path.is_file():
                 continue
             relative = path.relative_to(project_dir).as_posix()
-            if any(relative == one or name == one for one in keep):
-                kept.append(relative)
-            else:
-                delete.append(relative)
-    tracked = _tracked(project_dir)
-    return {"refused": "", "delete": delete, "keep": kept, "untracked": [name for name in delete if name not in tracked]}
+            matched = [one for one in keep if _keeps(one, relative)]
+            used.update(matched)
+            (kept if matched else delete).append(relative)
+    tracked = _git_names(project_dir, "ls-files")
+    changed = _git_names(project_dir, "diff", "--name-only", "--relative", "HEAD")
+    asked = _config(project_dir).get(CONFIG_KEEP)
+    return {
+        "refused": "", "delete": delete, "keep": kept,
+        "untracked": [name for name in delete if name not in tracked],
+        "changed": [name for name in delete if name in tracked and name in changed],
+        "unused_keep": [one for one in keep if one not in used and one != STATE_FILE] if isinstance(asked, list) else [],
+    }
 
 
 def describe(found: dict) -> str:
@@ -101,32 +150,74 @@ def describe(found: dict) -> str:
         return f"Nothing is deleted: {found['refused']}.\n"
     if not found["delete"]:
         return "Nothing to delete: the project has no .md file besides what is kept.\n"
-    gone_for_good = set(found["untracked"])
+    untracked, changed = set(found["untracked"]), set(found.get("changed", []))
+
+    def mark(name: str) -> str:
+        if name in untracked:
+            return "   (not in git: gone for good)"
+        return "   (has changes that are not committed: those are gone for good)" if name in changed else ""
+
     lines = [f"The clean-up would delete {len(found['delete'])} .md files:"]
-    lines += [f"  {name}" + ("   (not in git: gone for good)" if name in gone_for_good else "") for name in found["delete"][:MAX_LISTED]]
+    lines += [f"  {name}{mark(name)}" for name in found["delete"][:MAX_LISTED]]
     if len(found["delete"]) > MAX_LISTED:
         lines.append(f"  and {len(found['delete']) - MAX_LISTED} more")
     lines.append(f"Kept: {', '.join(found['keep']) or 'nothing'}")
+    if found.get("unused_keep"):
+        lines.append(f'In "{CONFIG_KEEP}" this matched no file: {", ".join(found["unused_keep"])}')
+    lost = len(untracked) + len(changed)
     lines.append(
-        f"{len(found['delete']) - len(gone_for_good)} are in git and can be brought back until the deletion is committed; "
-        f"{len(gone_for_good)} are not in git and cannot."
+        f"{len(found['delete']) - lost} are in git as they stand and can be brought back until the deletion is committed; "
+        f"{lost} hold work that is not in git and cannot."
     )
     lines.append("Nothing is deleted yet. Delete them only after the user says yes: atk.py pilot-assist cleanup --yes")
     return "\n".join(lines) + "\n"
 
 
+def show(project_dir: Path) -> str:
+    """The list for the user, kept so that ``--yes`` deletes this list and nothing that appeared after it."""
+    project_dir = Path(project_dir).resolve()
+    found = plan(project_dir)
+    try:
+        path = project_dir / SHOWN_RELATIVE
+        if found["delete"]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"delete": found["delete"]}), encoding="utf-8")
+        elif path.is_file():
+            path.unlink()
+    except OSError:
+        pass
+    return describe(found)
+
+
+def _hands_off(project_dir: Path) -> bool:
+    """True when the run is hands-off, and when its state file is there but cannot be read as saying otherwise."""
+    path = project_dir / ".scratch" / "pilot-assist" / "state.json"
+    if not path.is_file():
+        return False
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        return not isinstance(state, dict) or bool(state.get("auto"))
+    except (OSError, ValueError):
+        return True
+
+
 def delete(project_dir: Path) -> Tuple[bool, str]:
-    """Delete what ``plan`` lists. Returns (done, what happened)."""
+    """Delete the list the user was shown. Returns (done, what happened)."""
     project_dir = Path(project_dir).resolve()
     found = plan(project_dir)
     if found["refused"]:
         return False, f"nothing deleted: {found['refused']}"
+    if _hands_off(project_dir):
+        return False, "nothing deleted: this run is hands-off, and the clean-up needs the user's yes"
+    shown_path = project_dir / SHOWN_RELATIVE
     try:
-        from pilot_assist_state import read_state
-
-        if (read_state(project_dir) or {}).get("auto") is True:
-            return False, "nothing deleted: this run is hands-off, and the clean-up needs the user's yes"
-    except Exception:  # noqa: BLE001
+        shown = set(json.loads(shown_path.read_text(encoding="utf-8"))["delete"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, "nothing deleted: show the user the list first (atk.py pilot-assist cleanup)"
+    found["delete"] = [name for name in found["delete"] if name in shown]  # what the user saw, and still not kept
+    try:
+        shown_path.unlink()  # one yes is for one list
+    except OSError:
         pass
     gone: List[str] = []
     failed: List[str] = []
