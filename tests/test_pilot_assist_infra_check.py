@@ -176,6 +176,65 @@ class TestMigrations:
         assert len(blocking) == 1 and blocking[0].startswith("migration loses data: 1 changes — db/migrations/" + name)
         assert f"`{shown}` throws data away" in blocking[0]
 
+    def _write(self, project, relative, source):
+        (project / relative).parent.mkdir(parents=True, exist_ok=True)
+        (project / relative).write_text(source)
+
+    @pytest.mark.parametrize("relative, source", [
+        ("db/migrations/0001_create.down.sql", "DROP TABLE things;\n"),
+        ("db/migrations/0001_create_rollback.sql", "DROP TABLE things;\n"),
+        ("db/migrations/U1__create.sql", "DROP TABLE things;\n"),
+        ("alembic/versions/a1_things.py", "def upgrade():\n    op.create_table('things')\n\n\ndef downgrade():\n    op.drop_table('things')\n"),
+        ("migrations/20260101_things.js", "exports.up = (knex) => knex.schema.createTable('things');\nexports.down = (knex) => knex.schema.dropTable('things');\n"),
+        ("db/migrate/20260101_things.rb", "class Things < ActiveRecord::Migration[7.1]\n  def up\n    create_table :things\n  end\n\n  def down\n    drop_table :things\n  end\nend\n"),
+        ("db/migrations/002_nickname.sql", "ALTER TABLE users ALTER COLUMN nickname DROP NOT NULL;\n"),
+        ("db/migrations/002_email.sql", "ALTER TABLE users DROP CONSTRAINT users_email_key;\nALTER TABLE users ALTER COLUMN plan DROP DEFAULT;\n"),
+        ("db/migrations/002_note.sql", "ALTER TABLE users ADD COLUMN note TEXT; -- then drop table later\nINSERT INTO notes VALUES ('drop table users');\n"),
+        ("queries/users.sql", "-- name: DeleteUser :exec\nDELETE FROM users\nWHERE id = $1;\n"),
+        ("tests/fixtures/reset.sql", "DROP TABLE IF EXISTS users;\n"),
+        ("src/versions/api.py", "def clear(cache, name):\n    cache.drop_table(name)\n"),
+    ])
+    def test_a_way_back_a_constraint_a_query_file_and_a_remark_lose_no_data(self, project, relative, source):
+        self._write(project, relative, source)
+
+        assert infra.migration_reasons(project)[0] == []
+
+    @pytest.mark.parametrize("relative, source, line", [
+        ("database/migrations/2026_drop_users.php", "<?php\nSchema::dropIfExists('users');\n", 2),
+        ("db/changelog/007-users.xml", '<changeSet id="7" author="ana">\n  <dropTable tableName="users"/>\n</changeSet>\n', 2),
+        ("db/changelog/007-users.yaml", "databaseChangeLog:\n  - changeSet:\n      changes:\n        - dropTable:\n            tableName: users\n", 4),
+        ("migrations/20260101_users.js", "exports.up = (knex) => knex.schema.dropTableIfExists('users');\n", 1),
+        ("alembic/versions/a2_wipe.py", 'def upgrade():\n    op.execute("DELETE FROM users")\n', 2),
+        ("Migrations/20260101_Wipe.cs", 'migrationBuilder.Sql("DELETE FROM Users");\n', 1),
+        ("db/migrate/20260101_contact.rb", "class Contact < ActiveRecord::Migration[7.1]\n  def change\n    remove_columns :users, :email, :phone\n  end\nend\n", 3),
+        ("db/migrate/20260102_contact.rb", "class Contact < ActiveRecord::Migration[7.1]\n  def change\n    change_table :users do |t|\n      t.remove :email\n    end\n  end\nend\n", 4),
+        ("db/migrations/003_email.sql", "ALTER TABLE users\n  DROP email;\n", 1),
+        ("db/migrations/003_wipe.sql", "DELETE FROM users WHERE 1=1;\n", 1),
+        ("db/migrations/004_wipe.sql", "DELETE FROM public.users u;\n", 1),
+        ("db/migrations/005_drop.sql", "/* tidy up */ DROP TABLE users;\n", 1),
+        ("sql/reseed_migration.sql", "DROP TABLE users;\n", 1),
+    ])
+    def test_the_other_ways_of_throwing_data_away_block_too(self, project, relative, source, line):
+        self._write(project, relative, source)
+
+        blocking, _notes = infra.migration_reasons(project)
+
+        assert len(blocking) == 1 and blocking[0].startswith(f"migration loses data: 1 changes — {relative}:{line} "), blocking
+
+    def test_the_sqlite_try_never_writes_a_file_and_does_not_skip_a_name_that_only_holds_the_word_down(self, project, monkeypatch):
+        monkeypatch.chdir(project)
+        self._add(project, "001_refunds.sql", MIGRATION)
+        self._add(project, "002_download_counts.sql", "THIS IS NOT SQL;\n")
+        self._add(project, "003_attach.sql", "ATTACH DATABASE 'attached_by_check.db' AS other;\n")
+
+        blocking, notes = infra.migration_reasons(project)
+
+        assert blocking == [] and "db/migrations/002_download_counts.sql" in notes[0]
+        (project / "db" / "migrations" / "002_download_counts.sql").write_text("SELECT 1;\n")
+        blocking, notes = infra.migration_reasons(project)
+        assert "db/migrations/003_attach.sql: it attaches or writes another database file, so it was not tried" in notes[0]
+        assert not list(project.rglob("attached_by_check.db"))
+
     def test_a_change_that_keeps_the_data_passes(self, project):
         self._add(project, "002_refunds.sql", MIGRATION + "ALTER TABLE refunds ADD COLUMN reason TEXT;\nDELETE FROM refunds WHERE amount_cents = 0;\n")
 

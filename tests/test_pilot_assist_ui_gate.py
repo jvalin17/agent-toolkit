@@ -62,7 +62,7 @@ class TestTheUiGate:
         blocking, _notes = ui_gate.checked_at_precommit(project)
 
         assert blocking == [
-            "ui elements not described: 3 buttons, links or form controls were added — candidates.html (3) — and "
+            "ui elements not described: 2 buttons, links or form controls were added — candidates.html (2) — and "
             "there is no .scratch/pilot-assist/ui-elements.json written in this run"
         ]
 
@@ -73,7 +73,7 @@ class TestTheUiGate:
         blocking, notes = ui_gate.checked_at_precommit(project)
 
         assert blocking == []
-        assert notes[-1].startswith("UI GATE (non-blocking): 3 controls were added — candidates.html (3) — and 2 are described")
+        assert notes[-1].startswith("UI GATE (non-blocking): 2 controls were added — candidates.html (2) — and 2 are described")
 
     @pytest.mark.parametrize("change, problem", [
         ({"must_not": ""}, "ui elements: row 1 (Score button) does not say: must not"),
@@ -99,6 +99,79 @@ class TestTheUiGate:
         (project / name).write_text(source)
 
         assert list(ui_gate.controls_added(project)) == [name]
+
+    @pytest.mark.parametrize("name, source, count", [
+        ("src/App.js", "export const App = () => (\n  <button onClick={pay}>Pay</button>\n);\n", 1),
+        ("src/pay.component.ts", "@Component({\n  template: `<button (click)=\"pay()\">Pay</button>`,\n})\nexport class Pay {}\n", 1),
+        ("src/Nav.tsx", "export const Nav = () => (\n  <a\n    href=\"/orders\"\n  >\n    Orders\n  </a>\n);\n", 1),
+        ("src/Form.tsx", "export const F = () => (\n  <form onSubmit={save}>\n    <TextField name=\"n\" />\n    <Select />\n    <Checkbox />\n    <Switch />\n    <NavLink to=\"/\">Home</NavLink>\n  </form>\n);\n", 6),
+        ("src/Tap.tsx", "export const Tap = () => <Pressable onPress={go}><Text>Go</Text></Pressable>;\n", 1),
+        ("src/Page.vue", "<template>\n  <router-link to=\"/orders\">Orders</router-link>\n  <form @submit.prevent=\"save\"></form>\n</template>\n", 2),
+        ("views/pay.php", "<button type=\"submit\">Pay</button>\n", 1),
+        ("views/pay.pug", "form(action='/pay')\n  button(type='submit') Pay\n", 2),
+        ("lib/pay.dart", "ElevatedButton(onPressed: pay, child: const Text('Pay')),\n", 1),
+        ("Sources/Pay.swift", "Button(\"Pay\") { pay() }\n", 1),
+    ])
+    def test_controls_are_found_in_the_usual_front_end_code(self, project, name, source, count):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(source)
+
+        assert ui_gate.controls_added(project) == {name: count}
+
+    @pytest.mark.parametrize("name, source", [
+        ("web/page.html", "<!-- <button>old</button> -->\n<input type=\"hidden\" name=\"csrf\">\n"),
+        ("docs/guide.html", "<a href=\"/install\">Install</a>\n"),
+        ("emails/welcome.html", "<a href=\"https://shop.example/start\">Start</a>\n"),
+        ("src/Button.stories.tsx", "export const Primary = () => <Button onClick={noop}>Pay</Button>;\n"),
+        ("src/api.ts", "export function load(): Promise<Link> {\n  return fetch('/links');\n}\nconst picked: Array<Select> = [];\n"),
+    ])
+    def test_what_is_no_control_of_the_app_is_not_counted(self, project, name, source):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(source)
+
+        assert ui_gate.controls_added(project) == {}
+
+    def test_a_page_that_was_renamed_or_indented_again_adds_no_control(self, project):
+        (project / "web").mkdir()
+        (project / "web" / "old.html").write_text(PAGE)
+        (project / "web" / "keep.html").write_text(PAGE)
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+        subprocess.run([*GIT, "commit", "-q", "-m", "pages"], cwd=project, check=True)
+        (project / "web" / "old.html").rename(project / "web" / "new.html")
+        (project / "web" / "keep.html").write_text("".join("    " + line for line in PAGE.splitlines(keepends=True)))
+
+        assert ui_gate.controls_added(project) == {}
+        (project / "web" / "new.html").write_text(PAGE + "<button>Archive</button>\n")
+        assert ui_gate.controls_added(project) == {"web/new.html": 1}
+
+    def test_fewer_rows_than_buttons_and_links_block(self, project):
+        (project / "candidates.html").write_text("".join(f"<button id=\"b{number}\">Do {number}</button>\n" for number in range(10)))
+        _table(project, ROW)
+
+        assert ui_gate.checked_at_precommit(project)[0] == [
+            "ui elements: 10 buttons and links were added and the table describes 1; add a row for each one"
+        ]
+
+    @pytest.mark.parametrize("change, problem", [
+        ({"does": "x", "must_not": "y"}, "row 1 (Score button) does not say in a sentence what it does"),
+        ({"must_not": "Nothing."}, "row 1 (Score button) says nothing it must not do"),
+        ({"must_not": "N/A"}, "row 1 (Score button) says nothing it must not do"),
+        ({"must_not": "break"}, "row 1 (Score button) does not say in a sentence what it must not do"),
+    ])
+    def test_a_row_of_junk_blocks(self, project, change, problem):
+        (project / "candidates.html").write_text("<button id=\"score\">Score</button>\n")
+        _table(project, dict(ROW, **change))
+
+        assert ui_gate.checked_at_precommit(project)[0] == ["ui elements: " + problem]
+
+    def test_a_run_with_no_requirement_list_cannot_name_any_requirement(self, project):
+        (project / ".scratch" / "pilot-assist" / "requirements.json").unlink()
+        (project / "candidates.html").write_text("<button id=\"score\">Score</button>\n")
+        _table(project, dict(ROW, requirement="whatever"))
+
+        assert ui_gate.checked_at_precommit(project)[0] == [
+            "ui elements: row 1 (Score button) names whatever, and this run has no requirement list; run /requirements"
+        ]
 
     def test_a_page_with_no_control_or_a_control_that_was_there_before_asks_for_nothing(self, project):
         (project / "candidates.html").write_text(PAGE)

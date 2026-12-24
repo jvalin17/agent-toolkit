@@ -40,7 +40,20 @@ CONFIG_DESTRUCTIVE = "pilot_assist_destructive_migrations"
 CONFIG_COMMAND = "migration_check_command"
 SETTINGS = (".tf", ".tfvars", ".yaml", ".yml", ".env", ".json", ".toml", ".ini", ".cfg", ".conf", ".properties", ".sql", ".hcl")
 NOT_SETTINGS = re.compile(r"(?:^|/)(?:package(?:-lock)?\.json|tsconfig[\w.]*\.json|[\w.-]*lock[\w.-]*|node_modules/)|\.min\.|(?:example|sample|template|dist)\b", re.IGNORECASE)
-MIGRATION_PATH = re.compile(r"(?:^|/)(?:migrations?|migrate|versions|changelogs?|flyway|liquibase)/", re.IGNORECASE)
+MIGRATION_PATH = re.compile(r"(?:^|/)(?:migrations?|migrate|changelogs?|flyway|liquibase|alembic)/", re.IGNORECASE)
+# A .sql file outside those folders is a migration only when its name says so: 003_refunds.sql, V7__refunds.sql, reseed_migration.sql.
+MIGRATION_NAME = re.compile(r"(?:^|/)(?:[VUR]\d+(?:[._]\d+)*__[^/]*|\d{3,}[_-][^/]*|[^/]*migrat[^/]*)\.sql$", re.IGNORECASE)
+NOT_A_MIGRATION = re.compile(r"(?:^|/)(?:tests?|spec|fixtures?|testdata|queries|seeds?)/|(?:^|[/_.\-])seeds?(?:[_.\-]|$)", re.IGNORECASE)
+# The way back of a migration: its own file (001_x.down.sql, U1__x.sql), or a part of the file (def downgrade, exports.down).
+DOWN_FILE = re.compile(r"(?:^|[._\-])(?:down|downgrade|rollback|undo)(?:[._\-]|$)|^U\d+(?:[._]\d+)*__", re.IGNORECASE)
+DOWN_STARTS = re.compile(
+    r"^\s*(?:(?:async\s+)?def\s+(?:downgrade|down)\b|exports\.down\b|module\.exports\.down\b|(?:public\s+|protected\s+)?(?:async\s+)?function\s+down\b|"
+    r"(?:async\s+)?down\s*(?:\(|:|=)|(?:protected\s+|public\s+)?override\s+void\s+Down\b)"
+)
+UP_STARTS = re.compile(
+    r"^\s*(?:(?:async\s+)?def\s+(?:upgrade|up|change)\b|exports\.up\b|module\.exports\.up\b|(?:public\s+|protected\s+)?(?:async\s+)?function\s+up\b|"
+    r"(?:async\s+)?up\s*(?:\(|:|=)|(?:protected\s+|public\s+)?override\s+void\s+Up\b)"
+)
 MAX_LISTED = 8
 
 SECRET_NAME = r"(?:password|passwd|pwd|secret|api_?key|access_?key|token|private_?key|client_?secret|auth_?key)"
@@ -75,10 +88,23 @@ YAML_FLAWS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"^\s*-?\s*runAsUser\s*:\s*0\b|^\s*-?\s*runAsNonRoot\s*:\s*false\b|^\s*-?\s*user\s*:\s*[\"']?(?:root|0)[\"']?\s*$"), "the container runs as root. Run it as a user with no special rights"),
     (re.compile(r"^\s*-?\s*hostNetwork\s*:\s*true\b|^\s*-?\s*network_mode\s*:\s*[\"']?host\b|^\s*-?\s*hostPID\s*:\s*true\b"), "the container shares the host's network or processes. Give it its own"),
 ]
-DESTRUCTIVE = re.compile(
-    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bALTER\s+TABLE\b.*\bDROP\b|\bTRUNCATE\b|\bDELETE\s+FROM\s+[\w.\"`]+\s*;?\s*$|"
-    r"\b(?:drop_table|drop_column|remove_column|remove_columns|drop_index|dropTable|dropColumn|removeColumn|DropColumn|DropTable)\s*\(|"
-    r"\bop\.drop_(?:table|column)\(|\bmigrations\.(?:RemoveField|DeleteModel)\(|^\s*(?:drop_table|remove_column)\s+:",
+# Dropping a rule about the data (NOT NULL, a default, a constraint, an index) loses no data.
+KEEPS_THE_DATA = r"(?:NOT\s+NULL|DEFAULT|CONSTRAINT|INDEX|IDENTITY|EXPRESSION|FOREIGN\s+KEY|PRIMARY\s+KEY|CHECK|UNIQUE)\b"
+SQL_DESTRUCTIVE = re.compile(
+    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bALTER\s+TABLE\b.*?\bDROP\s+(?!" + KEEPS_THE_DATA + r")|\bTRUNCATE\b",
+    re.IGNORECASE | re.DOTALL,
+)
+DELETE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
+A_CONDITION = re.compile(r"\bWHERE\b(?!\s*\(?\s*(?:1\s*=\s*1|true)\s*\)?\s*$)", re.IGNORECASE)
+# Migrations written in code or in Liquibase: the call that drops.
+CODE_DESTRUCTIVE = re.compile(
+    r"\b(?:drop_table|drop_column|drop_columns|remove_column|remove_columns|remove_reference|remove_belongs_to|dropTable|dropTableIfExists|"
+    r"dropColumn|dropColumns|removeColumn|DropColumn|DropTable|dropIfExists|dropSchema)\b\s*(?:\(|:|\s+:|\s*$)|"
+    r"\bSchema::drop(?:IfExists)?\(|\bt\.remove\s+:|\bmigrations\.(?:RemoveField|DeleteModel)\(|<drop(?:Table|Column)\b"
+)
+# SQL handed to the database from code, on one line: op.execute("DELETE FROM users")
+SQL_IN_CODE = re.compile(
+    r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(?:TABLE\s+)?[\w.\"`]+|\bDELETE\s+FROM\s+[\w.\"`\[\]]+\s*[\"'`]?\s*\)?\s*;?\s*$",
     re.IGNORECASE,
 )
 SQL_COMMENT = re.compile(r"^\s*(?:--|#|//|/\*|\*)")
@@ -106,7 +132,15 @@ def kind_of(relative: str) -> str:
 
 
 def is_migration(relative: str) -> bool:
-    return bool(MIGRATION_PATH.search(relative)) or (relative.lower().endswith(".sql") and "seed" not in relative.lower())
+    """A file that changes the schema or the data: by its folder, or a .sql file whose name says so. Never test data, queries or seeds."""
+    if NOT_A_MIGRATION.search(relative):
+        return False
+    return bool(MIGRATION_PATH.search(relative) or MIGRATION_NAME.search(relative))
+
+
+def is_way_back(relative: str) -> bool:
+    """The file that undoes a migration. Dropping what the migration made is its whole job."""
+    return bool(DOWN_FILE.search(Path(relative).name))
 
 
 def _secret(line: str) -> bool:
@@ -207,27 +241,97 @@ def findings(relative: str, lines: List[str], added: Dict[int, str]) -> List[Fin
 # --- Migrations -----------------------------------------------------------------------------
 
 
-def destructive(relative: str, added: Dict[int, str]) -> List[Finding]:
-    if not is_migration(relative):
+def _sql_statements(lines: Dict[int, str]) -> List[Tuple[int, int, str]]:
+    """(first line, last line, text) of each statement, with remarks and quoted text taken out."""
+    statements: List[Tuple[int, int, str]] = []
+    text, first, in_remark, quote = "", 0, False, ""
+    for number in sorted(lines):
+        line, position = lines[number], 0
+        while position < len(line):
+            char, pair = line[position], line[position:position + 2]
+            if in_remark:
+                if pair == "*/":
+                    in_remark, position = False, position + 1
+            elif quote:
+                if char == quote:
+                    quote = ""
+            elif pair == "/*":
+                in_remark, position = True, position + 1
+            elif pair == "--" or char == "#":
+                break
+            elif char in "'":
+                quote = char
+            elif char == ";":
+                if text.strip():
+                    statements.append((first, number, text))
+                text, first = "", 0
+            else:
+                if not first and not char.isspace():
+                    first = number
+                text += char
+            position += 1
+        text += " "
+    if text.strip():
+        statements.append((first, max(lines), text))
+    return statements
+
+
+def _down_lines(lines: Dict[int, str]) -> set:
+    """Line numbers inside the part of a migration that undoes it."""
+    inside, found = False, set()
+    for number in sorted(lines):
+        if DOWN_STARTS.match(lines[number]):
+            inside = True
+        elif UP_STARTS.match(lines[number]):
+            inside = False
+        if inside:
+            found.add(number)
+    return found
+
+
+def destructive(relative: str, added: Dict[int, str], lines: Dict[int, str]) -> List[Finding]:
+    """Changes on the added lines that throw data away. ``lines`` is the whole file, by line number."""
+    if not is_migration(relative) or is_way_back(relative):
         return []
+    lines = lines or added
+
+    def shown(text: str) -> str:
+        return f"`{' '.join(text.split())[:80]}` throws data away"
+
+    if relative.lower().endswith(".sql"):
+        return [
+            (relative, first, shown(text + ";"))
+            for first, last, text in _sql_statements(lines)
+            if any(first <= number <= last for number in added)
+            and (SQL_DESTRUCTIVE.search(text) or (DELETE.search(text) and not A_CONDITION.search(text.strip())))
+        ]
+    way_back = _down_lines(lines)
     return [
-        (relative, number, f"`{' '.join(text.split())[:80]}` throws data away")
-        for number, text in sorted(added.items()) if DESTRUCTIVE.search(text) and not SQL_COMMENT.match(text)
+        (relative, number, shown(text))
+        for number, text in sorted(added.items())
+        if number not in way_back and not SQL_COMMENT.match(text) and (CODE_DESTRUCTIVE.search(text) or SQL_IN_CODE.search(text))
     ]
 
 
+WRITES_A_FILE = re.compile(r"\b(?:ATTACH|VACUUM)\b", re.IGNORECASE)
+
+
 def try_on_sqlite(project_dir: Path, names: List[str]) -> Tuple[bool, str]:
-    """Apply every .sql migration in the folders of these files, in name order, to an empty SQLite database."""
+    """Apply every .sql migration in the folders of these files, in name order, to an empty SQLite database held in memory."""
     folders = sorted({str(Path(name).parent) for name in names})
     scripts = sorted(path for folder in folders for path in (Path(project_dir) / folder).glob("*.sql"))
-    scripts = [path for path in scripts if not re.search(r"(?:down|rollback|undo)", path.name, re.IGNORECASE)]
+    scripts = [path for path in scripts if not is_way_back(path.name)]
     database = sqlite3.connect(":memory:")
     try:
         for path in scripts:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            where = path.relative_to(project_dir).as_posix()
+            if WRITES_A_FILE.search(text):  # these can make a file on disk, and this check writes nothing
+                return False, f"{where}: it attaches or writes another database file, so it was not tried"
             try:
-                database.executescript(path.read_text(encoding="utf-8", errors="replace"))
+                database.executescript(text)
             except sqlite3.Error as exc:
-                return False, f"{path.relative_to(project_dir).as_posix()}: {exc}"
+                return False, f"{where}: {exc}"
         return True, f"{len(scripts)} files"
     finally:
         database.close()
@@ -249,7 +353,10 @@ def migration_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
             return [], []
         blocking: List[str] = []
         notes: List[str] = []
-        lost = [found for name, lines in sorted(added.items()) for found in destructive(name, lines)]
+        lost = [
+            found for name, lines in sorted(added.items())
+            for found in destructive(name, lines, code_check._whole_file(project_dir, name))
+        ]
         if lost and config.get(CONFIG_DESTRUCTIVE) is not True:
             listed = "; ".join(f"{name}:{number} {message}" for name, number, message in lost[:MAX_LISTED])
             blocking.append(f"migration loses data: {len(lost)} changes — {listed}")
@@ -265,7 +372,7 @@ def migration_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
             else:
                 blocking.append(f"migration does not apply: {result.name} failed — {' '.join(result.detail.split())[:300]}")
         else:
-            plain = sorted(name for name in added if name.lower().endswith(".sql"))
+            plain = sorted(name for name in added if name.lower().endswith(".sql") and not is_way_back(name))
             if plain:
                 ok, detail = try_on_sqlite(project_dir, plain)
                 notes.append(
