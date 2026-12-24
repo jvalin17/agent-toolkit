@@ -1458,3 +1458,61 @@ class TestRandomSpotCheck:
         src.write_text("except:\n    pass\n")
         warnings = fr._maybe_spot_check([str(src)], "safe", force=True)
         assert len(warnings) > 0
+
+
+class TestAnOlderPassOfTheOtherGatesDoesNotOutliveALaterRun:
+    """The same rule as for precommit, for evaluate, reviewer and assess."""
+
+    PASSING = CheckResult("tests", True, "all pass")
+    FAILING = CheckResult("python3 -m pytest", False, "1 failed")
+    CLEAN = CheckResult("lint", True, "clean")
+
+    def _run(self, skill: str, project_dir: Path, findings_path: Path, tests: CheckResult, force_pass: bool = False) -> int:
+        handler = getattr(fr, f"finalize_{skill}")
+        with patch.object(fc, "detect_and_run_tests", return_value=tests), \
+                patch.object(fc, "detect_and_run_lint", return_value=self.CLEAN), \
+                patch.object(fc, "_check_skill_stamp", return_value=[]), \
+                patch.object(fc, "_check_review_depth", return_value=[]):
+            if force_pass and skill == "evaluate":  # the score of an empty project is below the threshold
+                with patch.object(fr, "_decide_evaluate", return_value=(True, 97, [])):
+                    return handler(project_dir, findings_path)
+            return handler(project_dir, findings_path)
+
+    def _pass_once(self, skill: str, project_dir: Path, request, monkeypatch) -> tuple:
+        findings = request.getfixturevalue(f"valid_{skill}_findings")
+        writer = {"evaluate": _write_evaluate_findings, "reviewer": _write_reviewer_findings, "assess": _write_assess_findings}
+        findings_path = writer[skill](project_dir, findings["slug"], findings)
+        monkeypatch.chdir(project_dir)
+        assert self._run(skill, project_dir, findings_path, self.PASSING, force_pass=True) == 0
+        gate_flag = project_dir / ".gates" / f"{skill}-passed"
+        assert gate_flag.is_file()
+        return findings_path, gate_flag
+
+    @pytest.mark.parametrize("skill", ["evaluate", "reviewer", "assess"])
+    def test_a_pass_then_a_failing_run_leaves_no_pass(self, skill: str, project_dir: Path, request, monkeypatch):
+        findings_path, gate_flag = self._pass_once(skill, project_dir, request, monkeypatch)
+
+        exit_code = self._run(skill, project_dir, findings_path, self.FAILING)
+
+        assert exit_code == 1
+        assert not gate_flag.exists()
+
+    @pytest.mark.parametrize("skill", ["evaluate", "reviewer", "assess"])
+    def test_a_pass_then_an_unreadable_findings_file_leaves_no_pass(
+        self, skill: str, project_dir: Path, request, monkeypatch
+    ):
+        findings_path, gate_flag = self._pass_once(skill, project_dir, request, monkeypatch)
+        findings_path.write_text('{"skill": "' + skill + '", "slug": ')
+
+        with pytest.raises(SystemExit) as stopped:
+            self._run(skill, project_dir, findings_path, self.PASSING)
+
+        assert stopped.value.code == 2
+        assert not gate_flag.exists()
+
+    @pytest.mark.parametrize("skill", ["reviewer", "assess"])
+    def test_a_passing_run_still_writes_the_pass(self, skill: str, project_dir: Path, request, monkeypatch):
+        findings_path, gate_flag = self._pass_once(skill, project_dir, request, monkeypatch)
+
+        assert self._run(skill, project_dir, findings_path, self.PASSING) == 0
+        assert gate_flag.is_file()

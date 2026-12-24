@@ -263,6 +263,11 @@ def _report_path(project_dir: Path, skill: str, slug: str, report_id: str) -> Pa
     return target_dir / f"{REPORT_PREFIX[skill]}_{slug}_{report_id}.md"
 
 
+def _drop_old_pass(project_dir: Path, skill: str) -> None:
+    """Remove an earlier pass before a run reads anything: a run that fails or stops must leave none."""
+    (Path(project_dir) / ".gates" / f"{skill}-passed").unlink(missing_ok=True)
+
+
 def _write_gate_flag(project_dir: Path, skill: str, *, score: int | None = None) -> Path:
     """Write the HMAC-signed pass flag (gate/flags.py). Only finalize calls this."""
     from gate.flags import write_flag
