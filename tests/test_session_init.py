@@ -746,3 +746,28 @@ class TestSessionStartCarriesTheSettingsWarnings:
         monkeypatch.setattr(session_init, "toolkit_root", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
 
         assert session_init.check_double_install() == []
+
+
+class TestLongPriorityFilesAreFlagged:
+    """A priority file is read at every session start, so a long one is paid for every time."""
+
+    def test_scan_project_files_flags_a_priority_file_over_the_size_limit(self, tmp_path):
+        from session_init import PRIORITY_FILE_MAX_CHARS, scan_project_files
+
+        (tmp_path / "HANDOFF.md").write_text("## Shipped in March\n" + "- invoice export fixed\n" * 900)
+        (tmp_path / "project-state.md").write_text("## In progress\n- refund flow\n")
+        files, _ = scan_project_files(tmp_path)
+
+        assert PRIORITY_FILE_MAX_CHARS == 12_000
+        assert files[0].startswith("- HANDOFF.md (PRIORITY — read this first)")
+        assert "20,720 characters" in files[0]
+        assert "archive/" in files[0]
+        assert files[1] == "- project-state.md (PRIORITY — read this first)"
+
+    def test_scan_project_files_leaves_a_file_at_the_limit_alone(self, tmp_path):
+        from session_init import scan_project_files
+
+        (tmp_path / "HANDOFF.md").write_text("x" * 12_000)
+        files, _ = scan_project_files(tmp_path)
+
+        assert files == ["- HANDOFF.md (PRIORITY — read this first)"]

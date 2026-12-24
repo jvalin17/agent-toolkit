@@ -45,6 +45,8 @@ from session_monitor import SessionState, save_state
 # --- Configuration ---
 
 PRIORITY_FILES = ["HANDOFF.md", "project-state.md", "CLAUDE.md", "DECISIONS.md"]
+# A priority file is read at every session start: past this size the model is told to shorten it.
+PRIORITY_FILE_MAX_CHARS = 12_000
 SCAN_DIRS = ["requirements", "architecture"]
 EXCLUDED_ROOT_FILES = {"README.md", "HANDOFF.md", "project-state.md", "CLAUDE.md", "DECISIONS.md"}
 
@@ -92,7 +94,17 @@ def scan_project_files(project_dir: Path) -> Tuple[List[str], int]:
     # Priority files
     for filename in PRIORITY_FILES:
         if (project_dir / filename).is_file():
-            files.append(f"- {filename} (PRIORITY — read this first)")
+            entry = f"- {filename} (PRIORITY — read this first)"
+            try:
+                size = len((project_dir / filename).read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                size = 0
+            if size > PRIORITY_FILE_MAX_CHARS:
+                entry += (
+                    f" — {size:,} characters, read at every session start. Keep current state here "
+                    f"and move finished work to a file under archive/."
+                )
+            files.append(entry)
 
     # Requirements and architecture directories
     for dirname in SCAN_DIRS:

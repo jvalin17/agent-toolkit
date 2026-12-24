@@ -203,7 +203,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 |---------|----------------|
 | Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
 | Bootstrap knowledge | `bash roles/bootstrap.sh` · `bash roles/bootstrap-books.sh` |
-| Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` |
+| Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` (`--roles`: tokens per role review; `--usage --everywhere`: tokens per project and skill counts, from Claude Code session logs) |
 | Auto-continue | `agent-toolkit-continue "…"` · [architecture/auto-continuation.md](architecture/auto-continuation.md) |
 | Signed gates | [shared/gate-unlock.md](shared/gate-unlock.md) |
 | Strict / orchestrator | [shared/strict-mode.md](shared/strict-mode.md) · [shared/orchestrator.md](shared/orchestrator.md) |
