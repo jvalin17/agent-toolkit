@@ -16,7 +16,7 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 
 | | Claude Code | Cursor, Codex, Grok, Windsurf, Gemini | Others |
 |---|---|---|---|
-| Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host <name>` | Only through `scripts/atk.py commit` / `push` |
+| Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host cursor`, `codex-cli`, `grok-build`, `windsurf` or `gemini` | Only through `scripts/atk.py commit` / `push` |
 | Test-first order, protected paths | Hook | Hook, after the same install | Instructions only |
 | Key and password files (`~/.aws`, `~/.ssh`, `.env`) closed to the agent unless it created them | Hook | Hook, after the same install | Instructions only |
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
@@ -55,7 +55,8 @@ claude plugin install agent-toolkit
 claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m toolkit_mcp
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
 
-# Cursor / Codex / Grok / Windsurf / Gemini (hooks added to the project)
+# Cursor / Codex / Grok / Windsurf / Gemini (hooks added to the project): --host cursor, codex-cli, grok-build, windsurf or gemini.
+# A name the installer does not know is refused, with the known names listed.
 ./install.sh --host cursor --project /path/to/your-app
 
 # Any other tool (no hooks: commits are gated only through atk)
@@ -77,7 +78,7 @@ agent-toolkit-continue "Build a price comparison feature"
 
 ## How it works
 
-1. Open a project → roles auto-detect from files (e.g. React+Express+Prisma → frontend, backend, dba, security).
+1. Open a project → roles auto-detect from files (e.g. React + Express + Prisma with an `.env` file → frontend, backend, dba, security).
 2. Ask for a change → matching roles inject checks; research/implement skills run as needed.
 3. Commit → detected roles review in parallel; the commit hook re-runs tests and lint itself and checks the session record. The rest of the precommit report is the agent's own and is checked for completeness ([GATE-RULES.md](shared/GATE-RULES.md)).
 
@@ -145,7 +146,7 @@ Non-MCP: `scripts/toolkit_pull.py`, `generate-project-rules.sh` — [docs/other-
 
 ### Model routing (hook-enforced for subagents)
 
-`taxonomy_enforce.py` checks the `model` on every `Agent` spawn and blocks an expensive model on a cheap task or a cheap model on deep-reasoning work. It does not change the main session's model.
+`taxonomy_enforce.py` checks the `model` on every `Agent` spawn and blocks a spawn with no `model`, an expensive model on a cheap task, or a cheap model on deep-reasoning work. It does not change the main session's model.
 
 | Tier | Tasks | Relative cost |
 |------|-------|---------|
@@ -206,7 +207,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 |---------|----------------|
 | Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` with your own `ANTHROPIC_API_KEY`; it uses the newest model of each family (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
 | Bootstrap knowledge | `bash roles/bootstrap.sh` · `bash roles/bootstrap-books.sh` |
-| Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` |
+| Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` (`--roles`: tokens per role review; `--usage --everywhere`: tokens per project and skill counts, from Claude Code session logs) |
 | Auto-continue | `agent-toolkit-continue "…"` · [architecture/auto-continuation.md](architecture/auto-continuation.md) |
 | Signed gates | [shared/gate-unlock.md](shared/gate-unlock.md) |
 | Strict mode | [shared/strict-mode.md](shared/strict-mode.md) |
@@ -233,6 +234,8 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 ---
 
 ## Contributing
+
+Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `3750 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
 
 PRs welcome. Open an issue with battle-tested patterns or bugs you caught.
 

@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import sys
@@ -19,7 +20,7 @@ sys.path.insert(0, str(TOOLKIT_ROOT / "hooks"))
 sys.path.insert(0, str(TOOLKIT_ROOT / "scripts"))
 
 from config_generator import HOST_DEST, NO_LONGER_USED, TRUST_STEP, host_config_data  # noqa: E402
-from host_config import load_host_config  # noqa: E402
+from host_config import HOSTS_DIR, load_host_config  # noqa: E402
 
 # A hook of this toolkit, from this copy or another, from this version or an earlier one.
 OURS = re.compile(r"/hooks/(?:host_hook|gate_hook|session_monitor|session_init|skill_enforce|skill_passed|tdd_enforce|taxonomy_enforce|gate_cleanup|route_to_skill|deferral_detect)\.py")
@@ -58,7 +59,21 @@ def merged(there: dict, ours: dict, whole_file_is_hooks: bool) -> dict:
     return result if whole_file_is_hooks else {**ours, **there, "hooks": result}
 
 
+ANY_OTHER_TOOL = "default"
+
+
+def known_hosts() -> list:
+    """Host names the toolkit has a config for; `default` is for a tool it does not know, not a host."""
+    return sorted(path.stem for path in HOSTS_DIR.glob("*.json") if path.stem != ANY_OTHER_TOOL)
+
+
 def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKIT_ROOT) -> dict:
+    hosts = known_hosts()
+    if host not in hosts and host != ANY_OTHER_TOOL:
+        # A mistyped name used to install instructions only, with no hooks and no error.
+        near = [name for name in hosts if name.startswith(host)] or difflib.get_close_matches(host, hosts, n=1)
+        hint = f" Did you mean {near[0]}?" if near else ""
+        return {"ok": False, "error": f"unknown host '{host}'.{hint} Known hosts: {', '.join(hosts)}; `{ANY_OTHER_TOOL}` is for any other tool."}
     project_dir = Path(project_dir).resolve()
     project_dir.mkdir(parents=True, exist_ok=True)
     toolkit_root = Path(toolkit_root).resolve()

@@ -151,6 +151,7 @@ def _response(
 
 
 def finalize_evaluate(project_dir: Path, findings_path: Path) -> int:
+    checks._drop_old_pass(project_dir, "evaluate")
     findings = validate_evaluate_findings(read_findings(findings_path))
     config = load_gate_config(project_dir)
     threshold = int(get_config_value(config, "eval_threshold", 95))
@@ -184,6 +185,7 @@ def finalize_evaluate(project_dir: Path, findings_path: Path) -> int:
 
 
 def finalize_reviewer(project_dir: Path, findings_path: Path) -> int:
+    checks._drop_old_pass(project_dir, "reviewer")
     findings = validate_reviewer_findings(read_findings(findings_path))
     config = load_gate_config(project_dir)
     test, lint = checks._run_mechanical(project_dir, config)
@@ -211,6 +213,7 @@ def finalize_reviewer(project_dir: Path, findings_path: Path) -> int:
 
 
 def finalize_assess(project_dir: Path, findings_path: Path) -> int:
+    checks._drop_old_pass(project_dir, "assess")
     findings = validate_assess_findings(read_findings(findings_path))
     config = load_gate_config(project_dir)
     test, lint = checks._run_mechanical(project_dir, config)
