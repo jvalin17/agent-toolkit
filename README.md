@@ -55,9 +55,6 @@ python3 scripts/atk.py --project /path/to/your-app commit -m "message"
 
 # What is installed, what is enforced in a project, what to fix
 python3 scripts/atk.py --project /path/to/your-app doctor
-
-# Demos
-./demos/run_demos.sh   # see demos/README.md
 ```
 
 **Hands-off, end to end** (`/pilot-assist <task> auto` in one session; across sessions:)
@@ -209,7 +206,6 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 | [Daily workflow](docs/workflow.md) | Pipeline, commit, push |
 | [Install & updates](docs/install-and-updates.md) | Setup / sync |
 | [Other LLMs](docs/other-llms.md) | Cursor, Gemini, Codex, … |
-| [Demos](demos/README.md) | Sample apps |
 | [Configuration](docs/configuration.md) | `gates.json` |
 | [Roles](roles/ROLES-FINAL.md) | 19 roles |
 | [Role architecture](architecture/role-context-layer.md) | Detect / learn / evaluate |
