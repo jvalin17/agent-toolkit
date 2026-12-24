@@ -212,11 +212,13 @@ USERS_LINE = re.compile(
 )
 ANSWERS_BY_CODE = re.compile(r"(?:import\s+|\bfrom\s+)(?:setup|settings)_in_chat\b|(?:setup|settings)_in_chat\.(?:answer|handle)")
 READS_PROMPTS = re.compile(r"\b(?:route_to_skill|host_hook)\b")
-ONLY_MOVES_TEXT = frozenset({"tee", "mkdir", "touch", "cp", "mv", "rm", "export"})
+ONLY_MOVES_TEXT = frozenset({"tee", "mkdir", "touch", "cp", "mv", "rm", "export", "sed", "for", "done", "fi"})
+SHELL_WORDS_BEFORE_A_COMMAND = frozenset({"do", "then", "else", "if", "elif", "while", "until", "!"})
+RUNS_CODE_FROM_ITS_WORDS = frozenset({"python", "node", "perl", "ruby"})
 SCRIPT_IN_A_HEREDOC = re.compile(
     r"(?:python3?|node)\s+(?:-\s*)?<<-?\s*(?P<quote>['\"]?)(?P<end>\w+)(?P=quote)[ \t]*\n(?P<code>.*)\n\s*(?P=end)\s*\Z", re.DOTALL
 )
-COULD_START_A_PROGRAM = re.compile(r"subprocess|\bos\.\w*(?:system|popen|exec|spawn)|\bpty\b|child_process|_in_chat\b|route_to_skill|host_hook|__import__|\beval\b|\bexec\b")
+COULD_START_A_PROGRAM = re.compile(r"subprocess|\bos\.\w*(?:system|popen|exec|spawn)|\bsystem\b|\bpopen\b|\bqx\b|`|\bpty\b|child_process|_in_chat\b|route_to_skill|host_hook|__import__|\beval\b|\bexec\b")
 # Programs whose input becomes a prompt: a heredoc handed to one is not mere data, it types the line.
 AGENT_PROGRAMS = frozenset({
     "claude", "claude-code", "codex", "gemini", "gemini-cli", "grok", "cursor", "cursor-agent", "windsurf", "opencode",
@@ -691,9 +693,14 @@ def _cannot_pass_text_on(part: str) -> bool:
     tokens = _tokens(part) or part.split()
     tokens = [token.strip("(){}") for token in tokens if not ENV_ASSIGNMENT.match(token)]
     tokens = [token for token in tokens if token]
-    if not tokens or tokens[0].rsplit("/", 1)[-1] in ONLY_MOVES_TEXT:
+    while tokens and tokens[0] in SHELL_WORDS_BEFORE_A_COMMAND:
+        tokens = tokens[1:]
+    name = tokens[0].rsplit("/", 1)[-1] if tokens else ""
+    if not tokens or name in ONLY_MOVES_TEXT:
         return True
-    if tokens[0].rsplit("/", 1)[-1] in AGENT_PROGRAMS:
+    if VERSION_SUFFIX.sub("", name) in RUNS_CODE_FROM_ITS_WORDS and any(token[:1] == "-" and token[-1:] in "ce" for token in tokens[1:]):
+        return not COULD_START_A_PROGRAM.search(part)
+    if name in AGENT_PROGRAMS:
         return len(tokens) == 2 and tokens[1] in ("--version", "-v", "--help", "-h")
     return _cannot_run_setup_cli(tokens)
 

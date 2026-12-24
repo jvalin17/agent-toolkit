@@ -208,3 +208,40 @@ class TestAHomeFolderInGit:
         (at_home / "gates.json").write_text('{"mode": "default"}\n')
 
         assert _commit(at_home / "shop" / "web") == ""
+
+
+class TestAReportWrittenInASubfolderOpensTheGate:
+    """Found by the third review of 2026-12-24: the pass was put in the subfolder and looked for in the project."""
+
+    def _review(self, folder):
+        findings = folder / ".scratch" / "reviewer_refunds" / "findings.json"
+        findings.parent.mkdir(parents=True)
+        findings.write_text(json.dumps({"skill": "reviewer", "slug": "refunds", "topic": "refunds", "areas_reviewed": ["tests"],
+                                        "findings": {"high": 0, "medium": 0, "low": 0}}))
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("AGENT_TOOLKIT", "CLAUDE")) or "FLAG_KEY" in key}
+        done = subprocess.run([sys.executable, str(ROOT / "hooks" / "finalize_report.py"), "reviewer", ".scratch/reviewer_refunds/findings.json"],
+                              cwd=folder, env=env, capture_output=True, text=True, timeout=60)
+        return json.loads(done.stdout)
+
+    def test_the_report_goes_to_the_project(self, shop):
+        said = self._review(shop / "web")
+
+        assert (shop / said["report_path"]).is_file()
+        assert not (shop / "web" / "reports").exists() and not (shop / "web" / ".gates").exists()
+
+    def test_the_same_in_a_second_worktree(self, shop, tmp_path):
+        second = tmp_path / "second"
+        subprocess.run([*GIT, "worktree", "add", "-q", str(second)], cwd=shop, check=True, capture_output=True)
+
+        said = self._review(second / "web")
+
+        assert (second / said["report_path"]).is_file() and not (shop / "reports").exists()
+
+    @pytest.mark.parametrize("where", [".", "web"])
+    def test_finalize_and_the_gate_mean_the_same_folder(self, shop, where):
+        import finalize_report
+
+        folder = finalize_report.project_of(shop / where / ".scratch" / "precommit_x" / "findings.json")
+        _pass(folder)
+
+        assert folder == shop.resolve() and _commit(shop / where) == ""

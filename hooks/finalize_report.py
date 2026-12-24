@@ -230,6 +230,13 @@ def finalize_assess(project_dir: Path, findings_path: Path) -> int:
 # --- CLI ----------------------------------------------------------------------
 
 
+def project_of(findings_path: Path) -> Path:
+    """The project the findings are about: the folder the gate looks in, also when they were written in a subfolder."""
+    from project_files import project_home
+
+    return project_home(resolve_project_root(hint=findings_path))
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         fail("usage: finalize_report.py <skill> <findings.json>")
@@ -242,7 +249,7 @@ def main(argv: list[str]) -> int:
             f"Supported: {sorted(SUPPORTED_SKILLS)}"
         )
 
-    project_dir = resolve_project_root(hint=findings_path)
+    project_dir = project_of(findings_path)
     handlers = {
         "precommit": finalize_precommit,
         "evaluate": finalize_evaluate,

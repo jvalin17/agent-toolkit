@@ -679,3 +679,24 @@ class TestTwoChecksInOneFolder:
 
         assert test_check.check(shop, {}, lambda: (False, "ran"), random.Random(1))[0] == []
         assert (shop / "shipping.py").read_text() == SHIPPING
+
+    def test_a_turn_somebody_took_meanwhile_is_given_back(self, shop, another, monkeypatch):
+        """Both saw the lock of a dead check; the other one was faster."""
+        lock = shop / test_check.LOCK_RELATIVE
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(json.dumps({"pid": 999999, "since": "long ago"}))
+        fresh = json.dumps({"pid": another.pid, "since": test_check._began(another.pid)})
+        real = test_check._still_at_work
+
+        def slower(mark, kept):
+            answer = real(mark, kept)
+            if kept.get("pid") == 999999:
+                lock.unlink()
+                lock.write_text(fresh)
+            return answer
+
+        monkeypatch.setattr(test_check, "_still_at_work", slower)
+
+        assert test_check._take_turn(shop) is False
+        assert lock.read_text() == fresh
+        assert [path.name for path in lock.parent.glob("test-check-running*")] == [lock.name]

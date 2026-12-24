@@ -190,11 +190,18 @@ def _still_at_work(mark: Path, kept: object) -> bool:
     return time.time() - mark.stat().st_mtime <= LONGEST_CHECK_SECONDS
 
 
+def _as_json(text: str) -> object:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None  # not ours, or cut off: nobody holds it
+
+
 def _take_turn(project_dir: Path) -> bool:
     """One check at a time in a folder: a second one would take the file the first has broken for the user's own."""
     lock = Path(project_dir) / LOCK_RELATIVE
     lock.parent.mkdir(parents=True, exist_ok=True)
-    mine = lock.with_name(f"{lock.name}.{os.getpid()}")
+    mine, gone = (lock.with_name(f"{lock.name}.{os.getpid()}{end}") for end in ("", ".gone"))
     mine.write_text(json.dumps({"pid": os.getpid(), "since": _began(os.getpid())}), encoding="utf-8")
     try:
         for _attempt in range(2):
@@ -203,16 +210,21 @@ def _take_turn(project_dir: Path) -> bool:
                 return True
             except FileExistsError:
                 try:
-                    if _still_at_work(lock, json.loads(lock.read_text(encoding="utf-8"))):
+                    held = lock.read_text(encoding="utf-8")
+                    if _still_at_work(lock, _as_json(held)):
                         return False
-                except ValueError:
-                    pass  # not ours, or cut off: nobody holds it
+                    os.replace(lock, gone)  # its check is gone
+                    if gone.read_text(encoding="utf-8") != held:
+                        os.link(gone, lock)  # not the lock that was read: another check took its turn meanwhile
+                        return False
                 except FileNotFoundError:
                     continue
-                lock.unlink(missing_ok=True)  # its check is gone
+                except FileExistsError:
+                    return False
         return False
     finally:
         mine.unlink(missing_ok=True)
+        gone.unlink(missing_ok=True)
 
 
 def restore_leftover(project_dir: Path) -> bool:
