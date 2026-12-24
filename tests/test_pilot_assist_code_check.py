@@ -8,6 +8,7 @@ left alone.
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -466,3 +467,61 @@ class TestSecondReviewOfTheFixes:
         (project / "prices.py").write_bytes(b"RATE = 0.2\nx = 2\rv = eval(user)\n")
 
         assert code_check.added_lines(project) == {"prices.py": {2: "x = 2\rv = eval(user)"}}
+
+
+class TestThirdReview:
+    @pytest.mark.parametrize("path, line", [
+        ("ml/model.py", "    def eval(self):"), ("ml/model.py", "    async def eval(self, batch):"), ("web/node.js", "  eval(scope) {"),
+        ("web/node.js", "function eval(node) {"), ("lib/node.rb", "  def eval(scope)"),
+        ("src/state.rs", "    let guard = self.state.lock().unwrap();"), ("src/state.rs", "    let map = self.map.read().unwrap();"),
+        ("src/state.rs", "    handle.join().unwrap();"), ("src/state.rs", '    let re = Regex::new(r"^\\d+$").unwrap();'),
+        ("app/user.rb", "  name = User.find(params[:id]).name"), ("ui/Hi.kt", '    println("Hurray!!")'),
+        ("cache/get.go", "\tv, _ := cache.Get(key)"), ("cache/get.go", "\tv, _ := seen.Load(key)"), ("cache/get.go", '\thome, _ := os.LookupEnv("HOME")'),
+        ("db/in.go", '\tq := fmt.Sprintf("SELECT * FROM users WHERE id IN (%s)", strings.Join(placeholders, ","))'),
+        ("src/log.rs", '    let line = format!("Selected {} items from the list", n);'), ("cmd/log.go", '\tlog.Println(fmt.Sprintf("update of %s set for %d", a, b))'),
+        ("src/Run.java", '    Process p = new ProcessBuilder("git", "status").start();'), ("src/run.rs", '    Command::new("sh").arg("-c").arg("ls -l").status()?;'),
+    ])
+    def test_correct_code_is_not_held_back(self, path, line):
+        assert code_check.check_line(path, line) == []
+
+    @pytest.mark.parametrize("path, line, said", [
+        ("ml/model.py", "    return eval(text)", "eval() runs"), ("web/node.js", "  const x = await eval(source);", "eval() runs"),
+        ("ml/model.py", '    x = " # "; eval(text)', "eval() runs"),
+        ("src/cart.rs", "    let total = parse_total(&line).unwrap();", "unwrap() panics"), ("src/cart.rs", "    let f = File::open(path).unwrap();", "unwrap() panics"),
+        ("src/cart.rs", "    let re = Regex::new(&text).unwrap();", "unwrap() panics"),
+        ("app/user.rb", "  name = users.find { |u| u.id == id }.name", "find/match gives nil"), ("app/user.rb", "  name = User.find_by(id: id).name", "find/match gives nil"),
+        ("ui/Hi.kt", "    val n = user!!.name", "`!!` crashes"), ("ui/Hi.kt", '    println("Hi ${user!!.name}")', "`!!` crashes"),
+        ("api/get.go", "\tresp, _ := client.Get(url)", "the error this call returns"), ("api/get.go", "\tn, _ := strconv.Atoi(s)", "the error this call returns"),
+        ("db/get.go", '\tq := fmt.Sprintf("SELECT * FROM users WHERE id = %s", id)', "SQL built by"),
+        ("src/db.rs", '    let q = format!("SELECT * FROM users WHERE id = {}", id);', "SQL built by"),
+        ("src/db.rs", '    let q = format!("DELETE FROM users WHERE id = {id}");', "SQL built by"),
+        ("src/Db.java", '    String q = String.format("SELECT * FROM users WHERE id = %s", id);', "SQL built by"),
+        ("src/Run.java", '    Runtime.getRuntime().exec("ls " + dir);', "a shell command built from a value"),
+        ("src/Run.java", '    new ProcessBuilder("sh", "-c", command).start();', "a shell command built from a value"),
+        ("src/run.rs", '    Command::new("sh").arg("-c").arg(command).status()?;', "a shell command built from a value"),
+        ("src/run.rs", '    Command::new("bash").args(["-c", &command]).status()?;', "a shell command built from a value"),
+    ])
+    def test_the_real_thing_is_still_found(self, path, line, said):
+        assert any(said in message for message in code_check.check_line(path, line))
+
+    def test_the_tests_inside_a_rust_file_may_unwrap_and_the_code_around_them_may_not(self, shop):
+        (shop / "src").mkdir(exist_ok=True)
+        (shop / "src" / "cart.rs").write_text(
+            "pub fn total(s: &str) -> i64 {\n    s.parse().unwrap()\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn adds() {\n"
+            "        assert_eq!(\"{\".len(), 1); // }\n        assert_eq!(\"5\".parse::<i64>().unwrap(), 5);\n    }\n}\n\n"
+            "pub fn last(s: &str) -> i64 {\n    s.parse().unwrap()\n}\n\n#[cfg(not(test))]\nfn live(s: &str) -> i64 {\n    s.parse().unwrap()\n}\n")
+
+        assert [line for name, line, _message in code_check.check_project(shop)[0] if name == "src/cart.rs"] == [2, 17, 22]
+
+    @pytest.mark.parametrize("line", ["token_" * 330, "x = " + "password_" * 200, "a" * 1990, "secret" * 300 + " ="])
+    def test_one_long_line_is_read_at_once(self, line):
+        started = time.monotonic()
+        code_check.check_line("shop.py", line)
+        assert time.monotonic() - started < 1
+
+    def test_a_new_file_too_large_to_read_is_named(self, shop):
+        (shop / "bundle.js").write_text("var a = 1;\n" * 100_000)
+
+        blocking, notes = code_check.precommit_reasons(shop)
+
+        assert blocking == [] and "NOT CHECKED" in notes[-1] and "bundle.js" in notes[-1]

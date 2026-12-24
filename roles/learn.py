@@ -299,7 +299,7 @@ def _newest_models(api_key: str) -> Dict[str, str]:
             answer = httpx.get(f"{API}/models", params={"limit": 1000}, headers=_headers(api_key), timeout=LIST_SECONDS)
             if answer.status_code == 200:
                 active = [one for one in answer.json()["data"] if one.get("line") and one.get("lifecycle", "active") == "active"]
-                _newest = {one["line"]: one["id"] for one in sorted(active, key=lambda one: str(one.get("created_at")))}
+                _newest = {one["line"]: one["id"] for one in sorted(active, key=lambda one: str(one.get("created_at") or ""))}
         except Exception as exc:  # noqa: BLE001 — without the list the table still names a model
             sys.stderr.write(f"learn: the list of models could not be read ({type(exc).__name__}); using roles/models.json\n")
     return _newest

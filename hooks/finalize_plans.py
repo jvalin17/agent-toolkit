@@ -3,7 +3,8 @@
 A green precommit removes ``.scratch/execution-plan.json`` (and the test plans, in ``finalize_precommit``). It
 does so last, once nothing blocks: checks that come later read the plan too, and a blocked precommit needs it
 again. Until the commit is made, a second precommit on the same work must not ask for plans that the first one
-accepted and removed, so the commit they were accepted at is kept in the hooks' own folder.
+accepted and removed, so the commit they were accepted at is kept in the hooks' own folder, with the source files
+that had changed by then. A source file that joins them later is new work, and needs a plan of its own.
 
 Standard library only.
 """
@@ -27,11 +28,20 @@ def _head(project_dir: Path) -> str:
     return checks._git_output(project_dir, ["rev-parse", "HEAD"]).strip()
 
 
+def _open_source_files(project_dir: Path) -> set:
+    """Source files, tests left out, that differ from the last commit or are new."""
+    from finalize_precommit import _changed_source_files
+
+    names = checks._git_output(project_dir, ["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "HEAD"]).splitlines()
+    names += checks._git_output(project_dir, ["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", "--full-name"]).splitlines()
+    return set(_changed_source_files("\n".join(f"diff --git a/{name} b/{name}" for name in names if name)))
+
+
 def plans_were_accepted(project_dir: Path) -> bool:
-    """True when a precommit accepted and removed this work's plans and nothing was committed since."""
+    """True when a precommit accepted and removed this work's plans, nothing was committed since, and no other source file was changed."""
     try:
         kept = json.loads((Path(project_dir) / ACCEPTED_RELATIVE).read_text(encoding="utf-8"))
-        return bool(kept["head"]) and kept["head"] == _head(project_dir)
+        return bool(kept["head"]) and kept["head"] == _head(project_dir) and _open_source_files(Path(project_dir)) <= set(kept["files"])
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -70,7 +80,7 @@ def accept_plans(project_dir: Path) -> None:
     try:
         accepted = Path(project_dir) / ACCEPTED_RELATIVE
         accepted.parent.mkdir(parents=True, exist_ok=True)
-        accepted.write_text(json.dumps({"head": _head(Path(project_dir))}) + "\n", encoding="utf-8")
+        accepted.write_text(json.dumps({"head": _head(Path(project_dir)), "files": sorted(_open_source_files(Path(project_dir)))}) + "\n", encoding="utf-8")
         (Path(project_dir) / PLAN_RELATIVE).unlink(missing_ok=True)
     except OSError as exc:
         sys.stderr.write(f"finalize_report: could not remove the execution plan: {exc}\n")

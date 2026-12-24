@@ -128,3 +128,12 @@ def test_pilot_assist_is_not_suggested_where_it_is_switched_off(shop):
     for config, named in (({}, True), ({"pilot_assist": False}, False)):
         (shop / "gates.json").write_text(json.dumps(config))
         assert ("/pilot-assist" in run_skill_enforce(edit, shop)[1]) is named
+
+
+def test_a_repository_inside_a_project_that_is_set_up_is_held(shop):
+    (shop / "gates.json").write_text("{}")
+    inner = shop / "vendor" / "tax"
+    (inner / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+
+    assert _held(inner) == ALL

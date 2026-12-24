@@ -337,3 +337,33 @@ class TestTheSkillsSayIt:
         assert "Not a checklist and not a gate" in text
         for question in ("What stays alive?", "Who else touches this?", "Is this computed again for nothing?"):
             assert question in text
+
+
+class TestEndpointsOfMoreFrameworks:
+    """Found in review: endpoints of these were not counted, so the app was never started and asked."""
+
+    @pytest.mark.parametrize("name, line", [
+        ("api.go", '\tmux.HandleFunc("/refunds", refunds)'), ("api.go", '\tmux.HandleFunc("POST /refunds", refunds)'), ("api.go", '\thttp.Handle("/refunds", h)'),
+        ("api.go", '\tr.Get("/refunds", list)'), ("api.go", '\tr.Post("/refunds", create)'), ("api.go", '\tr.HandleFunc("/refunds", h).Methods("POST")'),
+        ("api.ts", "  fastify.post('/refunds', create)"), ("api.ts", "fastify.route({ method: 'POST', url: '/refunds', handler })"),
+        ("api.ts", "ordersRouter.get('/refunds', list)"), ("api.ts", "router.route('/refunds').post(create)"),
+        ("api.rs", '#[post("/refunds")]'), ("api.rs", '        .route("/refunds", post(create))'),
+        ("refunds.controller.ts", "  @Post()"), ("refunds.controller.ts", "  @Get(':id')"), ("Refunds.java", "    @POST"), ("Api.kt", '    post("/refunds") {'),
+        ("Program.cs", 'app.MapPost("/refunds", Create);'), ("api.py", 'app.router.add_post("/refunds", create)'), ("urls.py", '    re_path(r"^refunds/$", views.refunds),'),
+        ("urls.py", '    url(r"^refunds/$", views.refunds),'),
+    ])
+    def test_it_is_counted_once(self, project, name, line):
+        (project / name).write_text(line + "\n")
+
+        assert ui_gate.endpoints_added(project) == {name: 1}
+
+    @pytest.mark.parametrize("name, line", [
+        ("client.ts", "  return axios.post('/refunds', body)"), ("client.ts", "  return api.get('/refunds', { params })"), ("client.ts", "  return this.http.post('/refunds', body)"),
+        ("client.go", '\tresp, err := client.Post("/refunds", "application/json", body)'), ("client.go", '\tresp, err := http.Get("https://api.example.com")'),
+        ("client.go", '\tvalue, ok := cache.Get("/refunds", now)'), ("Api.kt", '    @POST("refunds") suspend fun refund(@Body r: Refund)'),
+        ("client.py", '    return session.post("/refunds", json=body)'), ("Api.java", "    @Path(\"id\") String id"), ("map.ts", "const x = lookup.get('/refunds')"),
+    ])
+    def test_a_call_to_someone_elses_is_not(self, project, name, line):
+        (project / name).write_text(line + "\n")
+
+        assert ui_gate.endpoints_added(project) == {}

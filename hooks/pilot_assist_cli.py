@@ -152,6 +152,20 @@ def cmd_feature_log(project_dir: Path, args) -> int:
     return 0 if written else 1
 
 
+def _at_a_terminal() -> bool:
+    """True in the user's own terminal: an agent's shell has none."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _says_yes() -> bool:
+    from pilot_assist_cleanup import YES
+
+    try:
+        return bool(YES.match(input("Delete the files on the list you were shown? Type yes: ")))
+    except EOFError:
+        return False
+
+
 SECOND_WORDS = {
     "exam": ("check", "status", "clear"),
     "slabs": ("plan", "start", "finish", "merge", "return"),
@@ -193,7 +207,7 @@ def _pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=No
         if not args.yes:
             print(cleanup.show(project_dir), end="")
             return 0
-        done, message = cleanup.delete(project_dir)
+        done, message = cleanup.delete(project_dir, confirmed=_at_a_terminal() and _says_yes())
         print(f"pilot-assist: {message}")
         return 0 if done else 1
     if action == "roles":
@@ -209,7 +223,7 @@ def _pilot_assist(project_dir: Path, action: str, exam_action: str = "", args=No
     if action == "exam":
         return cmd_exam(project_dir, exam_action or "status")
     if action == "stop":
-        ended = work_record.close_run(project_dir, "the user ended it")
+        ended = work_record.end_by_user(project_dir)
         print("pilot-assist: the run is ended." if ended else "pilot-assist: no run is open.")
         return 0
     print(json.dumps(work_record.summary(project_dir), indent=2))

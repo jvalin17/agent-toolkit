@@ -72,7 +72,7 @@ def _read(one: Setting, typed: str) -> object:
     raise ValueError(typed)
 
 
-def _is_stricter(one: Setting, value: object, had: dict, project_dir: Path) -> bool:
+def is_stricter(one: Setting, value: object, had: dict, project_dir: Path) -> bool:
     """True when the new value checks at least as much as the present one."""
     if one.key == "mode":
         from mode_resolver import switched_off_by
@@ -126,7 +126,7 @@ def _change(project_dir: Path, had: dict, words: list) -> str:
         value = one.default if back else _read(one, typed)
     except ValueError:
         return f"`{one.key}` takes {_takes(one)}. {NOTHING} Tell the user, with an example."
-    if one.chat == "stricter" and not _is_stricter(one, value, had, project_dir):
+    if one.chat == "stricter" and not is_stricter(one, value, had, project_dir):
         return f"`{one.key}` can only be made stricter in the chat. {NOTHING} Tell the user: to loosen it, {_other_way(one, typed)}."
     config = {key: kept for key, kept in had.items() if key != one.key} if back else {**had, one.key: value}
     write_config(config, project_dir)
@@ -150,10 +150,11 @@ def handle(project_dir: Path, prompt: str) -> Optional[str]:
     match = TYPED.match(prompt or "")
     if not match:
         return ""
+    from project_files import settings_home
     from setup_in_chat import show_the_questions
     from setup_modes_io import UnreadableConfig, load_config_strictly
 
-    project_dir = Path(project_dir)
+    project_dir = settings_home(Path(project_dir))
     try:
         had = load_config_strictly(project_dir)
     except UnreadableConfig as error:

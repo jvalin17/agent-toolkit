@@ -14,7 +14,9 @@ does not matter: ``==`` becomes ``!=``, ``<`` becomes ``>=``, ``+`` becomes
 broken is drawn at random each time, up to a small number, because every
 break costs one run of the tests.
 
-The file is always put back. Should the script be killed in between, a note
+The file is always put back, with a new time each time it is written: Python's
+cache, cargo, make and others decide by a file's time whether to build it
+again, and must never run the broken code for the whole one. Should the script be killed in between, a note
 of what to put back is kept in the session folder and the next call restores
 the file before doing anything else.
 """
@@ -26,15 +28,16 @@ import json
 import os
 import random
 import re
-import signal
+import stat
 import sys
 import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for gate.attest, which runs the project's tests
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for gate.attest
 
 import pilot_assist_code_check as code_check
+import pilot_assist_exam_run as runner
 import pilot_assist_record as work_record
 from gate.attest import not_run
 
@@ -45,9 +48,10 @@ DEFAULT_BREAKS = 5
 DEFAULT_SECONDS = 300
 RESTORE_RELATIVE = work_record.RECORD_DIR / "test-check-restore.json"
 MAX_LISTED = 8
+LONGEST_CHECK_SECONDS = 60 * 60
 RESTORED_NOTE = "TEST CHECK (non-blocking): a file an earlier check was stopped on was put back as it was"
 
-# (what to find, what it becomes). Each is tried only outside quotes.
+# (what to find, what it becomes). Each is tried only outside quotes and remarks.
 BREAKS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"==="), "!=="), (re.compile(r"!=="), "==="),
     (re.compile(r"(?<![=!<>])==(?!=)"), "!="), (re.compile(r"!=(?!=)"), "=="),
@@ -81,11 +85,14 @@ def _in_quotes(line: str, position: int) -> bool:
 
 def breaks_of(relative: str, number: int, line: str) -> List[Break]:
     """Every single change this line can be broken by."""
-    if LEFT_ALONE.search(line) or len(line) > code_check.MAX_LINE_CHARS:
+    if len(line) > code_check.MAX_LINE_CHARS:
+        return []
+    code = code_check.code_part(line, relative)  # a remark blanked, everything else where it was
+    if LEFT_ALONE.search(code):
         return []
     found: List[Break] = []
     for pattern, becomes in BREAKS:
-        for hit in pattern.finditer(line):
+        for hit in pattern.finditer(code):
             if hit.group(0).lower() in ("true", "false") and FLAG_BEFORE.search(line[:hit.start()]):
                 continue  # a flag handed to a call (`exist_ok=True`, `{ recursive: true }`): rarely what a test is about
             if not _in_quotes(line, hit.start()):
@@ -104,6 +111,7 @@ def choose(project_dir: Path, count: int, rng: random.Random) -> List[Break]:
             continue
         text = code_check._lines(_read_bytes(project_dir / relative).decode("utf-8", errors="replace"))
         prose = code_check.in_long_strings(text, relative)
+        prose |= code_check.in_block_remarks(text, relative) | code_check.rust_test_lines(text, relative)
         per_line += [
             found for found in (breaks_of(relative, number, line) for number, line in sorted(lines.items()) if number not in prose)
             if found
@@ -125,12 +133,44 @@ def _read_bytes(path: Path) -> bytes:
         return b""
 
 
-def _write_note(note: Path, relative: str, original: bytes, broken: bytes, mtime: float) -> None:
+def _write(target: Path, data: bytes, mode: Optional[int] = None) -> None:
+    """Write the file and give it a time later than any it had, in whole seconds: some tools look at no more than that.
+
+    ``mode``: what the file's mode is to be afterwards. A file nobody may write is opened for its owner until it is whole again.
+    """
+    before = target.stat()
+    if not os.access(target, os.W_OK):
+        os.chmod(target, stat.S_IMODE(before.st_mode) | stat.S_IWUSR)
+    target.write_bytes(data)
+    later = max(time.time(), float(int(before.st_mtime) + 1))
+    os.utime(target, (later, later))
+    if mode is not None and stat.S_IMODE(target.stat().st_mode) != mode:
+        os.chmod(target, mode)
+
+
+def _write_note(note: Path, relative: str, original: bytes, broken: bytes, mode: Optional[int] = None) -> None:
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(json.dumps({
-        "file": relative, "mtime": mtime,
+        "file": relative, "mode": mode, "pid": os.getpid(),
         "original": base64.b64encode(original).decode("ascii"), "broken": base64.b64encode(broken).decode("ascii"),
     }), encoding="utf-8")
+
+
+def _still_at_work(note: Path, pid: object) -> bool:
+    """True when the check that wrote the note is another process that goes on (a second session in the same folder)."""
+    if not isinstance(pid, int) or pid <= 0 or pid == os.getpid():
+        return False
+    if time.time() - note.stat().st_mtime > LONGEST_CHECK_SECONDS:
+        return False  # the number now belongs to some other program
+    if os.name == "nt":
+        return False  # there, asking whether a process lives would end it
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def restore_leftover(project_dir: Path) -> bool:
@@ -142,6 +182,8 @@ def restore_leftover(project_dir: Path) -> bool:
     note = Path(project_dir) / RESTORE_RELATIVE
     try:
         kept = json.loads(note.read_text(encoding="utf-8"))
+        if isinstance(kept, dict) and _still_at_work(note, kept.get("pid")):
+            return False
     except (OSError, ValueError):
         return False
     restored = False
@@ -150,9 +192,7 @@ def restore_leftover(project_dir: Path) -> bool:
         original, broken = base64.b64decode(kept["original"]), base64.b64decode(kept["broken"])
         current = target.read_bytes()
         if current == broken:
-            target.write_bytes(original)
-            if kept.get("mtime"):
-                os.utime(target, (kept["mtime"], kept["mtime"]))
+            _write(target, original, kept.get("mode"))
             restored = True
         elif current != original:
             before, after = original.split(b"\n"), broken.split(b"\n")
@@ -171,7 +211,7 @@ def restore_leftover(project_dir: Path) -> bool:
                 chosen = fitting or (places if len(places) == 1 else [])
                 if chosen:
                     lines[min(chosen, key=lambda index: abs(index - at))] = before[at]
-                    target.write_bytes(b"\n".join(lines))
+                    _write(target, b"\n".join(lines), kept.get("mode"))
                     restored = True
     except OSError:
         return False  # the note stays: the next call tries again
@@ -179,10 +219,6 @@ def restore_leftover(project_dir: Path) -> bool:
         pass  # a note that cannot be used says nothing; the file is left as it is
     note.unlink(missing_ok=True)
     return restored
-
-
-def _stop_cleanly(signum, frame):  # noqa: ARG001 — the signature a signal handler has
-    raise SystemExit(143)
 
 
 def _broken_copy(original: bytes, chosen: Break) -> Optional[bytes]:
@@ -214,29 +250,27 @@ def _tests_with(project_dir: Path, chosen: Break, run_tests: Callable[[], Result
     broken = _broken_copy(original, chosen)
     if broken is None:
         return None
-    mtime = target.stat().st_mtime
-    _write_note(Path(project_dir) / RESTORE_RELATIVE, chosen[0], original, broken, mtime)
-    try:
-        previous = signal.signal(signal.SIGTERM, _stop_cleanly)
-    except ValueError:  # not the main thread
-        previous = None
-    try:
-        target.write_bytes(broken)
-        # A later time, so that nothing takes a compiled copy of the unbroken file for this one.
-        os.utime(target, (mtime + 2, mtime + 2))
-        return run_tests()
-    finally:
-        restore_leftover(project_dir)
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
+    with runner.stopping_cleanly():
+        _write_note(Path(project_dir) / RESTORE_RELATIVE, chosen[0], original, broken, stat.S_IMODE(target.stat().st_mode))
+        try:
+            _write(target, broken)
+            return run_tests()
+        finally:
+            restore_leftover(project_dir)
+
+
+def _seconds(config: dict) -> int:
+    return int(config.get(CONFIG_SECONDS) or DEFAULT_SECONDS)
 
 
 def _project_tests(project_dir: Path, config: dict) -> Callable[[], Result]:
-    def run() -> Result:
-        from gate.attest import detect_and_run_tests
+    """The project's tests as precommit runs them, each time with what is left of the check's time. Raises runner.OutOfTime."""
+    ends_at = time.monotonic() + _seconds(config)
+    environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}  # nothing built from a broken file is kept
 
-        result = detect_and_run_tests(Path(project_dir), config)
-        return result.passed, result.detail
+    def run() -> Result:
+        _name, passed, detail = runner.ask_attest(project_dir, {"config": config}, ends_at - time.monotonic(), environment)
+        return passed, detail
 
     return run
 
@@ -248,16 +282,24 @@ def check(
     project_dir = Path(project_dir)
     restore_leftover(project_dir)
     count = int(config.get(CONFIG_BREAKS) or DEFAULT_BREAKS)
-    seconds = int(config.get(CONFIG_SECONDS) or DEFAULT_SECONDS)
+    seconds = _seconds(config)
     chosen = choose(project_dir, count, rng or random.Random())
     if not chosen:
         return [], ["TEST CHECK (non-blocking): the added lines hold nothing the script knows how to break"]
     run_tests = run_tests or _project_tests(project_dir, config)
     unnoticed: List[Break] = []
     done = 0
+    out_of_time = False
     started = time.monotonic()
     for one in chosen:
-        result = _tests_with(project_dir, one, run_tests)
+        if time.monotonic() - started > seconds:
+            out_of_time = True
+            break
+        try:
+            result = _tests_with(project_dir, one, run_tests)
+        except runner.OutOfTime:
+            out_of_time = True  # a slow suite, or a break that made it hang: it says nothing about the tests
+            break
         if result is None:
             continue
         passed, detail = result
@@ -266,15 +308,18 @@ def check(
         done += 1
         if passed:
             unnoticed.append(one)
-        if time.monotonic() - started > seconds:
-            break
     work_record.record(project_dir, "test_check", broken=done, unnoticed=len(unnoticed))
     notes = [
         f"TEST CHECK (non-blocking): {done} added lines were broken on purpose, one at a time, and the tests run again; "
         f"they failed {done - len(unnoticed)} times, as real tests do"
     ]
+    if out_of_time:
+        notes.append(
+            f"TEST CHECK (non-blocking): stopped after {seconds} seconds with {done} of {len(chosen)} lines tried; "
+            f'"{CONFIG_SECONDS}" in gates.json gives it more time'
+        )
     if not unnoticed:
-        return [], notes
+        return [], notes if done else notes[1:] or notes
     listed = "; ".join(
         f"{relative}:{number} `{found}` became `{becomes}`" for relative, number, _line, found, becomes in unnoticed[:MAX_LISTED]
     )

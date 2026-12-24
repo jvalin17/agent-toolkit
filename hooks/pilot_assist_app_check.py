@@ -20,7 +20,10 @@ again afterwards. Every endpoint the run added is under ``needs_login`` or
 traffic: the app (it is asked over https), a file of the project (the line
 must be in it), or the hosting (which nothing here can show, so it is said).
 
-Only this machine is ever asked: the address is built here from the port. An
+Only this machine is ever asked: the address is built here from the port. The
+app does not get the user's own database addresses, passwords and keys: what it
+needs is named under ``"env"``, with a value for testing, or as
+``{"NAME": "$NAME"}`` to hand on the user's own, which the user is told. An
 app that cannot run here says ``{"cannot_run": "why"}``; that does not block,
 and the user is told.
 
@@ -32,7 +35,6 @@ from __future__ import annotations
 import json
 import os
 import shlex
-import signal
 import socket
 import ssl
 import subprocess
@@ -121,8 +123,9 @@ def described_problems(project_dir: Path, described: dict, endpoints: int) -> Li
     port = described.get("port")
     if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536):
         problems.append('"port" must be a port number')
-    if not isinstance(described.get("env", {}), dict):
-        problems.append('"env" must be an object')
+    settings = runner.settings_problem(described.get("env", {}))
+    if settings:
+        problems.append(settings)
     if not described.get("send"):
         problems.append('"send" must hold at least one simple request the app accepts')
     _rows(described, "send", problems)
@@ -263,25 +266,28 @@ def _login_fault(base: str, row: dict) -> str:
 
 def run_app(project_dir: Path, described: dict) -> List[str]:
     """Start the app, ask it everything, stop it. Returns what went wrong."""
+    with runner.stopping_cleanly():  # the app must be stopped whatever ends the check
+        return _run_app(project_dir, described)
+
+
+def _not_started(fault: str, described: dict) -> List[str]:
+    missed = runner.what_was_held_back(described.get("env"), f'"env" in {CHECK_RELATIVE}')
+    return [f"{fault} ({missed})" if missed else fault]
+
+
+def _run_app(project_dir: Path, described: dict) -> List[str]:
     project_dir = Path(project_dir).resolve()
     port = described.get("port") or free_port()
     if _port_is_taken(port):
         return [f'port {port} is already in use, so the answers could come from something else; stop it, or leave "port" out']
     python = runner.python_for(project_dir)
     command = [word.replace(runner.PYTHON_PLACE, python).replace(PORT_PLACE, str(port)) for word in shlex.split(described["start"])]
-    environment = runner._environment(project_dir)
-    environment["PORT"] = str(port)
-    environment.update({str(key): str(value) for key, value in (described.get("env") or {}).items()})
+    environment = {**runner._environment(project_dir), "PORT": str(port), **runner.named_settings(described.get("env"))[0]}
     base = f"{'https' if described['https'].get('by') == 'app' else 'http'}://{HOST}:{port}"
     try:
         wait = min(max(float(described.get("wait_seconds") or DEFAULT_WAIT_SECONDS), 1), MAX_WAIT_SECONDS)
     except (TypeError, ValueError):
         wait = DEFAULT_WAIT_SECONDS
-    # A tool that gives up on precommit sends SIGTERM; the app must still be stopped.
-    try:
-        previous_handler = signal.signal(signal.SIGTERM, runner._stop_cleanly)
-    except ValueError:  # not the main thread
-        previous_handler = None
     process = None
     try:
         with tempfile.TemporaryFile() as printed:
@@ -291,11 +297,11 @@ def run_app(project_dir: Path, described: dict) -> List[str]:
                     stderr=subprocess.STDOUT, start_new_session=True,
                 )
             except OSError as exc:
-                return [f"the app could not be started ({exc})"]
+                return _not_started(f"the app could not be started ({exc})", described)
             try:
                 _wait_until_ready(process, base, described["ready"], wait, printed)
             except AppFault as fault:
-                return [str(fault)]
+                return _not_started(str(fault), described)
             faults = [_send_fault(base, row) for row in described["send"]]
             faults += [_login_fault(base, row) for row in described.get("needs_login", [])]
             try:
@@ -309,8 +315,6 @@ def run_app(project_dir: Path, described: dict) -> List[str]:
         if process is not None:
             runner._end(process)
             process.wait()
-        if previous_handler is not None:
-            signal.signal(signal.SIGTERM, previous_handler)
 
 
 # --- At precommit -----------------------------------------------------------------------
@@ -364,13 +368,15 @@ def precommit_reasons(project_dir: Path, ready: bool) -> Tuple[List[str], List[s
         return ["app check: " + "; ".join(faults[:MAX_LISTED])], []
     open_to_all = ", ".join(f"{_label(row)} ({' '.join(str(row['why']).split())})" for row in described.get("open", [])) or "nothing"
     sent = len(described["send"])
+    handed_on = runner.named_settings(described.get("env"))[1]
+    from_the_user = [_note(f"tell the user: the app was given {', '.join(handed_on)} from your own settings")] if handed_on else []
     return [], [
         _note(
             f"the app was started; it answered, took {sent} simple request{'s' if sent != 1 else ''}, refused "
             f"{len(described.get('needs_login', []))} without a login and stayed up. Open to everyone: {open_to_all}"
         ),
         _encryption_note(described["https"]),
-    ]
+    ] + from_the_user
 
 
 def checked_at_precommit(project_dir: Path, ready: bool) -> Tuple[List[str], List[str]]:

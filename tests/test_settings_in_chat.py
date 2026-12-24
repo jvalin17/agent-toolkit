@@ -162,3 +162,21 @@ def test_an_agent_that_runs_the_skill_changes_nothing():
     """The change is made by the hook that reads what the user types; the skill only says what to do with its answer."""
     stub = (ROOT / "skills" / "toolkit_settings" / "SKILL.md").read_text()
     assert "Never edit `gates.json` yourself" in stub and "user-invocable: true" in stub and "write_config" not in stub
+
+
+@pytest.mark.parametrize("now, typed, saved", [
+    ("block", "off", "block"), ("block", "remind", "block"), ("remind", "off", "remind"), ("remind", "block", "block"), (None, "remind", None), (None, "block", "block"),
+])
+def test_what_happens_without_a_skill_only_becomes_stricter(shop, now, typed, saved):
+    had = {**HAD, **({"skill_enforce": now} if now else {})}
+    (shop / "gates.json").write_text(json.dumps(had))
+
+    _type(shop, f"/toolkit_settings skill_enforce {typed}")
+
+    assert _file(shop).get("skill_enforce") == saved
+
+
+def test_a_score_above_a_hundred_is_refused(shop):
+    told = _type(shop, "/toolkit_settings eval_threshold 101")
+
+    assert "from 0 to 100" in told and _file(shop) == HAD

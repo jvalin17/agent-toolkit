@@ -19,18 +19,22 @@ PILOT_ASSIST_OFF = (
 )
 
 
-def _start_pilot_assist_run(prompt: str, project_dir: Path) -> None:
-    """Open the work record when the user's prompt invokes /pilot-assist. Bookkeeping: never blocks."""
+def _start_pilot_assist_run(prompt: str, project_dir: Path) -> str:
+    """Open the work record when the user's prompt invokes /pilot-assist. Returns what the agent is told about it, if anything."""
     try:
+        from pilot_assist_cleanup import note_answer
         from pilot_assist_record import handle_prompt, invoked_task
 
-        handle_prompt(project_dir, prompt)
-        if invoked_task(prompt) is not None:
+        yes = note_answer(project_dir, prompt)
+        told = handle_prompt(project_dir, prompt)
+        if told or invoked_task(prompt) is not None:
             import pilot_assist_handoff
 
             pilot_assist_handoff.update(project_dir)
+        return told or yes
     except Exception as exc:  # noqa: BLE001 — a recording failure must not stop the prompt
         sys.stderr.write(f"route_to_skill: could not start the pilot-assist record: {exc}\n")
+        return ""
 
 
 def _about_the_run(prompt: str, project_dir: Path) -> str:
@@ -57,13 +61,16 @@ def _about_the_run(prompt: str, project_dir: Path) -> str:
 
 
 def on_prompt(prompt: str, project_dir: Path) -> str:
-    _start_pilot_assist_run(prompt, project_dir)
-    return _about_the_run(prompt, project_dir)
+    told = _start_pilot_assist_run(prompt, project_dir)
+    return "\n\n".join(one for one in (told, _about_the_run(prompt, project_dir)) if one)
 
 
 def resume(project_dir: Path) -> str:
+    from pilot_assist_record import user_ended_it
     from pilot_assist_state import ACTIVE_STATUSES, checked_state, resume_context, sends_agent_back
 
+    if user_ended_it(project_dir):
+        return ""
     state = checked_state(project_dir)
     if not state or state.get("status") not in ACTIVE_STATUSES:
         return ""

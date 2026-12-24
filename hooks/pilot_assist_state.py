@@ -44,6 +44,8 @@ def _parse(path: Path) -> Optional[dict]:
         return None
     if not isinstance(data, dict) or not isinstance(data.get("steps"), list) or not data["steps"]:
         return None
+    if not isinstance(data.get("status", ""), str):
+        data["status"] = ""  # written by hand: a status that is no word says nothing
     return data
 
 
@@ -100,13 +102,16 @@ def run_is_going(project_dir: Path) -> bool:
     """True when a run is going by the hooks' record or by the agent's plan.
 
     The record is opened by the hook that sees /pilot-assist invoked, so an
-    agent that never writes its plan file is still checked.
+    agent that never writes its plan file is still checked. A run the user
+    ended is over, whatever the plan still says.
     """
     try:
-        from pilot_assist_record import run_is_open
+        from pilot_assist_record import run_is_open, user_ended_it
 
         if run_is_open(project_dir):
             return True
+        if user_ended_it(project_dir):
+            return False
     except Exception:  # noqa: BLE001 — an unreadable record claims nothing; the plan is still asked
         pass
     return is_active(project_dir)
@@ -252,8 +257,10 @@ NOT_SOURCE_FOLDERS = frozenset({".scratch", ".session", ".gates", "reports", "re
 
 def planned_step(project_dir: Path) -> str:
     """The step the agent's own plan is at; "" when there is no plan or it is not running."""
+    from pilot_assist_record import user_ended_it
+
     state = read_state(project_dir)
-    if not state or state.get("status") not in ACTIVE_STATUSES:
+    if not state or state.get("status") not in ACTIVE_STATUSES or user_ended_it(project_dir):
         return ""
     return current_step(state)[2]
 

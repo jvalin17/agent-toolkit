@@ -139,8 +139,7 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
     if (cwd / "pytest.ini").exists() or (cwd / "pyproject.toml").exists() or list(cwd.glob("**/test_*.py")):
         if (cwd / "pyproject.toml").exists() or (cwd / "requirements.txt").exists():
             return run_command([sys.executable, "-m", "pytest", "-q"], cwd)
-    has_package = (cwd / "package.json").exists()
-    if has_package and _has_npm_test_script(cwd):
+    if (cwd / "package.json").exists() and _has_npm_test_script(cwd):
         return run_command(["npm", "test", "--if-present"], cwd)
     # A package.json with no test script (a build step beside a PHP, Ruby or Go project) must not hide the project's tests.
     by_project_file = _test_command_for(cwd)
@@ -150,8 +149,6 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
             return CheckResult(name="tests", passed=True, detail=(
                 f"{tool} is not installed — tests skipped; set test_command in gates.json to make them count"))
         return run_command(by_project_file, cwd)
-    if has_package:
-        return run_command(["npm", "test", "--if-present"], cwd)
     return CheckResult(name="tests", passed=True, detail="no test runner detected — skipped")
 
 

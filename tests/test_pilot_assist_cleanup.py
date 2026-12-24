@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import atk  # noqa: E402
 import pilot_assist_cleanup as cleanup  # noqa: E402
+from pilot_assist_prompt import on_prompt  # noqa: E402
 from pilot_assist_record import read_record, start_run  # noqa: E402
 
 GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
@@ -45,6 +46,11 @@ def project(tmp_path):
 
 KEPT = ["AGENTS.md", "CHANGELOG.MD", "CLAUDE.md", "README.md", "project-state.md"]
 DELETED = ["HANDOFF.md", "architecture/refunds.md", "docs/guide.md", "pilot-assist-logs/decisions.md", "requirements/refunds.md"]
+
+
+def _yes(project, typed="yes"):
+    """The user types something: the prompt hook is what sees it."""
+    return on_prompt(typed, project)
 
 
 class TestWhatItWouldDelete:
@@ -142,6 +148,7 @@ class TestDeleting:
     def test_with_the_users_yes_the_files_go_and_everything_else_stays(self, project, capsys):
         assert atk.main(["--project", str(project), "pilot-assist", "cleanup"]) == 0
         capsys.readouterr()
+        _yes(project)
         assert atk.main(["--project", str(project), "pilot-assist", "cleanup", "--yes"]) == 0
 
         assert capsys.readouterr().out.strip() == "pilot-assist: 5 .md files deleted; kept: AGENTS.md, CHANGELOG.MD, CLAUDE.md, README.md, project-state.md"
@@ -154,6 +161,7 @@ class TestDeleting:
 
     def test_a_file_in_git_can_be_brought_back_until_the_deletion_is_committed(self, project):
         cleanup.show(project)
+        _yes(project)
         cleanup.delete(project)
 
         subprocess.run(["git", "checkout", "--", "docs/guide.md"], cwd=project, check=True)
@@ -167,6 +175,7 @@ class TestDeleting:
         }))
 
         cleanup.show(project)
+        _yes(project)
         assert cleanup.delete(project) == (False, "nothing deleted: this run is hands-off, and the clean-up needs the user's yes")
         assert (project / "docs" / "guide.md").is_file()
 
@@ -175,6 +184,7 @@ class TestDeleting:
         (project / ".scratch" / "pilot-assist").mkdir(parents=True)
         (project / ".scratch" / "pilot-assist" / "state.json").write_text(state)
         cleanup.show(project)
+        _yes(project)
 
         assert cleanup.delete(project)[0] is False and (project / "docs" / "guide.md").is_file()
 
@@ -182,6 +192,7 @@ class TestDeleting:
         assert cleanup.delete(project) == (False, "nothing deleted: show the user the list first (atk.py pilot-assist cleanup)")
         cleanup.show(project)
         (project / "docs" / "written-after-the-list.md").write_text("# New\n")
+        _yes(project)
 
         done, message = cleanup.delete(project)
 
@@ -222,11 +233,13 @@ class TestWhatABreakageMustNotGetPast:
 
         assert not [name for name in cleanup.plan(project)["delete"] if name.startswith("linked/")]
         cleanup.show(project)
+        _yes(project)
         cleanup.delete(project)
         assert (outside / "diary.md").is_file()
 
     def test_a_file_that_could_not_be_deleted_is_said_and_the_step_is_not_called_done(self, project, monkeypatch):
         cleanup.show(project)
+        _yes(project)
         real = Path.unlink
 
         def unlink(path, *args, **more):
@@ -239,6 +252,98 @@ class TestWhatABreakageMustNotGetPast:
         done, message = cleanup.delete(project)
 
         assert done is False and "could not delete: docs/guide.md (read-only)" in message and message.startswith("4 .md files deleted")
+
+
+class TestTheUsersYes:
+    """Found in review: an agent could list and delete in one breath."""
+
+    def test_without_a_typed_yes_nothing_is_deleted(self, project):
+        cleanup.show(project)
+
+        done, message = cleanup.delete(project)
+
+        assert not done and "the user has not said yes to this list" in message
+        assert all((project / name).is_file() for name in DELETED)
+
+    @pytest.mark.parametrize("typed", ["yes", "Yes, delete them", "ok", "y", "go ahead"])
+    def test_a_yes_counts(self, project, typed):
+        cleanup.show(project)
+        _yes(project, typed)
+
+        assert cleanup.delete(project)[0]
+
+    @pytest.mark.parametrize("typed", [
+        "no", "yes but keep docs/guide.md", "not yet", "what is in docs/guide.md?", "yesterday I wrote one of these", "ok, don't",
+    ])
+    def test_anything_else_does_not_and_a_later_yes_is_for_another_question(self, project, typed):
+        cleanup.show(project)
+        _yes(project, typed)
+        _yes(project, "yes")
+
+        assert not cleanup.delete(project)[0] and (project / "docs" / "guide.md").is_file()
+
+    def test_a_yes_before_the_list_does_not_count(self, project):
+        _yes(project)
+        cleanup.show(project)
+
+        assert not cleanup.delete(project)[0]
+
+    def test_a_new_list_needs_a_new_yes(self, project):
+        cleanup.show(project)
+        _yes(project)
+        cleanup.show(project)
+
+        assert not cleanup.delete(project)[0]
+
+    @pytest.mark.parametrize("answer, goes", [("yes", True), ("no", False), ("", False)])
+    def test_in_the_users_own_terminal_the_command_asks_there(self, project, monkeypatch, answer, goes):
+        """A tool without a prompt hook has no other way to see the yes."""
+        import pilot_assist_cli
+
+        monkeypatch.setattr(pilot_assist_cli, "_at_a_terminal", lambda: True)
+        monkeypatch.setattr("builtins.input", lambda _question="": answer)
+        cleanup.show(project)
+
+        assert (atk.main(["--project", str(project), "pilot-assist", "cleanup", "--yes"]) == 0) is goes
+        assert (project / "docs" / "guide.md").is_file() is not goes
+
+
+class TestWhatIsNeverDeleted:
+    def test_a_file_edited_after_the_list_was_shown_stays(self, project):
+        cleanup.show(project)
+        (project / "docs" / "guide.md").write_text("# Guide\nwritten after the list\n")
+        _yes(project)
+
+        done, message = cleanup.delete(project)
+
+        assert not done and "docs/guide.md was changed after the list was shown" in message
+        assert (project / "docs" / "guide.md").read_text() == "# Guide\nwritten after the list\n"
+
+    @pytest.mark.parametrize("gates, says", [
+        ('{"cleanup_keep": ["docs/"], broken', "gates.json cannot be read"),
+        ('{"cleanup_keep": "docs/"}', '"cleanup_keep" in gates.json must be a list'),
+    ])
+    def test_a_keep_list_that_cannot_be_used_refuses_everything(self, project, gates, says):
+        cleanup.show(project)
+        _yes(project)
+        (project / "gates.json").write_text(gates)
+
+        done, message = cleanup.delete(project)
+
+        assert not done and says in message and says in cleanup.show(project)
+        assert all((project / name).is_file() for name in DELETED)
+
+    def test_in_a_project_with_no_commit_yet_every_file_is_said_to_be_gone_for_good(self, tmp_path):
+        shop = tmp_path / "shop"
+        shop.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=shop, check=True)
+        (shop / "staged.md").write_text("one\n")
+        subprocess.run(["git", "add", "-A"], cwd=shop, check=True)
+        (shop / "staged.md").write_text("one\ntwo\n")
+
+        printed = cleanup.show(shop)
+
+        assert "staged.md   (has changes that are not committed: those are gone for good)" in printed and "0 are in git" in printed
 
 
 class TestTheSkillSaysIt:

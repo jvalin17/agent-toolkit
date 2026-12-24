@@ -120,7 +120,7 @@ OPENING = (
                       "sessions, and pilot-assist, which runs all of it for one task. You choose below how much of it you want."),
     ("What it reads", "Your prompts, the project's files and git history, the settings of your AI tool, and, in Claude Code, the log it keeps of the session."),
     ("What it writes in your project", "gates.json (these answers), .session/, .gates/ and .gate/ (its records), reports/, .scratch/ and HANDOFF.md. "
-                                       "Pilot-assist adds two logs in docs/ and pilot-assist-logs/."),
+                                       "Pilot-assist adds two logs in docs/, pilot-assist-logs/ and, with the exam on, pilot-assist-reports/."),
     ("What it adds once you answer", "When the toolkit was installed for Claude Code from a clone, a git project gets .agent-toolkit/, a workflow in .github/workflows "
                                      "and a few lines in .gitignore. They are added when the next skill runs, and not before you answer. Outside the project it keeps "
                                      "its links and hooks in ~/.claude up to date, and a key for each project in ~/.agent-toolkit."),

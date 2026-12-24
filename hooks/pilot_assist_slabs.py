@@ -264,6 +264,12 @@ def start(project_dir: Path, name: str) -> Tuple[bool, str]:
     if code != 0:
         return False, f"the worktree could not be made ({output.splitlines()[-1] if output else 'git failed'})"
     work_record.record(project_dir, "slab_started", slab=str(slab["name"]))
+    try:
+        import pilot_assist_review
+
+        pilot_assist_review.freeze_if_due(project_dir)  # the first source is about to be written, in the worktree
+    except Exception:  # noqa: BLE001 — the first edit in the project freezes it then
+        pass
     return True, place.relative_to(project_dir).as_posix()
 
 
@@ -284,6 +290,53 @@ def _ignored(project_dir: Path, place: Path, slab: dict) -> List[str]:
     ]
 
 
+def _in_the_worktree(project_dir: Path, place: Path, slab: dict) -> Tuple[List[str], List[str], List[str]]:
+    """What was changed in a slab's worktree: (files on its list, code off it, anything else off it), from the repository's top."""
+    prefix = _git(project_dir, "rev-parse", "--show-prefix")[1].strip()
+    listed = {prefix + str(one) for one in slab.get("files") or []}
+    from pilot_assist_code_check import CODE
+
+    try:
+        done = subprocess.run(
+            ["git", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"], cwd=str(place), capture_output=True, timeout=120, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return [], [], []
+    ours: List[str] = []
+    code: List[str] = []
+    rest: List[str] = []
+    for row in done.stdout.decode("utf-8", errors="replace").split("\0"):
+        state, name = row[:2], row[3:]
+        if not name or name[len(prefix):].split("/")[0] in NOT_THE_PROJECTS or name.split("/")[0] in NOT_THE_PROJECTS:
+            continue
+        # A file git knows was changed by somebody; a new one that is no code is what a test run leaves behind.
+        (ours if name in listed else code if state != "??" or name.endswith(CODE) else rest).append(name)
+    return ours, code, rest
+
+
+def _names(names: List[str]) -> str:
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+
+def drop_empty(project_dir: Path) -> None:
+    """At the end of a run: remove the worktrees nothing was done in. One that holds anything at all stays."""
+    project_dir = Path(project_dir)
+    folder = project_dir / WORKTREES_RELATIVE
+    for place in sorted(folder.iterdir()) if folder.is_dir() else []:
+        slug = place.name
+        if not place.is_dir() or not _is_its_worktree(place, BRANCH_PREFIX + slug):
+            continue
+        clean = _git(place, "status", "--porcelain", "--ignored") == (0, "")
+        if clean and _git(place, "rev-list", "--count", f"{BASE_PREFIX}{slug}..HEAD") == (0, "0"):
+            _remove(project_dir, slug)
+
+
+def never_brought_in(project_dir: Path) -> List[str]:
+    """Slabs whose work is still on its own branch."""
+    code, output = _git(project_dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/" + BRANCH_PREFIX)
+    return [line[len(BRANCH_PREFIX):] for line in output.splitlines() if line.startswith(BRANCH_PREFIX)] if code == 0 else []
+
+
 def finish(project_dir: Path, name: str) -> Tuple[bool, str]:
     """Commit a slab's work in its worktree. The script does it, so a cheap agent never runs git commit (the commit gate would hold it)."""
     project_dir = Path(project_dir)
@@ -302,12 +355,17 @@ def finish(project_dir: Path, name: str) -> Tuple[bool, str]:
             f"{slab['name']}: git ignores {', '.join(left_out[:5])}, so it would not come across; nothing was committed. "
             "Such a slab is for the main implementer (slabs return)"
         )
-    changed = [line for line in _git(place, "status", "--porcelain")[1].splitlines() if line]
+    changed, off_list, left_behind = _in_the_worktree(project_dir, place, slab)
+    if off_list:
+        return False, (
+            f"{slab['name']}: {_names(off_list)} {'is' if len(off_list) == 1 else 'are'} not on the slab's list; nothing was committed. "
+            "Undo that change in the worktree and run this again, or build the slab yourself (slabs return)"
+        )
     if not changed:
         if _git(place, "rev-list", "--count", f"{BASE_PREFIX}{slug}..HEAD")[1] not in ("", "0"):
             return True, f"{slab['name']} is already committed in its worktree; merge it with slabs merge"
         return False, f"{slab['name']}: nothing was changed in its worktree"
-    code, output = _git(place, "add", "-A")
+    code, output = _git(place, "--literal-pathspecs", "add", "-A", "--", *changed)
     if code == 0:
         code, output = _git(place, *OWN_COMMIT, "commit", "-q", "-m", f"Slab: {slab['name']}")
     if code != 0:
@@ -315,7 +373,8 @@ def finish(project_dir: Path, name: str) -> Tuple[bool, str]:
         return False, f"{slab['name']}: its work could not be committed ({said})"
     work_record.record(project_dir, "slab_finished", slab=str(slab["name"]))
     files = "1 file" if len(changed) == 1 else f"{len(changed)} files"
-    return True, f"{slab['name']} is committed in its worktree ({files}); merge it with slabs merge"
+    left = f". Not on its list and left out: {_names(left_behind)}" if left_behind else ""
+    return True, f"{slab['name']} is committed in its worktree ({files}); merge it with slabs merge{left}"
 
 
 def _remove(project_dir: Path, slug: str) -> None:
@@ -400,7 +459,7 @@ def merge(project_dir: Path) -> dict:
         if _git(project_dir, "rev-parse", "--verify", "-q", branch)[0] != 0:
             continue
         place = project_dir / WORKTREES_RELATIVE / slug
-        if place.exists() and _git(place, "status", "--porcelain")[1]:
+        if place.exists() and any(_in_the_worktree(project_dir, place, slab)[:2]):
             waiting.append(str(slab["name"]))  # still being built: `slabs finish` commits it when its agent is done
             continue
         # Without rename detection: a rename shows both names, so a file moved away is seen as changed.
@@ -426,6 +485,8 @@ def merge(project_dir: Path) -> dict:
                 "is kept on its branch. Stop and tell the user, or hand the slab to the main implementer (slabs return)"
             )
         _carry_seen_edits(project_dir, place, names, prefix)
+        for one in names:  # written in the worktree, where no hook counts it as work on the project
+            work_record.record_edit(project_dir, str(project_dir / one[len(prefix):]))
         work_record.record(project_dir, "slab_merged", slab=str(slab["name"]))
         _remove(project_dir, slug)
         merged.append(str(slab["name"]))

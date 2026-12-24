@@ -87,6 +87,51 @@ def offer(project_dir: Path) -> str:
     )
 
 
+def _set_by_a_question() -> set:
+    """Every setting an answer can stand for: what the user answers replaces what was there."""
+    from setup_modes_data import QUESTIONS
+
+    keys, waiting = {"mode", ANSWERED}, list(QUESTIONS)
+    while waiting:
+        for case in waiting.pop()["cases"]:
+            waiting += case[3].get("then", ())
+            keys |= set(case[3]) - {"then", "preset"}
+    return keys
+
+
+def _own_choices(project_dir: Path, had: dict, config: dict) -> dict:
+    """Settings someone chose by hand that no question asks about, and that ``config`` would lose.
+
+    What the installer or a preset writes is nobody's choice. A value that
+    checks less than ``config`` does is left out: answering the questions puts
+    a weakened check back, as it always did.
+    """
+    from settings_in_chat import is_stricter
+    from setup_modes_data import PRESETS
+    from toolkit_settings import setting
+
+    try:
+        installed = json.loads((TOOLKIT / "templates" / "gates.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        installed = {}
+    chosen = {}
+    for key in set(had) - _set_by_a_question():
+        one, value = setting(key), had[key]
+        if one is None or config.get(key, one.default) == value or value in (one.default, installed.get(key), PRESETS["balanced"].get(key)):
+            continue
+        if one.chat == "stricter":
+            fits = is_stricter(one, value, config, project_dir)
+        elif isinstance(one.default, bool):
+            fits = one.chat == "any" or value is one.default
+        elif isinstance(one.default, int):
+            fits = one.chat == "any" or (isinstance(value, int) and value >= one.default)
+        else:
+            fits = True
+        if fits:
+            chosen[key] = value
+    return dict(sorted(chosen.items()))
+
+
 def answer(project_dir: Path, typed: str) -> str:
     """Save the answers the user typed. Returns what the agent tells them."""
     from mode_resolver import switched_off_by
@@ -113,7 +158,11 @@ def answer(project_dir: Path, typed: str) -> str:
     except ValueError as problem:
         return f"TOOLKIT SETUP: {problem}. Nothing was changed. Tell the user, and: {show_the_questions()}"
 
-    chosen_before = had.get(ANSWERED) or had.get("mode", "default") != "default"
+    from toolkit_settings import setting
+
+    own = _own_choices(project_dir, had, config)
+    config = {**config, **own}
+    chosen_before = had.get(ANSWERED) or had.get("mode", "default") != "default" or any(setting(key).chat == "stricter" for key in own)
     lost = switched_off_by(config["mode"], project_dir)
     if chosen_before and lost:
         return (
@@ -123,9 +172,10 @@ def answer(project_dir: Path, typed: str) -> str:
     write_config(config, project_dir)
     accept(project_dir, had, config)
     says = "\n".join(f"- {sentence}" for sentence in expectations(config))
+    kept = f"\n\nLeft as you had set them: {', '.join(own)}." if own else ""
     return (
         "TOOLKIT SETUP: saved in gates.json, from what the user typed. Tell them it is saved and show this, word for word:\n\n"
-        f"What to expect:\n{says}\n\nTo change one setting later, type `/toolkit_settings`. To answer all the questions again, type `toolkit setup`."
+        f"What to expect:\n{says}{kept}\n\nTo change one setting later, type `/toolkit_settings`. To answer all the questions again, type `toolkit setup`."
     )
 
 
@@ -134,6 +184,9 @@ def handle(project_dir: Path, prompt: str) -> str:
     match = TYPED.match(prompt or "")
     if not match:
         return ""
+    from project_files import settings_home
+
+    project_dir = settings_home(Path(project_dir))
     typed = (match.group(1) or "").strip()
     if not typed:
         return f"TOOLKIT SETUP: the user asks for the start questions. {show_the_questions()}"

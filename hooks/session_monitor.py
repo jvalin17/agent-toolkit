@@ -34,6 +34,7 @@ from typing import Optional
 from auto_handoff import trigger_auto_handoff
 import pilot_door
 import secret_paths
+from project_files import project_home
 from path_protection import (
     check_gates_blocked,
     check_protected_paths,
@@ -150,8 +151,9 @@ def _detect_bash_source_write(command: str) -> bool:
 
 
 # An edit to these does not change what the project does: notes, and the toolkit's own working files.
+# A .txt file is a note in the docs folder or by its name; others are read by programs (requirements.txt, CMakeLists.txt).
 _LEAVES_THE_PASS = _re_bash.compile(
-    r"\.(?:md|markdown|rst|txt)$|^(?:\.scratch|\.session|\.gates|\.git|reports)/", _re_bash.IGNORECASE
+    r"\.(?:md|markdown|rst)$|^docs?/.*\.txt$|(?:^|/)(?:readme|licen[cs]e|copying|notice|authors|contributors|changelog|changes|history|todo|notes)\.txt$|^(?:\.scratch|\.session|\.gates|\.git|reports)/", _re_bash.IGNORECASE
 )
 _FILE_EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
@@ -176,7 +178,7 @@ def _cancel_precommit(project_dir: Path) -> bool:
 def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
     """Clear precommit-passed if a Bash command writes to source files."""
     if _detect_bash_source_write(command):
-        _cancel_precommit(project_dir)
+        _cancel_precommit(project_home(project_dir))
 
 
 def _invalidate_precommit_on_edit(tool_name: str, file_path: str, project_dir: Path) -> Optional[str]:
@@ -184,14 +186,14 @@ def _invalidate_precommit_on_edit(tool_name: str, file_path: str, project_dir: P
     if tool_name not in _FILE_EDIT_TOOLS:
         return None
     if file_path:  # a tool that names no file may have changed any
-        root = project_dir.resolve()
+        root = project_home(project_dir).resolve()
         try:
-            relative = (root / file_path).resolve().relative_to(root).as_posix()
+            relative = (Path(project_dir).resolve() / file_path).resolve().relative_to(root).as_posix()
         except ValueError:
             return None  # another project's file
         if _LEAVES_THE_PASS.search(relative):
             return None
-    if not _cancel_precommit(project_dir):
+    if not _cancel_precommit(project_home(project_dir)):
         return None
     return (
         f"The precommit pass was cancelled: {Path(file_path).name or 'a file'} was edited after it. "

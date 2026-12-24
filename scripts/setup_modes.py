@@ -177,7 +177,7 @@ def parse_args(argv=None):
     presets = parser.add_mutually_exclusive_group()
     presets.add_argument("--quick", action="store_true", help="Prototype mode — minimal guardrails")
     presets.add_argument("--balanced", action="store_true", help="Daily dev — TDD + routing + commit gate")
-    presets.add_argument("--guarded", action="store_true", help="Production — eval on push, time-limited")
+    presets.add_argument("--guarded", action="store_true", help="Production — a test plan before the code, spot checks")
     presets.add_argument("--lockdown", action="store_true", help="Full review — strict mode, all gates")
 
     parser.add_argument("--mode", choices=list(MODE_NAMES), default=None, help="Enforcement mode")

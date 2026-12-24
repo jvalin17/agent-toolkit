@@ -262,11 +262,14 @@ class TestTheCommandAlone:
 
     def test_the_clean_up_does_not_bring_the_handoff_back(self, project):
         import atk
+        import pilot_assist_cleanup as cleanup
 
         work_record.start_run(project, TASK)
         _tool("Write", _plan(project, "requirements"))
-        for more in ([], ["--yes"]):
-            assert atk.main(["--project", str(project), "pilot-assist", "cleanup", *more]) == 0
+        assert atk.main(["--project", str(project), "pilot-assist", "cleanup"]) == 0
+        assert (project / "HANDOFF.md").is_file()
+        cleanup.note_answer(project, "yes")
+        assert atk.main(["--project", str(project), "pilot-assist", "cleanup", "--yes"]) == 0
         assert not (project / "HANDOFF.md").exists()
 
 
@@ -345,6 +348,7 @@ class TestTheWrapper:
 
         (project / "old.md").write_text("x\n")
         cleanup.show(project)
+        cleanup.note_answer(project, "yes")
         monkeypatch.setenv("AGENT_TOOLKIT_UNATTENDED", "1")
         assert cleanup.delete(project)[0] is False and (project / "old.md").is_file()
 
@@ -370,3 +374,18 @@ class TestLintLooksAtTheProjectOnly:
         assert attest.detect_and_run_lint(tmp_path, {}).passed
         (tmp_path / "b.py").write_text("import os\n")
         assert not attest.detect_and_run_lint(tmp_path, {}).passed
+
+
+class TestTheUsersOwnFileInTheLogsFolder:
+    def test_it_is_left_alone_and_the_runs_handoff_gets_another_name(self, project):
+        (project / "HANDOFF.md").write_text("my own handoff\n")
+        logs = project / "pilot-assist-logs"
+        logs.mkdir()
+        (logs / "HANDOFF.md").write_text("my notes under logs\n")
+
+        work_record.handle_prompt(project, f"/pilot-assist {TASK}")
+
+        assert handoff.update(project) == Path("pilot-assist-logs/HANDOFF.pilot-assist.md")
+        assert (logs / "HANDOFF.md").read_text() == "my notes under logs\n" and (project / "HANDOFF.md").read_text() == "my own handoff\n"
+        assert TASK in (logs / "HANDOFF.pilot-assist.md").read_text()
+        assert "HANDOFF.pilot-assist.md" not in _git(project, "status", "--porcelain", "-uall")

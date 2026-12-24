@@ -429,6 +429,15 @@ class TestCallLLM:
 
         assert self._sent() == "claude-next-sonnet"
 
+    def test_a_model_with_no_date_does_not_count_as_the_newest(self, monkeypatch):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-sonnet-undated", "sonnet", "active", None), ("claude-sonnet-5-6", "sonnet", "active", "2026-10-01T00:00:00Z"))
+
+        learn.call_llm("Summarise the handbook", model="mid")
+
+        assert self._sent() == "claude-sonnet-5-6"
+
     def test_a_model_on_its_way_out_is_not_chosen(self, monkeypatch):
         import learn
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")

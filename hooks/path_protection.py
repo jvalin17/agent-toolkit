@@ -211,6 +211,11 @@ SETUP_ANSWER_REF = re.compile(
     r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|(?:import\s+|\bfrom\s+)setup_in_chat\b|setup_in_chat\.(?:answer|handle)"
     r"|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S|(?:import\s+|\bfrom\s+)settings_in_chat\b", re.IGNORECASE
 )
+# Programs whose input becomes a prompt: a heredoc handed to one is not mere data, it types the line.
+AGENT_PROGRAMS = frozenset({
+    "claude", "claude-code", "codex", "gemini", "gemini-cli", "grok", "cursor", "cursor-agent", "windsurf", "opencode",
+    "agent-toolkit-continue", "auto_continue.py",
+})
 SETUP_ANSWER_MESSAGE = (
     "G-CONFIG-1: only the user may answer the start questions or change a setting, by typing the line in the chat. "
     "What to do: tell them what to type and wait."
@@ -670,7 +675,30 @@ def _check_read_tool(file_path: str, state: SessionState) -> Optional[str]:
     return None
 
 
+def _starts_an_agent(command: str) -> bool:
+    """True when a word of the command is an agent's program, by its bare name or by its path."""
+    for segment in _segments(command):
+        for part in OPENS_INNER_COMMAND.split(segment):
+            words = _tokens(part) or part.split()
+            if any(word.strip("(){}\"'`").rsplit("/", 1)[-1] in AGENT_PROGRAMS for word in words):
+                return True
+    return False
+
+
+def _types_for_the_user(written: str, command: str) -> bool:
+    """True when the command could type a line only the user may type.
+
+    ``written`` is the whole command, ``command`` the same without heredoc
+    bodies that are data. A body counts when an agent is started on the same
+    command: it may be handed the text by a pipe, a file or a substitution.
+    """
+    if SETUP_ANSWER_REF.search(command) and (_one_command(command) or [""])[0] != "git":
+        return True
+    return bool(SETUP_ANSWER_REF.search(QUOTES.sub("", written.replace("\\", "")))) and _starts_an_agent(command)
+
+
 def _check_bash(command: str, state: SessionState) -> Optional[str]:
+    written = command
     command = _strip_data_heredocs(command)
     if APPROVE_BASH_REF.search(command):
         return APPROVE_MESSAGE
@@ -681,7 +709,7 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
     if EXAM_DRAFT_BASH_REF.search(command):
         return EXAM_DRAFT_MESSAGE
     read_only = _command_is_read_only(command)
-    if state.gate_protect and not read_only and SETUP_ANSWER_REF.search(command) and (_one_command(command) or [""])[0] != "git":
+    if state.gate_protect and not read_only and _types_for_the_user(written, command):
         return SETUP_ANSWER_MESSAGE
     for spec in PROTECTED_PATHS:
         if not _rule_enabled(spec["rule"], state):

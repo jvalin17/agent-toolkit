@@ -150,7 +150,7 @@ If no goal arg and no HANDOFF.md → prompt interactively: "What's the goal?"
 
 **Primary use case:** Interactive agent sessions that hit context limits mid-skill. User is present at start, provides goal, then walks away. The wrapper handles session boundaries transparently — the agent inside each session sees HANDOFF.md and continues as if nothing happened.
 
-**Relationship to orchestrator:** `shared/orchestrator.md` chains skills within a single session. `auto_continue.py` handles the *between-sessions* boundary that the orchestrator cannot cross. They complement each other — orchestrator runs inside each session, auto_continue manages the session lifecycle.
+**Relationship to `/pilot-assist`:** it chains the skills of a task within a session and keeps its record between sessions. `auto_continue.py` starts the next session; the run goes on from its record.
 
 ## Open Questions
 

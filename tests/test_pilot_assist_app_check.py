@@ -6,6 +6,7 @@ It must answer, take simple data, refuse a visitor who is not logged in, and sti
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -19,10 +20,20 @@ sys.path.insert(0, str(ROOT / "hooks"))
 
 import pilot_door  # noqa: E402
 import pilot_assist_app_check as app_check  # noqa: E402
+import pilot_assist_exam_run as runner  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 from pilot_assist_record import close_run, handle_prompt, start_run  # noqa: E402
 
 GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
+
+
+@pytest.fixture(autouse=True)
+def nothing_of_this_machine(monkeypatch):
+    """Whoever runs the tests may have keys and database addresses set; the messages name what is held back."""
+    for name in runner.held_back():
+        monkeypatch.delenv(name)
+
+
 SERVER = '''import json, os, ssl, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -367,3 +378,67 @@ def test_a_description_with_a_mistake_says_which(project, changes, said):
     reasons, _notes = _check(project)
 
     assert len(reasons) == 1 and reasons[0].startswith("app check not usable") and said in reasons[0]
+
+
+class TestTheUsersOwnSettingsDoNotReachTheApp:
+    """Found in review: the app got the shell's DATABASE_URL and tokens, so a check could write to a real database."""
+
+    PRINTS = "{python} -c \"import os; raise SystemExit(' '.join(sorted(k for k in os.environ if k.startswith(('DATABASE', 'STRIPE', 'SHOP_', 'PATH')))))\""
+
+    @pytest.fixture(autouse=True)
+    def shell(self, monkeypatch):
+        monkeypatch.setenv("DATABASE_URL", "postgres://shop:hunter2@db.example.com/shop")
+        monkeypatch.setenv("STRIPE_API_KEY", "not-a-real-key-9z")
+        monkeypatch.setenv("SHOP_STORE", "mongodb://db.example.com/shop")
+        monkeypatch.setenv("SHOP_THEME", "dark")
+
+    def test_they_are_held_back_and_a_failed_start_says_which_without_their_values(self, project):
+        _describe(project, start=self.PRINTS)
+
+        said = _check(project)[0][0]
+
+        assert "the last thing it printed: PATH SHOP_THEME" in said
+        for name in ("DATABASE_URL", "SHOP_STORE", "STRIPE_API_KEY"):
+            assert name in said.split("held back")[1]
+        assert '"env"' in said and "hunter2" not in said and "not-a-real-key" not in said
+
+    def test_the_file_can_hand_one_on_by_name_and_the_user_is_told(self, project):
+        start = "{python} -c \"import os, sys; assert os.environ['STRIPE_API_KEY'] == 'not-a-real-key-9z'; sys.argv = ['server.py']; exec(open('server.py').read())\""
+        _describe(project, start=start, env={"STRIPE_API_KEY": "$STRIPE_API_KEY"})
+
+        blocking, notes = _check(project)
+
+        assert blocking == []
+        assert any("STRIPE_API_KEY" in note and "from your own settings" in note for note in notes)
+        assert not any("not-a-real-key" in note for note in notes)
+
+    def test_a_name_that_is_not_set_is_a_mistake_in_the_file(self, project):
+        _describe(project, env={"SHOP_TOKEN": "$SHOP_TOKEN"})
+
+        assert "SHOP_TOKEN is not set" in _check(project)[0][0]
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="Windows has no such signal")
+def test_a_closed_terminal_stops_the_app(project):
+    port = app_check.free_port()
+    described = {**GOOD, "start": "{python} server.py", "port": port, "ready": "/never", "wait_seconds": 30}
+    script = project.parent / "drive.py"
+    script.write_text(f"import sys\nsys.path.insert(0, {str(ROOT / 'hooks')!r})\nimport pilot_assist_app_check as a\na.run_app({str(project)!r}, {described!r})\n")
+    driver = subprocess.Popen([sys.executable, str(script)])
+
+    def listening():
+        with socket.socket() as probe:
+            return probe.connect_ex(("127.0.0.1", port)) == 0
+
+    try:
+        ends_at = time.monotonic() + 15
+        while not listening() and time.monotonic() < ends_at:
+            time.sleep(0.05)
+        assert listening()
+        driver.send_signal(signal.SIGHUP)
+        driver.wait(timeout=10)
+    finally:
+        driver.kill()
+        driver.wait()
+    time.sleep(0.2)
+    assert not listening()

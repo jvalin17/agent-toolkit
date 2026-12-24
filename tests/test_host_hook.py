@@ -366,3 +366,20 @@ class TestWhichHooksAreAsked:
 def test_what_is_typed_into_a_running_shell_is_a_command():
     assert host_hook.actions("write_stdin", {"session_id": 4, "chars": "git commit -m x\n"}) == [("Bash", "git commit -m x\n")]
     assert host_hook.actions("write_stdin", {"session_id": 4, "chars": ""}) == []  # only waiting for output
+
+
+@pytest.mark.parametrize("host", ["gemini", "codex-cli", "cursor", "grok-build", "windsurf"])
+def test_a_host_without_claude_code_is_not_told_to_stop(host, tmp_path):
+    """The start of every session said "Do NOT proceed" because ~/.claude/settings.json was not there."""
+    home, shop = tmp_path / "home", tmp_path / "shop"
+    home.mkdir()
+    shop.mkdir()
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("AGENT_TOOLKIT", "CLAUDE"))}
+
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "hooks" / "host_hook.py"), "--host", host], cwd=shop, env={**env, "HOME": str(home)},
+        input=json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(shop)}), capture_output=True, text=True, timeout=60,
+    )
+
+    assert "INTEGRITY WARNINGS" not in done.stdout and "Do NOT proceed" not in done.stdout
+    assert "Traceback" not in done.stderr

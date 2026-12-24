@@ -18,7 +18,8 @@ lines the run added:
   set ``"pilot_assist_destructive_migrations": true`` in gates.json. When
   the project names a command that applies its migrations to a scratch
   database (``"migration_check_command"``), that command is run and must
-  succeed; without one, plain ``.sql`` migrations are tried on an empty
+  succeed (it does not get the user's own database address; the scratch
+  database is named in ``"migration_check_env"``); without one, plain ``.sql`` migrations are tried on an empty
   SQLite database and the result is a note, because SQLite does not speak
   every dialect.
 
@@ -33,12 +34,15 @@ import bisect
 import re
 import sqlite3
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 Finding = Tuple[str, int, str]
 
 CONFIG_DESTRUCTIVE = "pilot_assist_destructive_migrations"
 CONFIG_COMMAND = "migration_check_command"
+CONFIG_ENV = "migration_check_env"
+COMMAND_SECONDS = 660  # the command itself is given ten minutes
+MAX_MIGRATION_BYTES = 50_000_000
 SETTINGS = (".tf", ".tfvars", ".yaml", ".yml", ".env", ".json", ".toml", ".ini", ".cfg", ".conf", ".properties", ".sql", ".hcl")
 # Lock files, build output of package managers and examples: nobody wrote these lines for this project.
 NOT_SETTINGS = re.compile(
@@ -59,7 +63,9 @@ NOT_A_MIGRATION = re.compile(r"(?:^|/)(?:tests?|spec|fixtures?|testdata|queries|
 IS_TEST_DATA = re.compile(r"(?:^|/)(?:tests|__tests__|specs?|e2e|testdata|fixtures?)/|^test/|(?:^|/)src/test/|(?:_test|_spec|\.test|\.spec)\.\w+$", re.IGNORECASE)
 # The way back of a migration: its own file (001_x.down.sql, U1__x.sql), or a part of the file (def downgrade, exports.down).
 # Only as the last word of the name: 005_drop_down_options.sql drops something, and so does 006_drop_down.sql.
-DOWN_FILE = re.compile(r"(?:^|(?<!drop)[._\-])(?:down|downgrade|rollback|undo)\.\w+$|^U\d+(?:[._]\d+)*__", re.IGNORECASE)
+DOWN_FILE = re.compile(r"(?:^|\.)(?:down|downgrade|rollback|undo)\.\w+$|^U\d+(?:[._]\d+)*__", re.IGNORECASE)
+# 001_x_down.sql: no tool that only applies files knows this as a way back, so it counts as one only beside the migration it undoes.
+DOWN_ENDING = re.compile(r"(?<!drop)[_\-](?:down|downgrade|rollback|undo)(?=\.\w+$)", re.IGNORECASE)
 _PART = (
     r"^\s*(?:def\s+(?:self\.)?(?:%(words)s)\b|async\s+def\s+(?:%(words)s)\b|(?:module\.)?exports\.%(word)s\b|"
     r"(?:(?:export|default|public|protected|private|static|override|async|const|let|var)\s+)*(?:(?:function|void)\s+)?%(word)s\s*(?:\(|:|=)|"
@@ -124,6 +130,10 @@ KEEPS_THE_DATA = r"(?:NOT\s+NULL|DEFAULT|CONSTRAINT|INDEX|IDENTITY|EXPRESSION|FO
 SQL_DESTRUCTIVE = re.compile(
     r"\bDROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\b|\bTRUNCATE\b(?!\s*\()", re.IGNORECASE,
 )
+# SQL that is run from a text: PostgreSQL's EXECUTE '...', MySQL's PREPARE x FROM '...'.
+SQL_IN_A_TEXT = re.compile(
+    r"\b(?:EXECUTE\s+(?:IMMEDIATE\s+)?(?:format\s*\(\s*)?|PREPARE\s+\w+\s+FROM\s+)E?'[^']*\b(?:DROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)|TRUNCATE)\b",
+    re.IGNORECASE)
 ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
 DROPS_A_COLUMN = re.compile(r"\bDROP\s+(?!" + KEEPS_THE_DATA + r")", re.IGNORECASE)
 DROPPED_TABLE = re.compile(r"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?P<name>[\w.\"`\[\]]+)\s*$", re.IGNORECASE)
@@ -171,9 +181,14 @@ def is_migration(relative: str) -> bool:
     return bool(MIGRATION_PATH.search(relative) or MIGRATION_NAME.search(relative))
 
 
-def is_way_back(relative: str) -> bool:
+def is_way_back(relative: str, project_dir: Optional[Path] = None) -> bool:
     """The file that undoes a migration. Dropping what the migration made is its whole job."""
-    return bool(DOWN_FILE.search(Path(relative).name))
+    path = Path(relative)
+    if DOWN_FILE.search(path.name):
+        return True
+    if project_dir is None or not DOWN_ENDING.search(path.name):
+        return False
+    return any((Path(project_dir) / path.parent / DOWN_ENDING.sub(ending, path.name)).is_file() for ending in ("", "_up", "-up"))
 
 
 def _is_a_value(value: str) -> bool:
@@ -407,13 +422,15 @@ def _down_lines(lines: Dict[int, str]) -> set:
     not open or close it: what comes after (a helper, another step) is not part of it. In SQL only a marker ends it.
     """
     inside, found, indent, in_text = False, set(), 0, False
+    marked = False  # the first part that undoes it starts at a marker of the SQL tools
     for number in sorted(lines):
         line = lines[number]
         if DOWN_STARTS.match(line):
+            marked = marked if found else bool(DOWN_IS_A_MARKER.match(line))
             inside, indent, in_text = True, len(line) - len(line.lstrip()), False
         elif UP_STARTS.match(line):
             inside = False
-        elif inside and not in_text and line.strip() and not DOWN_IS_A_MARKER.match(lines[min(found)] if found else ""):
+        elif inside and not in_text and line.strip() and not marked:
             if len(line) - len(line.lstrip()) <= indent and not re.match(r"\s*(?:[)\]}{]|end\b)", line):
                 inside = False
         if inside:
@@ -444,9 +461,9 @@ def _loses_data(text: str, built_again: set) -> bool:
     return bool(altered and DROPS_A_COLUMN.search(text, altered.end()))
 
 
-def destructive(relative: str, added: Dict[int, str], lines: Dict[int, str]) -> List[Finding]:
+def destructive(relative: str, added: Dict[int, str], lines: Dict[int, str], project_dir: Optional[Path] = None) -> List[Finding]:
     """Changes on the added lines that throw data away. ``lines`` is the whole file, by line number."""
-    if not is_migration(relative) or is_way_back(relative):
+    if not is_migration(relative) or is_way_back(relative, project_dir):
         return []
     lines = lines or added
 
@@ -465,6 +482,9 @@ def destructive(relative: str, added: Dict[int, str], lines: Dict[int, str]) -> 
                 at = bisect.bisect_left(numbers, first)
                 if at < len(numbers) and numbers[at] <= last and first not in way_back and _loses_data(text, built_again):
                     found.setdefault(first, (relative, first, shown(text + ";")))
+        for number in numbers:
+            if SQL_IN_A_TEXT.search(added[number]) and number not in way_back and not SQL_COMMENT.match(added[number]):
+                found.setdefault(number, (relative, number, shown(added[number])))
         return [found[first] for first in sorted(found)]
     way_back = _down_lines(lines)
     return [
@@ -481,7 +501,7 @@ def try_on_sqlite(project_dir: Path, names: List[str]) -> Tuple[bool, str]:
     """Apply every .sql migration in the folders of these files, in name order, to an empty SQLite database held in memory."""
     folders = sorted({str(Path(name).parent) for name in names})
     scripts = sorted(path for folder in folders for path in (Path(project_dir) / folder).glob("*.sql"))
-    scripts = [path for path in scripts if not is_way_back(path.name)]
+    scripts = [path for path in scripts if not is_way_back(path.relative_to(project_dir).as_posix(), project_dir)]
     database = sqlite3.connect(":memory:")
     try:
         for path in scripts:
@@ -509,14 +529,18 @@ def migration_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
         if not run_is_going(project_dir):
             return [], []
         config = code_check._config(project_dir)
-        added = {name: lines for name, lines in code_check.added_lines(project_dir).items() if lines and is_migration(name)}
+        changed = {name: lines for name, lines in code_check.added_lines(project_dir).items() if is_migration(name)}
+        added = {name: lines for name, lines in changed.items() if lines}
+        blocking = [
+            f"migration not read: {name} is too large to be checked for lost data; split it"
+            for name in sorted(changed) if code_check.too_large(project_dir, name)
+        ]
         if not added:
-            return [], []
-        blocking: List[str] = []
+            return blocking, []
         notes: List[str] = []
         lost = [
             found for name, lines in sorted(added.items())
-            for found in destructive(name, lines, code_check._whole_file(project_dir, name))
+            for found in destructive(name, lines, code_check._whole_file(project_dir, name), project_dir)
         ]
         if lost and config.get(CONFIG_DESTRUCTIVE) is not True:
             listed = "; ".join(f"{name}:{number} {message}" for name, number, message in lost[:MAX_LISTED])
@@ -525,15 +549,25 @@ def migration_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
             notes.append(f'MIGRATIONS (non-blocking): {len(lost)} changes throw data away; allowed by "{CONFIG_DESTRUCTIVE}": true in gates.json')
         command = config.get(CONFIG_COMMAND)
         if command:
-            from gate.attest import _run_repo_command
+            import pilot_assist_exam_run as runner
 
-            result = _run_repo_command(command, project_dir, CONFIG_COMMAND)
-            if result.passed:
-                notes.append(f"MIGRATIONS (non-blocking): {result.name} applied the migrations to the scratch database")
+            named = config.get(CONFIG_ENV)
+            wrong = runner.settings_problem(named)
+            if wrong:
+                return blocking + [f"migration does not apply: {wrong} ({CONFIG_ENV} in gates.json)"], notes
+            try:
+                name, passed, detail = runner.ask_attest(
+                    project_dir, {"command": command, "key": CONFIG_COMMAND}, COMMAND_SECONDS, runner._environment(project_dir, named))
+            except runner.OutOfTime:
+                name, passed, detail = str(command), False, "it did not finish in time"
+            if passed:
+                notes.append(f"MIGRATIONS (non-blocking): {name} applied the migrations to the scratch database")
             else:
-                blocking.append(f"migration does not apply: {result.name} failed — {' '.join(result.detail.split())[:300]}")
+                missed = runner.what_was_held_back(named, f'"{CONFIG_ENV}" in gates.json')
+                blocking.append(
+                    f"migration does not apply: {name} failed — {' '.join(detail.split())[:300]}" + (f" ({missed})" if missed else ""))
         else:
-            plain = sorted(name for name in added if name.lower().endswith(".sql") and not is_way_back(name))
+            plain = sorted(name for name in added if name.lower().endswith(".sql") and not is_way_back(name, project_dir))
             if plain:
                 ok, detail = try_on_sqlite(project_dir, plain)
                 notes.append(

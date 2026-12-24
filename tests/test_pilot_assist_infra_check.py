@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -13,12 +14,22 @@ sys.path.insert(0, str(ROOT))
 
 import pilot_door  # noqa: E402
 import pilot_assist_code_check as code_check  # noqa: E402
+import pilot_assist_exam_run as runner  # noqa: E402
 import pilot_assist_infra_check as infra  # noqa: E402
 from gate import attest  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 from pilot_assist_record import close_run, start_run  # noqa: E402
 
 GIT = ("git", "-c", "user.name=Ana Torres", "-c", "user.email=ana.torres@example.com")
+
+
+@pytest.fixture(autouse=True)
+def nothing_of_this_machine(monkeypatch):
+    """Whoever runs the tests may have keys and database addresses set; the messages name what is held back."""
+    for name in runner.held_back():
+        monkeypatch.delenv(name)
+
+
 SECRET = "a password, key or token is written into this file"
 
 
@@ -290,7 +301,7 @@ class TestMigrations:
 
     @pytest.mark.parametrize("relative, source", [
         ("db/migrations/0001_create.down.sql", "DROP TABLE things;\n"),
-        ("db/migrations/0001_create_rollback.sql", "DROP TABLE things;\n"),
+        ("db/migrations/0001_create.rollback.sql", "DROP TABLE things;\n"),
         ("db/migrations/U1__create.sql", "DROP TABLE things;\n"),
         ("alembic/versions/a1_things.py", "def upgrade():\n    op.create_table('things')\n\n\ndef downgrade():\n    op.drop_table('things')\n"),
         ("migrations/20260101_things.js", "exports.up = (knex) => knex.schema.createTable('things');\nexports.down = (knex) => knex.schema.dropTable('things');\n"),
@@ -378,11 +389,11 @@ class TestMigrations:
         (project / "gates.json").write_text(json.dumps({"migration_check_command": "alembic upgrade head"}))
         seen = []
 
-        def fake(command, cwd, key):
-            seen.append((command, key))
-            return attest.CheckResult(name="alembic upgrade head", passed=False, detail="relation \"orders\" does not exist")
+        def fake(project_dir, ask, seconds, environment=None):
+            seen.append((ask["command"], ask["key"]))
+            return "alembic upgrade head", False, "relation \"orders\" does not exist"
 
-        monkeypatch.setattr(attest, "_run_repo_command", fake)
+        monkeypatch.setattr("pilot_assist_exam_run.ask_attest", fake)
 
         blocking, _notes = infra.migration_reasons(project)
 
@@ -475,7 +486,7 @@ class TestTestRunnersOfOtherProjects:
 
         assert ran == [command] and result.passed is False
 
-    @pytest.mark.parametrize("package", ['{"scripts": {"test": "vitest run"}}', '{"scripts": {"build": "vite build"}}', "{not json"])
+    @pytest.mark.parametrize("package", ['{"scripts": {"test": "vitest run"}}', "{not json"])
     def test_a_javascript_project_gets_the_command_it_always_got(self, tmp_path, monkeypatch, package):
         (tmp_path / "package.json").write_text(package)
         monkeypatch.setattr("shutil.which", lambda name: None)
@@ -575,3 +586,75 @@ class TestWhatABreakageMustNotGetPast:
         (php / "phpunit.xml").write_text("")
         (php / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
         assert attest._test_command_for(php) == ["vendor/bin/phpunit"]
+
+
+class TestThirdReview:
+    def _add(self, project, name, text):
+        path = project / "db" / "migrations" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    @pytest.mark.parametrize("name", ["010_drop_users_down.sql", "010_drop_users_undo.sql", "010_drop_users_rollback.sql"])
+    def test_a_name_that_only_ends_like_a_way_back_is_a_migration_like_any_other(self, project, name):
+        self._add(project, name, "DROP TABLE users;\n")
+
+        assert infra.migration_reasons(project)[0][0].startswith("migration loses data: 1 changes")
+
+    @pytest.mark.parametrize("name, up", [("010_users_down.sql", "010_users_up.sql"), ("010_users_down.sql", "010_users.sql"), ("010_users.down.sql", None)])
+    def test_the_way_back_of_a_migration_that_is_there_is_not(self, project, name, up):
+        self._add(project, name, "DROP TABLE users;\n")
+        if up:
+            self._add(project, up, "CREATE TABLE users (id int);\n")
+
+        assert infra.migration_reasons(project)[0] == []
+
+    def test_a_very_large_migration_is_read_like_any_other(self, project):
+        self._add(project, "011_load.sql", "INSERT INTO users (id, name) VALUES (1, 'Maria Garcia');\n" * 40_000 + "DROP TABLE users;\n")
+        started = time.monotonic()
+
+        blocking, _notes = infra.migration_reasons(project)
+
+        assert "011_load.sql:40001" in blocking[0]
+        assert time.monotonic() - started < 20
+
+    def test_one_too_large_even_for_that_blocks_instead_of_passing_unread(self, project, monkeypatch):
+        monkeypatch.setattr(infra, "MAX_MIGRATION_BYTES", 100)
+        self._add(project, "011_load.sql", "SELECT 1;\n" * 40)
+
+        blocking, _notes = infra.migration_reasons(project)
+
+        assert blocking == ["migration not read: db/migrations/011_load.sql is too large to be checked for lost data; split it"]
+
+    @pytest.mark.parametrize("sql, lost", [
+        ("DO $$ BEGIN EXECUTE 'DROP TABLE users'; END $$;", True), ("PREPARE s FROM 'DROP TABLE users';", True),
+        ("DO $$ BEGIN EXECUTE format('ALTER TABLE %I DROP COLUMN email', t); END $$;", True),
+        ("DO $$ BEGIN EXECUTE 'CREATE TABLE users (id int)'; END $$;", False), ("INSERT INTO notes VALUES ('never EXECUTE a DROP TABLE');", False),
+    ])
+    def test_sql_run_from_a_text_is_read_too(self, sql, lost):
+        assert bool(infra.destructive("db/migrations/012_x.sql", {1: sql}, {1: sql})) is lost
+
+    def test_a_long_way_back_is_read_at_once(self):
+        lines = dict(enumerate(["def downgrade():"] + ["    op.drop_table('x')"] * 40_000, start=1))
+        started = time.monotonic()
+
+        assert len(infra._down_lines(lines)) == 40_001
+        assert time.monotonic() - started < 1
+
+    def test_the_command_does_not_get_the_users_database_unless_gates_json_names_one(self, project, monkeypatch):
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        monkeypatch.setenv("DATABASE_URL", "postgres://shop:hunter2@db.example.com/shop")
+        self._add(project, "001_x.sql", "SELECT 1;\n")
+        tool = project / "node_modules" / ".bin" / "jest"  # a program of the project that gates.json may name
+        tool.parent.mkdir(parents=True)
+        tool.write_text('#!/bin/sh\necho "database: $DATABASE_URL" >&2\ntest -n "$DATABASE_URL"\n')
+        tool.chmod(0o755)
+        settings = {"migration_check_command": "node_modules/.bin/jest"}
+        (project / "gates.json").write_text(json.dumps(settings))
+
+        blocking, _notes = infra.migration_reasons(project)
+        (project / "gates.json").write_text(json.dumps({**settings, "migration_check_env": {"DATABASE_URL": "sqlite:///scratch.db"}}))
+        allowed, notes = infra.migration_reasons(project)
+
+        assert blocking[0].startswith("migration does not apply: node_modules/.bin/jest failed — database:")
+        assert "DATABASE_URL" in blocking[0].split("held back")[1] and "migration_check_env" in blocking[0] and "hunter2" not in blocking[0]
+        assert allowed == [] and "applied the migrations to the scratch database" in notes[0]

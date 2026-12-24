@@ -48,6 +48,8 @@ Give the author this brief and nothing from your own work on the feature, and no
 >
 > `run` is the command of one test. It is run in the project folder, without a shell (no pipes, no `&&`). `{exam}` stands for the folder your files are copied to, and `{python}` for the project's Python: `{python} -m pytest {exam}/test_checkout.py::test_paid_order_appears`, `go test {exam}/...`, `sh {exam}/checkout.sh`. The test passed when the command ends with exit code 0; what it prints last is shown to the builder when it fails, so make a failing test say what it expected and what it got. Every chosen workflow needs at least one test; add one for its main failure path where the requirements name one. `description` says what must be true at the end of the workflow.
 >
+> The tests do not get the user's own database addresses, passwords and keys. What the app needs to run is named beside `cases`, with a value for testing: `"env": {"DATABASE_URL": "sqlite:///exam.db"}`. Never a real database. `{"NAME": "$NAME"}` hands on the user's own value, and they are told.
+>
 > **The exam is checked for honesty by a script, and a dishonest one is thrown away:**
 >
 > - No part of the app replaced: no mock, patch, stub or spy.

@@ -63,9 +63,11 @@ CODE = PY + JS + JAVA + KOTLIN + SWIFT + RUST + CSHARP + RUBY + PHP + GO + (".c"
 NULL = "Handle the missing case before using the value"
 SECRET_NAME = r"(?:password|passwd|pwd|secret|api_?key|access_?key|token|private_?key)"
 SECRET = re.compile(
-    r"(?P<name>[\w.\-\"']*" + SECRET_NAME + r"[\w\"']*)\s*(?::\s*[\w\[\]<>?]+\s*)?(?:=|:|=>|:=)\s*(?P<quote>[\"'`])(?P<value>[^\"'`\s]{6,})(?P=quote)",
+    # The look back keeps a long word from being tried again from each of its letters, the look ahead finds the word in it once.
+    r"(?<![\w.\-\"'])(?=[\w.\-\"']*" + SECRET_NAME + r")(?P<name>[\w.\-\"']+)\s*(?::\s*[\w\[\]<>?]+\s*)?(?:=|:|=>|:=)\s*(?P<quote>[\"'`])(?P<value>[^\"'`\s]{6,})(?P=quote)",
     re.IGNORECASE,
 )
+IS_A_SECRET_NAME = re.compile(SECRET_NAME + r"[\w\"']*$", re.IGNORECASE)
 NOT_A_SECRET_NAME = re.compile(
     r"(name|header|field|param|url|uri|path|file|prefix|suffix|env|type|label|message|error|prompt|hint|regex|pattern|"
     r"key_?id|length|bytes|ttl|expiry|timeout|placeholder|selector|input|typ|kind|scheme|alg|algorithm|cookie|endpoint|"
@@ -90,6 +92,8 @@ PY_GET_THEN_USE = re.compile(r"(?P<owner>[\w.\]\)]*)\.get\(\s*(?P<key>[\"'][^\"'
 def _secret(line: str) -> bool:
     for found in SECRET.finditer(line):
         value = found.group("value")
+        if not IS_A_SECRET_NAME.search(found.group("name")):
+            continue
         if NOT_A_SECRET_NAME.search(found.group("name").strip("\"'")):
             continue
         if len(set(value)) <= 2 or value.startswith(("<", "${", "{", "$", "%")) or re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
@@ -102,8 +106,17 @@ def _secret(line: str) -> bool:
     return False
 
 
+# Go's Sprintf, Rust's format!, Java's String.format: here %s and {} put the value into the text, they are no placeholders.
+FORMATTED = re.compile(r"\bSprintf\(|\bformat!\(|\bString\.format\(|\.formatted\(")
+FORMAT_PLACE = re.compile(r"%[+#]?[sdvqx]|(?<!\{)\{[\w:?]*\}(?!\})")
+PLACEHOLDERS = re.compile(r"placeholders?\b", re.IGNORECASE)  # `IN (%s)` filled with ?, ?, ?
+
+
 def _sql_from_values(line: str) -> bool:
-    if not (SQL_TEXT.search(line) and VALUE_IN_TEXT.search(line)):
+    if not SQL_TEXT.search(line):
+        return False
+    formatted = FORMATTED.search(line) and FORMAT_PLACE.search(line) and not PLACEHOLDERS.search(line)
+    if not (formatted or VALUE_IN_TEXT.search(line)):
         return False
     return bool(SQL_WORDS_IN_CAPITALS.search(line) or SQL_SHAPE.search(line))
 
@@ -116,9 +129,9 @@ LIST_INDEX = re.compile(r"^(?:\d+|[ijkn]|idx|pos|position|\w*[iI]ndex|\w+\s*[-+]
 JAVA_GET_THEN_USE = re.compile(r"\.get\(\s*(?P<key>[\"\w.+\- ()]+?)\s*\)\s*\.(?!get\b)\w+\(")
 GO_ERROR_DROPPED = re.compile(r"^\s*\w+\s*,\s*_\s*:?=\s*.+\(.*\)\s*$")
 GO_TYPE_ASSERTION = re.compile(r"\.\(\s*[\w.*\[\]]+\s*\)\s*$")
+ORDINARY_RANDOM = r"(?:\brandom\.\w+\(|Math\.random\(|\bnew Random\(|\brand\(|\bmt_rand\(|math/rand|rand\.Intn\()"
 WEAK_RANDOM_SECRET = re.compile(
-    r"(?P<name>\w*(?:password|passwd|secret|token|api_?key|otp|nonce|salt)\w*)\s*(?::\s*\w+\s*)?:?=\s*.*"
-    r"(?:\brandom\.\w+\(|Math\.random\(|\bnew Random\(|\brand\(|\bmt_rand\(|math/rand|rand\.Intn\()",
+    r"(?<!\w)(?P<name>\w*(?:password|passwd|secret|token|api_?key|otp|nonce|salt)\w*)\s*(?::\s*\w+\s*)?:?=\s*.*" + ORDINARY_RANDOM,
     re.IGNORECASE,
 )
 A_COUNT = re.compile(r"^(?:num|n|count|max|min|len|total)_|_(?:count|length|len|size|limit)$", re.IGNORECASE)
@@ -140,11 +153,45 @@ def _java_get_then_use(line: str) -> bool:
     return any(not LIST_INDEX.match(found.group("key").strip()) for found in JAVA_GET_THEN_USE.finditer(line))
 
 
+# Calls whose second value says "was it there", not "what went wrong". Their names are also used by HTTP clients and stores.
+GO_WAS_IT_THERE = re.compile(
+    r"=\s*(?:os\.LookupEnv|strings\.Cut\w+|bytes\.Cut\w+|utf8\.Decode\w+|[\w.]*(?:cache|lru|map|seen|registry)\w*\.(?:Get|Load|LoadOrStore|LoadAndDelete|Peek|Lookup))"
+    r"\([^()]*\)\s*$", re.IGNORECASE)
+
+
 def _go_error_dropped(line: str) -> bool:
-    return bool(GO_ERROR_DROPPED.search(line)) and not GO_TYPE_ASSERTION.search(line)  # `v, _ := x.(string)` gives no error
+    if not GO_ERROR_DROPPED.search(line):
+        return False
+    return not GO_TYPE_ASSERTION.search(line) and not GO_WAS_IT_THERE.search(line)  # `v, _ := x.(string)` gives no error
+
+
+EVAL_CALL = re.compile(r"(?<![\w.])eval\s*\((?!\s*[\"'`][^\"'`]*[\"'`]\s*\))")
+EVAL_IS_NAMED = re.compile(r"\b(?:def|function|async|static|get|set)\s+$")
+EVAL_METHOD = re.compile(r"^\s*eval\s*\([^()]*\)\s*\{")
+
+
+def _eval_called(line: str) -> bool:
+    """eval() on a value; not a function or method of that name being written (`def eval(self):`)."""
+    return not EVAL_METHOD.match(line) and any(not EVAL_IS_NAMED.search(line[:found.start()]) for found in EVAL_CALL.finditer(line))
+
+
+UNWRAP = re.compile(r"\.unwrap\(\)")
+# A lock or a thread whose holder panicked, and a pattern written out in the code: the usual way, and nothing to handle.
+UNWRAP_IS_USUAL = re.compile(r"(?:\.(?:lock|read|write|join)\(\)|\bRegex::new\(\s*r?#*\"(?:[^\"\\]|\\.)*\"#*\s*\))$")
+
+
+def _unwrapped(line: str) -> bool:
+    return any(not UNWRAP_IS_USUAL.search(line[:found.start()]) for found in UNWRAP.finditer(line))
+
+
+def _kotlin_not_null(line: str) -> bool:
+    """`!!` in the code or in a `${...}` of a text, not the exclamation marks of a message."""
+    return any(not _in_quotes(line, found.start()) for found in re.finditer("!!", line)) or any("!!" in part for part in INTERPOLATED.findall(line))
 
 
 def _weak_random_secret(line: str) -> bool:
+    if not re.search(ORDINARY_RANDOM, line, re.IGNORECASE):  # most lines: nothing more to look at
+        return False
     return any(not A_COUNT.search(found.group("name")) for found in WEAK_RANDOM_SECRET.finditer(line))
 
 
@@ -182,6 +229,123 @@ IS_LITERAL = re.compile(r"\bis\s+(?:not\s+)?(?:[\"']|-?\d)")
 def _in_quotes(line: str, position: int) -> bool:
     before = re.sub(r"\\.", "", line[:position])
     return any(before.count(mark) % 2 for mark in ("\"", "'", "`"))
+
+
+RUST_RAW_TEXT = re.compile(r'\bb?r(#*)".*?"\1')
+RUST_LETTER = re.compile(r"b?'(?:[^'\\]|\\[^']+|\\')'")
+OPENS_A_REMARK = " \t(,;{"  # what stands before a /* that is one, and not part of a pattern such as /\/*$/
+
+
+def _read(line: str, relative: str, blank_texts: bool = False) -> Tuple[str, bool]:
+    """(the line with its remarks blanked, and its texts when asked; False when it ends inside a text).
+
+    Every letter stays where it is.
+    """
+    python, rust = relative.endswith(PY), relative.endswith(RUST)
+    hashes, slashes = relative.endswith(HASH_COMMENTS), not relative.endswith((".py", ".rb", ".sh"))
+    out, at, quote = list(line), 0, ""
+
+    def blank(start: int, end: int) -> None:
+        out[start:end] = " " * (end - start)
+
+    while at < len(line):
+        char = line[at]
+        if quote:
+            if char == "\\":
+                if blank_texts:
+                    blank(at, min(at + 2, len(line)))
+                at += 2
+                continue
+            if line.startswith(quote, at):
+                at, quote = at + len(quote), ""
+                continue
+            if blank_texts:
+                blank(at, at + 1)
+            at += 1
+            continue
+        if rust:
+            whole = RUST_RAW_TEXT.match(line, at) or RUST_LETTER.match(line, at)
+            if whole:
+                if blank_texts:
+                    blank(at, whole.end())
+                at = whole.end()
+                continue
+            if char == "'":  # a lifetime
+                at += 1
+                continue
+        if slashes and line.startswith("//", at) and not line[:at].endswith(":"):  # not the // of an address
+            blank(at, len(line))
+            break
+        if slashes and line.startswith("/*", at) and (at == 0 or line[at - 1] in OPENS_A_REMARK):
+            end = line.find("*/", at + 2)
+            blank(at, end + 2 if end >= 0 else len(line))
+            at = end + 2 if end >= 0 else len(line)
+            continue
+        if hashes and char == "#" and (python or at == 0 or line[at - 1].isspace()) and not line.startswith("#[", at):
+            blank(at, len(line))
+            break
+        if char in "\"'`":
+            quote = char * 3 if python and line.startswith(char * 3, at) else char
+            at += len(quote)
+            continue
+        at += 1
+    return "".join(out), not quote
+
+
+def code_part(line: str, relative: str) -> str:
+    """The line with its remarks blanked. A line that ends inside a text is read the simple way: from the first sign of a remark."""
+    read, whole = _read(line, relative)
+    if whole:
+        return read
+    remark = TRAILING_COMMENT["#" if relative.endswith((".py", ".rb", ".sh")) else "//"].search(line)
+    return line[:remark.start()] + " " * (len(line) - remark.start()) if remark else line
+
+
+def in_block_remarks(lines: List[str], relative: str) -> set:
+    """Numbers of the lines of a /* ... */ that starts its line and is closed on a later one."""
+    if relative.endswith((".py", ".rb", ".sh")):
+        return set()
+    inside: set = set()
+    texts = in_long_strings(lines, relative)
+    number = 1
+    while number <= len(lines):
+        opens = lines[number - 1].lstrip()
+        if number not in texts and opens.startswith("/*") and "*/" not in opens:
+            end = next((later for later in range(number + 1, len(lines) + 1) if "*/" in lines[later - 1]), 0)
+            if not end:
+                break
+            inside |= set(range(number, end + 1))
+            number = end
+        number += 1
+    return inside
+
+
+RUST_TEST = re.compile(r"^\s*#\[\s*(?:cfg\s*\(\s*(?:test\s*\)|(?:all|any)\s*\((?!.*\bnot\s*\(\s*test).*\btest\b)|(?:\w+::)*test\b)")
+
+
+def rust_test_lines(lines: List[str], relative: str) -> set:
+    """Numbers of the lines of a Rust file that only its tests use: what stands under #[cfg(test)] or #[test]."""
+    inside: set = set()
+    if not relative.endswith(RUST):
+        return inside
+    number = 1
+    while number <= len(lines):
+        if RUST_TEST.match(lines[number - 1]):
+            depth, opened = 0, False
+            while number <= len(lines):
+                inside.add(number)
+                for char in _read(lines[number - 1], relative, blank_texts=True)[0]:
+                    if char == "{":
+                        depth, opened = depth + 1, True
+                    elif char == "}":
+                        depth -= 1
+                    elif char == ";" and not depth:
+                        opened = True  # `mod tests;`, `use ...;`
+                if opened and depth <= 0:
+                    break
+                number += 1
+        number += 1
+    return inside
 
 
 def _is_with_a_literal(line: str) -> bool:
@@ -267,9 +431,9 @@ CHECKS: List[Check] = [
     (JS, re.compile(r"\b(?:localStorage|sessionStorage)\.getItem\([^()]*\)\s*\."), f"getItem() gives null when the key is not stored. {NULL}"),
     (JS, re.compile(r"\bJSON\.parse\(\s*(?:localStorage|sessionStorage)\.getItem\("), f"getItem() gives null when the key is not stored, and JSON.parse(null) gives null. {NULL}"),
     (TS, re.compile(r"[\w\)\]]!\s*(?:\.|\[)(?!=)"), f"`!` tells the compiler a value is never null without checking it. {NULL}"),
-    (KOTLIN, re.compile(r"!!"), f"`!!` crashes when the value is null. {NULL} (?., ?:, or a check)"),
+    (KOTLIN, _kotlin_not_null, f"`!!` crashes when the value is null. {NULL} (?., ?:, or a check)"),
     (SWIFT, re.compile(r"\btry!|\bas!|[\w\)\]]!\s*\.(?!=)"), f"a forced unwrap crashes when the value is nil. {NULL} (if let, guard let, ??)"),
-    (RUST, re.compile(r"\.unwrap\(\)"), f"unwrap() panics on None or Err. {NULL} (?, match, unwrap_or)"),
+    (RUST, _unwrapped, f"unwrap() panics on None or Err. {NULL} (?, match, unwrap_or)"),
     (JAVA, re.compile(r"\.(?:findFirst|findAny|findById|max|min|reduce)\((?:[^()]|\([^()]*\))*\)\s*\.get\(\)"),
      f"Optional.get() throws when nothing was found. {NULL} (orElse, orElseThrow with a message, ifPresent)"),
     (JAVA + KOTLIN, re.compile(r"\.orElse\(\s*null\s*\)\s*\."), f"orElse(null) gives null, and it is used at once. {NULL}"),
@@ -277,7 +441,8 @@ CHECKS: List[Check] = [
     (CSHARP, re.compile(r"\.(?:FirstOrDefault|SingleOrDefault|LastOrDefault|Find)\((?:[^()]|\([^()]*\))*\)\s*\.(?!\?)"),
      f"...OrDefault() gives null when nothing is found, and its result is used at once. {NULL} (or use ?.)"),
     (CSHARP, re.compile(r"[\w\)\]]!\s*\.(?!=)"), f"`!` tells the compiler a value is never null without checking it. {NULL}"),
-    (RUBY, re.compile(r"\.(?:find_by|find|detect|match)\b(?:\([^()]*\)|\s*\{[^{}]*\})\s*\.(?!nil\?|present\?|blank\?)\w"),
+    (RUBY, # (find(id) is Rails' and raises)
+     re.compile(r"\.(?:(?:find_by|detect|match)\b\([^()]*\)|(?:find|detect)\s*\{[^{}]*\})\s*\.(?!nil\?|present\?|blank\?)\w"),
      f"find/match gives nil when there is no hit, and its result is used at once. {NULL} (or use &.)"),
     (PHP, re.compile(r"->(?:find|first|fetch)\((?:[^()]|\([^()]*\))*\)\s*->"), f"find()/first() gives null when nothing is found, and its result is used at once. {NULL}"),
     (GO, _go_error_dropped, "the error this call returns is thrown away, so the value may be empty or nil. Check the error"),
@@ -293,7 +458,7 @@ CHECKS: List[Check] = [
     (None, _secret, "a password, key or token is written into the code. Read it from the environment or a secrets store"),
     (None, re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY"), "a private key is written into the code. Keep it outside the project and read it at run time"),
     (None, _sql_from_values, "SQL built by putting values into the text lets a value change the query. Use placeholders and pass the values apart"),
-    (PY + JS + PHP + RUBY, re.compile(r"(?<![\w.])eval\s*\((?!\s*[\"'`][^\"'`]*[\"'`]\s*\))"), "eval() runs whatever text it is given. Parse the value instead"),
+    (PY + JS + PHP + RUBY, _eval_called, "eval() runs whatever text it is given. Parse the value instead"),
     (JS, re.compile(r"\bnew\s+Function\s*\("), "new Function() runs whatever text it is given. Use a lookup table or a parser"),
     (PY, re.compile(r"\bshell\s*=\s*True\b"), "shell=True lets a value in the command run other commands. Pass the command as a list and drop shell=True"),
     (PY, re.compile(r"\bos\.(?:system|popen)\((?!\s*[\"'][^\"']*[\"']\s*\))"), "os.system() with a command built from a value lets that value run commands. Use subprocess.run([...]) with a list"),
@@ -301,6 +466,13 @@ CHECKS: List[Check] = [
     (PHP, re.compile(r"\b(?:shell_exec|exec|system|passthru|popen)\(\s*[^)]*\$\w"), "a shell command built from a value lets that value run commands. Use escapeshellarg() on every value, or avoid the shell"),
     (RUBY, re.compile(r"`[^`]*#\{[^`]*`|\b(?:system|exec)\(\s*\"[^\"]*#\{"), "a shell command built from a value lets that value run commands. Pass the arguments as a list"),
     (GO, re.compile(r"exec\.Command\(\s*\"(?:sh|bash|cmd)\"\s*,\s*\"(?:-c|/c)\"\s*,\s*(?!\"[^\"]*\"\s*\))"), "a shell command built from a value lets that value run commands. Call the program directly with its arguments"),
+    (JAVA + KOTLIN, re.compile(
+        r"\b(?:getRuntime\(\)|rt|runtime)\.exec\(\s*(?:\"[^\"]*\"\s*\+|\w+\s*\+\s*\")|\"(?:/bin/)?(?:sh|bash|cmd)(?:\.exe)?\"\s*,\s*\"(?:-c|/c)\"\s*,\s*(?!\"[^\"]*\"\s*[,)}])"),
+     "a shell command built from a value lets that value run commands. Pass the program and each argument apart to ProcessBuilder"),
+    (RUST, re.compile(
+        r"Command::new\(\s*\"(?:/bin/)?(?:sh|bash|cmd)\"\s*\)\s*(?:\.arg\(\s*\"(?:-c|/C)\"\s*\)\s*\.arg\(\s*(?!r?#*\"[^\"]*\"#*\s*\))|"
+        r"\.args\(\s*&?\[\s*\"(?:-c|/C)\"\s*,\s*(?!r?#*\"[^\"]*\"#*\s*\]))"),
+     "a shell command built from a value lets that value run commands. Call the program directly with its arguments"),
     (PY, re.compile(r"\b(?:pickle|cPickle|marshal|shelve)\.(?:loads?|open)\("), "this runs code hidden in the data it loads. Use json, or load only data this program wrote and signed"),
     (PY, re.compile(r"\byaml\.load\((?!.*(?:Loader\s*=\s*(?:yaml\.)?(?:Safe|CSafe)Loader))"), "yaml.load() without a safe loader runs code hidden in the file. Use yaml.safe_load()"),
     (PHP, re.compile(r"\bunserialize\(\s*\$"), "unserialize() on a value runs code hidden in it. Use json_decode()"),
@@ -371,10 +543,21 @@ def _lines(text: str) -> List[str]:
     return [line[:-1] if line.endswith("\r") else line for line in lines]
 
 
+def too_large(project_dir: Path, relative: str) -> bool:
+    """True when this file is not read whole. A migration may be large and is read all the same: what it drops is gone."""
+    import pilot_assist_infra_check as infra
+
+    try:
+        size = (Path(project_dir) / relative).stat().st_size
+    except OSError:
+        return False
+    return size > (infra.MAX_MIGRATION_BYTES if infra.is_migration(relative) else MAX_FILE_BYTES)
+
+
 def _whole_file(project_dir: Path, relative: str) -> Dict[int, str]:
     path = project_dir / relative
     try:
-        if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+        if not path.is_file() or too_large(project_dir, relative):
             return {}
         return dict(enumerate(_lines(path.read_bytes().decode("utf-8", errors="replace")), start=1))
     except OSError:
@@ -449,7 +632,7 @@ def check_line(relative: str, line: str, text_only: bool = False) -> List[str]:
     if relative.endswith(HASH_COMMENTS) and HASH_COMMENT_LINE.match(line):
         return []
     # A remark after the code is not code: `LIMIT = 30  # a function longer than this is "long"`.
-    line = TRAILING_COMMENT["#" if relative.endswith((".py", ".rb", ".sh")) else "//"].sub("", line)
+    line = code_part(line, relative).rstrip()
     found: List[str] = []
     for endings, test, message in CHECKS:
         if endings is not None and not relative.endswith(endings):
@@ -478,8 +661,11 @@ def check_project(project_dir: Path) -> Tuple[List[Finding], int]:
         if not _is_source(relative) or not lines:
             continue
         checked += 1
-        text_lines = in_long_strings(list(_whole_file(Path(project_dir), relative).values()), relative)
+        whole = list(_whole_file(Path(project_dir), relative).values())
+        text_lines, own_tests = in_long_strings(whole, relative), rust_test_lines(whole, relative)
         for number, text in sorted(lines.items()):
+            if number in own_tests:
+                continue
             findings += [(relative, number, message) for message in check_line(relative, text, text_only=number in text_lines)]
     return findings, checked
 
@@ -507,6 +693,10 @@ def precommit_reasons(project_dir: Path) -> Tuple[List[str], List[str]]:
         return [], [f'CODE CHECK (non-blocking): switched off for this project ("{CONFIG_SWITCH}": false in gates.json)']
     findings, checked = check_project(project_dir)
     notes = [f"CODE CHECK (non-blocking): the added lines of {checked} source and settings files were checked for common errors and security flaws"]
+    unread = [name for name in _untracked(project_dir) if _is_source(name) and too_large(project_dir, name)]
+    if unread:
+        notes.append(
+            f"CODE CHECK (non-blocking): NOT CHECKED, tell the user: larger than {MAX_FILE_BYTES // 1_000_000} MB: {', '.join(unread[:MAX_LISTED])}")
     if not findings:
         return [], notes
     listed = "; ".join(f"{name}:{line} {text}" for name, line, text in findings[:MAX_LISTED])

@@ -738,3 +738,61 @@ class TestTheStatusFunctionShowsTheComparison:
         }
         assert sorted(result["requirements"]["with_a_test"]) == ["REQ-1", "REQ-2"]
         assert result["requirements"]["taken_off_the_list"] == {} and result["requirements"]["problem"] == ""
+
+
+def _carried(project, name, body, *identifiers):
+    (project / name).parent.mkdir(parents=True, exist_ok=True)
+    (project / name).write_text(body)
+    return find_tests(project, list(identifiers) or ["REQ-1"])
+
+
+class TestATagOutsideATestOrAtASkippedOneCoversNothing:
+    """Found in review: outside Python any comment after the first test counted, and so did a skipped test."""
+
+    @pytest.mark.parametrize("name, body", [
+        ("web/cart.test.js", "it('adds', () => {\n  expect(1).toBe(1);\n});\n\n// TODO REQ-1 still to be tested\n"),
+        ("web/cart.test.js", "describe('cart', () => {\n  it('adds', () => {\n    expect(1).toBe(1);\n  });\n\n  // REQ-1 not yet\n});\n"),
+        ("web/cart.test.js", "it('adds', () => expect('(').toBe('('));\n// REQ-1 not yet\nconst x = 1;\n"),
+        ("pkg/cart_test.go", "package cart\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1) != 2 {\n\t\tt.Fatal(\"}\")\n\t}\n}\n\n// REQ-1 not yet\n"),
+        ("src/test/java/CartTest.java", "class CartTest {\n    @Test\n    void adds() {\n        assertEquals(2, add(1));\n    }\n\n    // REQ-1 not yet\n}\n"),
+        ("tests/cart_test.rs", "#[test]\nfn adds() {\n    assert_eq!(add(1), 2);\n}\n\n// REQ-1 not yet\n"),
+        ("spec/cart_spec.rb", "describe 'cart' do\n  it 'adds' do\n    expect(add(1)).to eq 2\n  end\n\n  # REQ-1 not yet\nend\n"),
+        ("web/cart.test.js", "test.beforeEach(() => {\n  // REQ-1\n  open();\n});\n"),
+    ])
+    def test_a_comment_after_the_test_has_ended(self, project, name, body):
+        assert _carried(project, name, body) == {"REQ-1": []}
+
+    @pytest.mark.parametrize("name, body", [
+        ("web/cart.test.js", "it.skip('REQ-1 adds', () => {\n  expect(1).toBe(1);\n});\n"),
+        ("web/cart.test.js", "// REQ-1\ntest.skip('adds', () => {\n  expect(1).toBe(1);\n});\n"),
+        ("web/cart.test.js", "it('one', () => {});\nxit('REQ-1 adds', () => {\n  expect(1).toBe(1);\n});\n"),
+        ("web/cart.test.js", "it.todo('REQ-1 adds');\n"),
+        ("web/cart.test.js", "describe.skip('cart', () => {\n  it('REQ-1 adds', () => {\n    expect(1).toBe(1);\n  });\n});\n"),
+        ("pkg/cart_test.go", "package cart\n\n// REQ-1\nfunc TestAdd(t *testing.T) {\n\tt.Skip(\"later\")\n}\n"),
+        ("src/test/java/CartTest.java", "class CartTest {\n    @Disabled(\"later\")\n    @Test\n    void adds() {\n        // REQ-1\n    }\n}\n"),
+        ("src/test/java/CartTest.java", "class CartTest {\n    // REQ-1\n    @Test\n    @Disabled\n    void adds() {\n    }\n}\n"),
+        ("tests/cart_test.rs", "#[test]\n#[ignore]\nfn adds() {\n    // REQ-1\n    assert_eq!(add(1), 2);\n}\n"),
+        ("CartTests.cs", "class CartTests {\n    [Fact(Skip = \"later\")]\n    public void Adds()\n    {\n        // REQ-1\n    }\n}\n"),
+        ("tests/test_cart.py", "import pytest\n\n\n@pytest.mark.skip(reason='later')\ndef test_adds():\n    # REQ-1\n    assert 1\n"),
+        ("tests/test_cart.py", "import pytest\n\n\n# REQ-1\n@pytest.mark.skip\ndef test_adds():\n    assert 1\n"),
+        ("tests/test_cart.py", "import unittest\n\n\n@unittest.skip('later')\nclass TestCart(unittest.TestCase):\n    def test_adds(self):\n        # REQ-1\n        assert 1\n"),
+        ("tests/test_cart.py", "import pytest\n\n\ndef test_adds():\n    # REQ-1\n    pytest.skip('later')\n"),
+        ("tests/test_cart.py", "import pytest\n\npytestmark = pytest.mark.skip(reason='later')\n\n\ndef test_adds():\n    # REQ-1\n    assert 1\n"),
+    ])
+    def test_a_skipped_test(self, project, name, body):
+        assert _carried(project, name, body) == {"REQ-1": []}
+
+    @pytest.mark.parametrize("name, body", [
+        ("web/cart.test.js", "it('adds', () => {\n  const text = `\nREADY {\n`;\n  // REQ-1\n  expect(text.replace(/[({]/g, '')).toBeTruthy();\n});\n"),
+        ("web/cart.test.js", "test('adds', async () => {\nawait test.step('open', async () => {\nopen();\n});\n// REQ-1\nexpect(1).toBe(1);\n});\n"),
+        ("web/cart.test.js", "it.each`\n  a | b\n  ${1} | ${2}\n`('adds $a', ({ a, b }) => {\n  // REQ-1\n  expect(a).toBeLessThan(b);\n});\n"),
+        ("web/cart.test.tsx", "it('greets', () => {\n  render(<p>Don't go ({name})</p>);\n  // REQ-1\n  expect(1).toBe(1);\n});\n"),
+        ("CartTests.cs", "class CartTests {\n    [Fact]\n    public void Adds()\n    {\n        var open = '{';\n        // REQ-1\n    }\n}\n"),
+        ("src/test/kotlin/CartTest.kt", "class CartTest {\n    @Test\n    fun adds() = runTest {\n        // REQ-1\n        check(true)\n    }\n}\n"),
+        ("tests/cart_test.rs", "#[tokio::test]\nasync fn adds<'a>() {\n    let open = '{';\n    // REQ-1\n    assert!(true);\n}\n"),
+        ("spec/cart_spec.rb", "describe 'cart' do\n  it 'adds' do\n    [1].each do |n|\n      add(n)\n    end\n    # REQ-1\n    expect(1).to eq 1\n  end\nend\n"),
+        ("tests/CartTest.php", "<?php\nclass CartTest extends TestCase {\n    public function testAdds(): void\n    {\n        // it's REQ-1\n        $this->assertTrue(true);\n    }\n}\n"),
+        ("tests/test_cart.py", "import pytest\n\n\n@pytest.mark.skipif(False, reason='never')\ndef test_adds():\n    # REQ-1\n    assert 1\n"),
+    ])
+    def test_a_tag_inside_a_test_that_runs_still_counts(self, project, name, body):
+        assert _carried(project, name, body)["REQ-1"]

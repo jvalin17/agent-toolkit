@@ -39,7 +39,7 @@ class TestPointerRoleContext:
         pointer = load_role_context(["backend", "security", "qa", "architect"], roles_dir=ROLES, depth="pointer")
         compact = load_role_context(["backend", "security", "qa", "architect"], roles_dir=ROLES)
 
-        assert len(pointer) < 800
+        assert len(pointer.replace(str(ROLES), "roles")) < 500  # the length of the path to this checkout does not count
         assert len(compact) > 5 * len(pointer)
 
     def test_it_says_the_checklists_are_not_optional(self):

@@ -7,7 +7,8 @@ remember to write it.
 
 It is never part of a commit (``.git/info/exclude``, which changes no file of
 the project). A HANDOFF.md the toolkit did not write is left alone: the
-handoff then goes to ``pilot-assist-logs/HANDOFF.md``.
+handoff then goes to ``pilot-assist-logs/HANDOFF.md``, and when that one is
+not the toolkit's either, to ``pilot-assist-logs/HANDOFF.pilot-assist.md``.
 
 Bookkeeping: nothing here raises into a hook.
 
@@ -24,6 +25,7 @@ import pilot_assist_record as work_record
 
 NAME = "HANDOFF.md"
 ELSEWHERE = Path("pilot-assist-logs") / NAME
+THIRD_CHOICE = Path("pilot-assist-logs") / "HANDOFF.pilot-assist.md"  # when both of the others are the user's own
 MARKER = "<!-- Written by the toolkit after every step of a /pilot-assist run. Do not edit: it is written again. -->"
 # What the toolkit writes into HANDOFF.md at other times: the session limit, and agent-toolkit-continue when it starts.
 OURS = (MARKER, "This handoff was written automatically by the session_monitor hook.", "Session 1 — starting.")
@@ -44,7 +46,7 @@ def _is_ours(path: Path) -> bool:
 
 def where(project_dir: Path) -> Path:
     """The handoff's place, from the project folder."""
-    return Path(NAME) if _is_ours(Path(project_dir) / NAME) else ELSEWHERE
+    return next((one for one in (Path(NAME), ELSEWHERE) if _is_ours(Path(project_dir) / one)), THIRD_CHOICE)
 
 
 def _keep_out_of_git(project_dir: Path) -> None:
@@ -71,6 +73,7 @@ def _bullets(rows: List[str]) -> List[str]:
 
 
 def compose(project_dir: Path, session: int = 1, stop_reason: str = "") -> str:
+    import pilot_assist_slabs as slabs
     from pilot_assist_state import UNPROVEN, checked_state, current_step
 
     state = checked_state(project_dir) or {}
@@ -120,6 +123,13 @@ def compose(project_dir: Path, session: int = 1, stop_reason: str = "") -> str:
     if edited:
         more = f" and {len(edited) - MAX_LISTED} more" if len(edited) > MAX_LISTED else ""
         lines.append(f"Not committed yet: {', '.join(edited[:MAX_LISTED])}{more}")
+    if (Path(project_dir) / slabs.WORKTREES_RELATIVE).is_dir() and run.get("status") == work_record.STATUS_CLOSED:
+        never = slabs.never_brought_in(Path(project_dir))
+        if never:
+            lines.append(
+                f"Never brought in: {', '.join(never)}. The work is still in {slabs.WORKTREES_RELATIVE.as_posix()}/ on the branches "
+                f"{slabs.BRANCH_PREFIX}<name>; bring it in or delete it yourself."
+            )
     suites = [entry for entry in events if entry["event"] == "suite"]
     if suites:
         lines.append(f"Tests at the last precommit: {'passed' if suites[-1].get('passed') else 'failed'}")
@@ -153,6 +163,8 @@ def update(project_dir: Path, stop_reason: str = "", new_session: bool = False) 
             return None
         relative = where(project_dir)
         path = project_dir / relative
+        if not _is_ours(path):
+            return None  # every place is taken by a file of the user's
         is_new = not path.is_file()
         if is_new and finished(project_dir):
             return None  # the user deleted it when the work was done
@@ -175,8 +187,8 @@ def update(project_dir: Path, stop_reason: str = "", new_session: bool = False) 
         if text != before:
             if is_new or MARKER not in before:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                if relative == ELSEWHERE:
-                    work_record.keep_out_of_git(path.parent)
+                if relative != Path(NAME):
+                    work_record.keep_out_of_git(path.parent, ("*",) if relative == ELSEWHERE else (path.name,))
                 else:
                     _keep_out_of_git(project_dir)
             path.write_text(text, encoding="utf-8")

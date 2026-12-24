@@ -516,3 +516,136 @@ def test_more_ways_to_run_tests(command, expected):
 def test_the_ways_other_tools_write_the_command(prompt, task):
     """Codex calls a skill with $name, Grok puts where it is from in front; any tool can refuse a slash command it does not know."""
     assert invoked_task(prompt) == task
+
+
+def _write_plan(project, task=TASK, status="running"):
+    path = state_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"task": task, "status": status, "steps": [
+        {"name": "requirements", "status": "done"}, {"name": "implementation", "status": "pending"}]}))
+
+
+def _type(project, text):
+    return run_route_to_skill(_prompt(text), project)[1]
+
+
+class TestStopSticks:
+    """Found in review: the agent's plan still said `running`, so the next edit opened the run again."""
+
+    def test_an_edit_after_stop_opens_nothing_until_the_user_types_the_command(self, project):
+        _type(project, f"/pilot-assist {TASK}")
+        _write_plan(project)
+        _type(project, "/pilot-assist stop")
+
+        assert not record_edit(project, str(project / "src" / "invoices.py"))
+        assert not run_is_open(project) and not run_is_going(project)
+        assert "PILOT-ASSIST ACTIVE" not in _type(project, "what is left to do in this project?")
+
+        assert "PILOT-ASSIST ACTIVE" in _type(project, "/pilot-assist")
+        assert run_is_open(project) and record_edit(project, str(project / "src" / "invoices.py"))
+
+    def test_a_run_no_hook_saw_start_can_be_stopped_too(self, project):
+        _write_plan(project)
+
+        _type(project, "/pilot-assist stop")
+
+        assert not record_edit(project, str(project / "src" / "invoices.py")) and not run_is_going(project)
+
+
+class TestAnotherTaskWhileOneIsUnfinished:
+    """SKILL.md Step 0: the user is asked first. Found in review: the first run was closed before the question."""
+
+    def _two_tasks(self, project):
+        _type(project, f"/pilot-assist {TASK}")
+        _write_plan(project)
+        work_record.record_skill(project, "requirements")
+        return _type(project, "/pilot-assist add an Excel export")
+
+    def test_the_first_run_stays_and_the_agent_is_told_to_ask(self, project):
+        told = self._two_tasks(project)
+
+        assert TASK in told and "add an Excel export" in told and "`/pilot-assist new`" in told
+        assert summary(project)["run"] == {**summary(project)["run"], "task": TASK, "status": "open"}
+        assert _events(project) == ["run_started", "skill"]
+
+    @pytest.mark.parametrize("answer", ["/pilot-assist new", "new", "Start the new one.", "/pilot-assist add an Excel export"])
+    def test_the_answer_new_starts_the_second_task(self, project, answer):
+        self._two_tasks(project)
+
+        told = _type(project, answer)
+
+        assert "add an Excel export" in told
+        assert summary(project)["run"]["task"] == "add an Excel export" and read_record(project)[0]["run"] == 2
+
+    @pytest.mark.parametrize("answer", ["/pilot-assist", "first", "finish the first one", "/pilot-assist resume"])
+    def test_the_answer_first_goes_on_with_the_first(self, project, answer):
+        self._two_tasks(project)
+        _type(project, answer)
+        _type(project, "new")  # the question is over: this word no longer switches
+
+        assert summary(project)["run"]["task"] == TASK and read_record(project)[0]["run"] == 1
+
+    def test_the_command_still_starts_the_new_one_after_other_talk(self, project):
+        self._two_tasks(project)
+        _type(project, "how far is the first one?")
+        _type(project, "/pilot-assist new")
+
+        assert summary(project)["run"]["task"] == "add an Excel export"
+
+    def test_new_with_nothing_waiting_is_the_command_alone(self, project):
+        _type(project, f"/pilot-assist {TASK}")
+        _type(project, "/pilot-assist new")
+
+        assert summary(project)["run"]["task"] == TASK
+
+    def test_when_nobody_is_there_to_answer_the_task_that_was_typed_is_started(self, project, monkeypatch):
+        monkeypatch.setenv("AGENT_TOOLKIT_UNATTENDED", "1")
+        self._two_tasks(project)
+
+        assert summary(project)["run"]["task"] == "add an Excel export"
+
+
+class TestTheRunFile:
+    def test_it_is_replaced_in_one_step(self, project, monkeypatch):
+        start_run(project, TASK, "prompt")
+        seen = []
+        replace = os.replace
+        monkeypatch.setattr(os, "replace", lambda old, new: (seen.append(json.loads(Path(old).read_text())["status"]), replace(old, new)))
+
+        close_run(project, "done")
+
+        assert seen == ["closed"] and [path.name for path in (project / RUN_RELATIVE).parent.glob("run*")] == ["run.json"]
+
+    @pytest.mark.parametrize("content", ["", '{"status": "op', "[]"])
+    def test_one_that_cannot_be_read_does_not_make_the_plan_open_a_new_run(self, project, content):
+        start_run(project, TASK, "prompt")
+        record_edit(project, str(project / "src" / "invoices.py"))
+        _write_plan(project)
+        (project / RUN_RELATIVE).write_text(content)
+
+        assert not record_edit(project, str(project / "src" / "totals.py"))
+
+        assert _events(project) == ["run_started", "edit"] and not (project / PREVIOUS_RECORD_RELATIVE).exists()
+        assert run_is_going(project)  # by the plan: the checks stay
+
+        start_run(project, "a second task", "prompt")  # the user's own word still starts one, numbered on
+        assert read_record(project)[0]["run"] == 2
+
+
+class TestOnlyTheProjectsFilesAreRecorded:
+    def test_a_file_outside_the_project_is_no_work_on_it(self, project, tmp_path):
+        start_run(project, TASK, "prompt")
+
+        assert not record_edit(project, str(tmp_path / "notes.txt")) and not record_edit(project, "/etc/hosts")
+        assert _events(project) == ["run_started"]
+
+
+class TestAStatusThatIsNotAWord:
+    def test_no_hook_crashes_on_it(self, project):
+        start_run(project, TASK, "prompt")
+        _write_plan(project, status=["running"])
+
+        assert _type(project, "/pilot-assist") is not None and _type(project, "what is next?") is not None
+        import pilot_door
+        assert pilot_door.resume(project) == "" and pilot_door.skill_ran(project, "verify", {}) == ""
+        assert pilot_door.work_done(project, "Edit", str(project / "src" / "invoices.py"), "") == ""

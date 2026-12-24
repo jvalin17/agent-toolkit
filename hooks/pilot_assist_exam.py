@@ -172,6 +172,10 @@ INTERPRETER = re.compile(
 INLINE_CODE = re.compile(r"^(?:-[A-Za-z]*[cep]|--eval(?:=.*)?|--print(?:=.*)?|--command(?:=.*)?|/c|-[Cc]ommand)$")
 
 
+# Options that take the next word as their value: what follows them is not yet the thing that is run.
+TAKES_A_VALUE = frozenset({"-W", "-X", "-r", "--require", "--import", "--loader", "-I", "-o", "+o", "--rcfile", "--init-file"})
+
+
 def _command_problem(run: str, files: Dict[str, bytes]) -> str:
     """Why this command cannot be the command of a case, or ""."""
     try:
@@ -186,11 +190,15 @@ def _command_problem(run: str, files: Dict[str, bytes]) -> str:
         program = INTERPRETER.match(Path(word).name.lower())
         if not program and word != runner.PYTHON_PLACE:
             continue
-        for option in words[index + 1:]:
+        rest, at = words[index + 1:], -1
+        while at + 1 < len(rest):
+            at += 1
+            option = rest[at]
             if not option.startswith(("-", "/c")) or option == "-m":
                 break  # the first thing that is not an option of the interpreter is what it runs
             if INLINE_CODE.match(option) or (program and program.group(1) == "php" and option == "-r"):
                 return "its command carries its own code (-c, -e); put the test in a file of the exam and run that file"
+            at += option in TAKES_A_VALUE
     for name in named:
         if ".." in Path(name).parts:
             return f"its command names {runner.EXAM_PLACE}/{name}, which points outside the exam"
@@ -239,6 +247,9 @@ def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Option
     if plan is None:
         return None, problems
     problems += _check_cases(plan, files, workflows)
+    settings = runner.settings_problem(plan.get("env"))
+    if settings:
+        problems.append(settings)
     examined = {case.get("workflow") for case in plan["cases"] if isinstance(case, dict) and isinstance(case.get("workflow"), str)}
     for key in sorted(set(workflows) - examined):
         problems.append(f"no test for workflow {key} ({workflows[key]})")
@@ -246,7 +257,7 @@ def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Option
     if problems:
         return None, problems
     cases = [{key: (str(case[key]).strip() if key == "run" else _clip(case[key])) for key in CASE_KEYS} for case in plan["cases"]]
-    return {"feature": _clip(plan.get("feature") or ""), "files": files, "cases": cases}, []
+    return {"feature": _clip(plan.get("feature") or ""), "files": files, "cases": cases, "env": plan.get("env") or {}}, []
 
 
 def draft_waiting(project_dir: Path) -> bool:
@@ -320,6 +331,12 @@ def check(
     elif empty:
         blocking = ["exam proves nothing: " + "; ".join(empty)]
     notes = [f"EXAM (non-blocking): {len(workflows) - len(failed)} of {len(workflows)} workflows passed; report: {report}"]
+    handed_on = runner.named_settings(exam.get("env"))[1]
+    if handed_on:
+        notes.append(f"EXAM (non-blocking): tell the user: the exam was given {', '.join(handed_on)} from their own settings")
+    missed = runner.what_was_held_back(exam.get("env"), f'"env" in {PLAN_NAME}') if failed else ""
+    if missed:
+        notes.append(f"EXAM (non-blocking): {missed}")
     return {"blocking": blocking, "notes": notes + [f"EXAM (non-blocking): {line}" for line in checks], "report": report}
 
 

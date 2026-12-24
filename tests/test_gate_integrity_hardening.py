@@ -713,3 +713,103 @@ class TestMoreNormalGitWork:
         (project / "tests" / "test_refunds.py").unlink()
 
         assert [(f["code"], f["where"]) for f in detect(project)] == [("test-file-deleted", "tests/test_refunds.py")]
+
+
+class TestTheCommitGateWhenTheCheckCrashes:
+    @pytest.fixture
+    def crashing(self, tmp_path, monkeypatch):
+        def crash(*_args, **_kwargs):
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(gate_integrity_checks, "deliver", crash)
+        return _project(tmp_path)
+
+    def test_during_a_run_the_commit_is_held_and_the_user_is_told(self, crashing):
+        record_baseline(crashing)
+
+        _exit_code, message = run_gate(COMMIT_EVENT, crashing)
+
+        assert '"decision": "block"' in message and "integrity check could not run" in message
+
+    def test_a_run_that_is_only_claimed_holds_it_too(self, crashing):
+        _set_run_state(crashing, "running")
+
+        assert "integrity check could not run" in run_gate(COMMIT_EVENT, crashing)[1]
+
+    def test_with_no_run_the_crash_holds_nothing(self, crashing):
+        assert "integrity check" not in run_gate(COMMIT_EVENT, crashing)[1]
+
+
+def test_a_file_that_was_open_when_the_run_began_is_reported_once_the_shell_changes_it(tmp_path):
+    project = _project(tmp_path)
+    _change_through_the_shell(project, "    return 1\n")
+    record_baseline(project)
+    assert detect(project) == []
+
+    _change_through_the_shell(project, "    return 2\n")
+
+    assert [(f["code"], f["where"]) for f in detect(project)] == [("file-changed-outside-hooks", "src/refunds.py")]
+
+
+def test_once_the_run_is_over_nothing_is_reported(tmp_path):
+    project = _project(tmp_path)
+    record_baseline(project)
+    gate_integrity.close_baseline(project)
+
+    _change_through_the_shell(project)
+
+    assert detect(project) == []
+
+
+class TestPlansAcceptedByAPrecommit:
+    """A green precommit removes the plans. They count until the commit, for the files they were accepted with."""
+
+    PLAN = {
+        "feature": "refunds", "edge_cases": [], "created_at": "2026-12-24",
+        "cases": [{"id": "TC1", "description": "a refund is rounded", "test_file": "tests/test_refunds.py", "test_name": "test_rounded"}],
+    }
+
+    def _precommit(self, project, monkeypatch):
+        scratch = project / ".scratch" / "precommit_refunds"
+        scratch.mkdir(parents=True, exist_ok=True)
+        (scratch / "findings.json").write_text(json.dumps(PRECOMMIT_FINDINGS))
+        monkeypatch.chdir(project)
+        with patch.object(fc, "detect_and_run_tests", return_value=CheckResult("tests", True, "ok")), patch.object(
+            fc, "detect_and_run_lint", return_value=CheckResult("lint", True, "clean")):
+            fr.finalize_precommit(project, scratch / "findings.json")
+        return (project / ".gates" / "precommit-passed").is_file()
+
+    @pytest.fixture
+    def accepted(self, tmp_path, monkeypatch):
+        project = _project(tmp_path)
+        (project / "tests").mkdir()
+        (project / "tests" / "test_refunds.py").write_text("def test_rounded():\n    assert round(1.005, 2) == 1.0\n")
+        _change_through_the_shell(project)
+        assert not self._precommit(project, monkeypatch)
+        (project / ".scratch" / "test-plan_refunds.json").write_text(json.dumps(self.PLAN))
+        assert self._precommit(project, monkeypatch)
+        assert not list((project / ".scratch").glob("test-plan_*"))
+        return project
+
+    def test_the_same_work_is_not_asked_for_its_plan_again(self, accepted, monkeypatch):
+        assert self._precommit(accepted, monkeypatch)
+        _change_through_the_shell(accepted, "    return 1\n")
+        assert self._precommit(accepted, monkeypatch)
+
+    def test_new_work_needs_a_plan_of_its_own(self, accepted, monkeypatch, capsys):
+        (accepted / "src" / "invoices.py").write_text("TOTAL = 1\n")
+        _git(accepted, "add", "src/invoices.py")
+        capsys.readouterr()
+
+        assert not self._precommit(accepted, monkeypatch)
+        assert "test plan required" in capsys.readouterr().out
+
+    def test_new_work_after_implementation_needs_an_execution_plan(self, accepted):
+        stamp = accepted / ".gates" / "stamps" / "implementation"
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text("{}")
+        assert fc._check_stamps(accepted, {}) == []
+
+        (accepted / "src" / "invoices.py").write_text("TOTAL = 1\n")
+
+        assert "execution plan missing" in fc._check_stamps(accepted, {})[0]

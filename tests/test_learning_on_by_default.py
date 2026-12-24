@@ -93,3 +93,20 @@ def test_the_projects_switch_in_another_spelling(tmp_path, value, on):
     (tmp_path / "gates.json").write_text(json.dumps({"pilot_assist_learning": value}))
 
     assert learning.is_on(tmp_path) is on
+
+
+def test_typed_alone_while_a_run_is_going_it_counts_and_the_agent_is_told(tmp_path):
+    from pilot_assist_prompt import on_prompt
+
+    record.handle_prompt(tmp_path, "/pilot-assist refund an invoice")
+    assert "off" in on_prompt(" learning = off ", tmp_path)
+    assert not learning.is_on(tmp_path)
+    assert "on" in on_prompt("learning=on", tmp_path) and learning.is_on(tmp_path)
+
+    assert on_prompt("the docs say learning=off, is that true?", tmp_path) == "" and learning.is_on(tmp_path)
+
+
+def test_typed_alone_with_no_run_it_does_nothing(tmp_path):
+    from pilot_assist_prompt import on_prompt
+
+    assert on_prompt("learning=off", tmp_path) == "" and not (tmp_path / ".session").exists()

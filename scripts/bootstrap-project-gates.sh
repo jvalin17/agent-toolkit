@@ -4,7 +4,8 @@
 #
 #   bootstrap-project-gates.sh [toolkit] [project] [--only-if-set-up]
 #
-# --only-if-set-up: a project that does not use the toolkit yet is left as it is.
+# --only-if-set-up: a project that does not use the toolkit yet is left as it is, and one that does keeps its
+# gates.json as it is (this runs by itself; a setting that is not in the file has its default anyway).
 
 set -e
 
@@ -69,6 +70,8 @@ echo "  [installed] .agent-toolkit/config.json"
 if [ ! -f "$PROJECT_ROOT/gates.json" ]; then
   cp "$TOOLKIT_DIR/templates/gates.json" "$PROJECT_ROOT/gates.json"
   echo "  [installed] gates.json (from template: legacy, block, minimal — set gate_mode signed if needed)"
+elif [ "$ONLY_IF_SET_UP" = "--only-if-set-up" ]; then
+  echo "  [skip] gates.json (yours, left as it is)"
 else
   # Add new top-level keys from template without overwriting user values
   if command -v jq >/dev/null 2>&1; then

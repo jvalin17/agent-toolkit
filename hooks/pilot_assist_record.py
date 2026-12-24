@@ -17,6 +17,7 @@ Standard library only.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -39,7 +40,10 @@ MAX_FIELD_CHARS = 300
 INVOCATION = re.compile(r"^\s*(?:/(?:(?:agent-toolkit|user|local):)?pilot-assist(?![\w-])|\$pilot-assist(?![\w-])|[Pp]ilot-assist:)[ \t]*(.*)", re.DOTALL)
 # `learning=off` anywhere in what the user typed: a choice about the run, not part of the task.
 LEARNING_WORD = re.compile(r"[\s,;]*(?<![\w-])learning\s*=\s*(on|off)\b[,;]?", re.IGNORECASE)
+LEARNING_ALONE = re.compile(r"\s*learning\s*=\s*(on|off)\s*[.!]?\s*", re.IGNORECASE)
 ENDED_BY_USER = "the user ended it"
+# The answer to "finish the first task or start the new one?", typed alone or after the command.
+START_THE_NEW_ONE = re.compile(r"(?:start |do |take )?(?:the )?new(?: one| task)?[.!]?", re.IGNORECASE)
 STOP_WORDS = frozenset({"stop", "end", "abandon"})
 # `resume`, alone or followed by a colon and instructions: carry on with the run, never a task of its own.
 RESUME = re.compile(r"^resume\s*(?:$|[:.,])", re.IGNORECASE)
@@ -104,7 +108,7 @@ def invoked_task(prompt: str) -> Optional[str]:
 
 def _note_learning(project_dir: Path, prompt: str) -> None:
     """Keep the user's own `learning=on` or `learning=off` with the run. Only a typed prompt can say it."""
-    said = LEARNING_WORD.findall(prompt)
+    said = LEARNING_WORD.findall(prompt) or LEARNING_ALONE.findall(prompt)
     run = _read_run(project_dir)
     if said and run and run.get("status") == STATUS_OPEN:
         _write_run(project_dir, {**run, "learning": said[-1].lower()})
@@ -128,6 +132,26 @@ def _read_run(project_dir: Path) -> Optional[dict]:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _run_is_unreadable(project_dir: Path) -> bool:
+    """True when there is a run file and nobody can say what is in it: not the same as no run."""
+    return _read_run(project_dir) is None and (Path(project_dir) / RUN_RELATIVE).is_file()
+
+
+def _last_number(project_dir: Path) -> int:
+    """The number of the latest run, from its record when the run file cannot be read."""
+    run = _read_run(project_dir)
+    if run is None:
+        run = next((entry for entry in read_record(project_dir) if entry["event"] == "run_started"), {})
+        return int(run.get("run", 0) or 0)
+    return int(run.get("number", 0) or 0)
+
+
+def user_ended_it(project_dir: Path) -> bool:
+    """True after `/pilot-assist stop`, until a run is started again."""
+    run = _read_run(project_dir)
+    return bool(run) and run.get("status") == STATUS_CLOSED and run.get("ended_by_user") is True
 
 
 def _last_activity(project_dir: Path, run: dict) -> float:
@@ -189,7 +213,10 @@ def _write_run(project_dir: Path, run: dict) -> bool:
     path = Path(project_dir) / RUN_RELATIVE
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(run, sort_keys=True) + "\n", encoding="utf-8")
+        # In one step: hooks run side by side, and one that read half a file would take it for no run.
+        partial = path.with_name(f"{path.name}.{os.getpid()}.part")
+        partial.write_text(json.dumps(run, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(partial, path)
         return True
     except OSError:
         return False
@@ -260,6 +287,8 @@ def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool
     try:
         task = _clip(task)
         run = _read_run(project_dir)
+        if source != "prompt" and _run_is_unreadable(project_dir):
+            return False  # it may be open: only the user's own word starts another over it
         if is_switched_off(project_dir) and not (run and run.get("status") == STATUS_OPEN):
             return False
         if run and run.get("status") == STATUS_OPEN and run_is_open(project_dir):
@@ -269,7 +298,7 @@ def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool
                 return _append(project_dir, {"at": _now(), "event": "invoked_again", "task": task, "source": source})
             close_run(project_dir, "the user started a new task")
             run = _read_run(project_dir)
-        number = int((run or {}).get("number", 0)) + 1
+        number = _last_number(project_dir) + 1
         _begin_new_record(project_dir)
         (Path(project_dir) / RECORD_DIR.parent).mkdir(parents=True, exist_ok=True)
         keep_out_of_git(Path(project_dir) / RECORD_DIR.parent)  # a project need not ignore .session/ itself
@@ -280,19 +309,82 @@ def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool
         return False
 
 
-def handle_prompt(project_dir: Path, prompt: str) -> None:
-    """What the user typed: `/pilot-assist <task>` opens a run, `/pilot-assist stop` ends the open one."""
+def _next_task(project_dir: Path) -> str:
+    """The other task the user typed while this run was unfinished, as long as the question is open."""
+    run = _read_run(project_dir) or {}
+    return str(run.get("next_task") or "") if run.get("status") == STATUS_OPEN else ""
+
+
+def _forget_next_task(project_dir: Path) -> None:
+    run = _read_run(project_dir)
+    if run and "next_task" in run:
+        _write_run(project_dir, {key: value for key, value in run.items() if key not in ("next_task", "just_asked")})
+
+
+def _must_ask_first(project_dir: Path, task: str) -> bool:
+    """Another task typed over a run whose plan is unfinished: the user says which one, unless nobody is there."""
+    from pilot_assist_state import is_active, nobody_is_there
+
+    if not run_is_open(project_dir) or not is_active(project_dir) or nobody_is_there():
+        return False
+    return task not in ((_read_run(project_dir) or {}).get("task"), _next_task(project_dir))
+
+
+def handle_prompt(project_dir: Path, prompt: str) -> str:
+    """What the user typed. Returns what the agent is told when it settles or opens the question of which task to do.
+
+    `/pilot-assist <task>` opens a run and `/pilot-assist stop` ends the open one. Another task typed over an unfinished
+    run is kept beside it until the user has answered: `/pilot-assist new` (or typing the task again) starts it,
+    anything else they type goes on with the run that is there.
+    """
     task = invoked_task(prompt)
+    waiting = _next_task(project_dir)
+    run = _read_run(project_dir) or {}
+    if task is not None and START_THE_NEW_ONE.fullmatch(task):
+        task = waiting  # with no other task waiting it is the command alone
+    elif task is None and waiting and run.get("just_asked") and START_THE_NEW_ONE.fullmatch((prompt or "").strip()):
+        task = waiting
     if task is None:
-        return
+        if run.get("just_asked"):  # a bare "new" answers only right after the question; `/pilot-assist new` always does
+            _write_run(project_dir, {**run, "just_asked": False})
+        if LEARNING_ALONE.fullmatch(prompt or "") and run_is_open(project_dir):
+            _note_learning(project_dir, prompt)
+            return f"PILOT-ASSIST: the user switched learning {LEARNING_ALONE.findall(prompt)[0].lower()} for this run. Say so in one line and go on."
+        return ""
+    told = ""
     if task.lower() in STOP_WORDS:
-        close_run(project_dir, ENDED_BY_USER)
+        end_by_user(project_dir)
     elif not task or RESUME.match(task):  # the command alone carries on with the run that is there
-        if not run_is_open(project_dir) and not _open_from_plan(project_dir) and not task:
+        _forget_next_task(project_dir)
+        if not run_is_open(project_dir) and not _open_from_plan(project_dir, asked=True) and not task:
             start_run(project_dir, "", source="prompt")
+    elif _must_ask_first(project_dir, task):
+        run = _read_run(project_dir) or {}
+        _write_run(project_dir, {**run, "next_task": task, "just_asked": True})
+        told = (
+            f"PILOT-ASSIST: a run is unfinished (task: {run.get('task') or 'not named'}) and the user typed another task: {task}. "
+            "Nothing was changed and the first run is still going. What to do: ask in one line whether to finish the first or start the "
+            "new one, say that `/pilot-assist new` starts the new one and `/pilot-assist` goes on with the first, and wait for the answer."
+        )
     else:
         start_run(project_dir, task, source="prompt")
+        if waiting and task == waiting:
+            told = f"PILOT-ASSIST: the user chose the new task. Its run is started: {task}. The first one is closed. Write a new plan for it (Step 0)."
     _note_learning(project_dir, prompt)
+    return told
+
+
+def end_by_user(project_dir: Path) -> bool:
+    """`/pilot-assist stop`: the run is over and stays over, also when the agent's plan still says it is going."""
+    from pilot_assist_state import is_active, read_state
+
+    ended = close_run(project_dir, ENDED_BY_USER)
+    run = _read_run(project_dir)
+    if ended or is_active(project_dir):
+        task = _clip((read_state(project_dir) or {}).get("task", ""))
+        _write_run(project_dir, {"task": task, "number": _last_number(project_dir), **(run or {}), "status": STATUS_CLOSED, "ended_by_user": True})
+        return True
+    return False
 
 
 def close_run(project_dir: Path, reason: str) -> bool:
@@ -300,18 +392,33 @@ def close_run(project_dir: Path, reason: str) -> bool:
         run = _read_run(project_dir)
         if not run or run.get("status") != STATUS_OPEN:
             return False
+        run.pop("next_task", None)
+        run.pop("just_asked", None)
         run.update(status=STATUS_CLOSED, closed_at=_now())
+        _drop_empty_slabs(project_dir)
         _append(project_dir, {"at": _now(), "event": "run_closed", "reason": _clip(reason), "run": run.get("number", 1)})
         return _write_run(project_dir, run)
     except Exception:  # noqa: BLE001
         return False
 
 
-def _open_from_plan(project_dir: Path) -> bool:
-    """Open a run when the agent's own plan says one is going and no hook saw it start."""
+def _drop_empty_slabs(project_dir: Path) -> None:
+    try:
+        import pilot_assist_slabs
+
+        pilot_assist_slabs.drop_empty(project_dir)
+    except Exception:  # noqa: BLE001 — a worktree left behind must not keep the run open
+        pass
+
+
+def _open_from_plan(project_dir: Path, asked: bool = False) -> bool:
+    """Open a run when the agent's own plan says one is going and no hook saw it start.
+
+    Not after the user ended it, unless they are the one who asks for it now.
+    """
     from pilot_assist_state import is_active, read_state
 
-    if not is_active(project_dir):
+    if not is_active(project_dir) or (user_ended_it(project_dir) and not asked):
         return False
     state = read_state(project_dir) or {}
     return start_run(project_dir, str(state.get("task", "")), source="plan")
@@ -343,8 +450,8 @@ def record_edit(project_dir: Path, file_path: str) -> bool:
     from strict_mode import is_test_file
 
     relative = relative_path(project_dir, file_path)
-    if relative.startswith(AGENT_NOTES):
-        return False  # the agent's own notes (its plan, its lists) are not work on the project
+    if relative.startswith(AGENT_NOTES) or Path(relative).is_absolute() or ".." in Path(relative).parts:
+        return False  # a file outside the project, or the agent's own notes (its plan, its lists) are not work on the project
     written = record(project_dir, "edit", file=relative, test=bool(is_test_file("/" + relative)))
     try:
         from pilot_assist_code_check import _is_source

@@ -254,111 +254,8 @@ install_hooks() {
     local canary_cmd="python3 $toolkit_path/hooks/canary_check.py"
 
     if [ ! -f "$SETTINGS_FILE" ]; then
-        cat > "$SETTINGS_FILE" << HOOKEOF
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$update_command",
-            "timeout": 10,
-            "statusMessage": "Checking for toolkit updates..."
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$gate_cmd",
-            "timeout": 5,
-            "statusMessage": "Checking quality gates..."
-          }
-        ]
-      },
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$tdd_cmd",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$doc_guard_cmd",
-            "timeout": 5,
-            "statusMessage": "Checking write path..."
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|Write|Edit|Read|Skill|mcp__agent-toolkit__stamp_skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$monitor_cmd",
-            "timeout": 5,
-            "statusMessage": "Session monitor..."
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$skill_passed_cmd",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$gate_cleanup_cmd",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$monitor_cmd",
-            "timeout": 5,
-            "statusMessage": "Session monitor (post-tool)..."
-          }
-        ]
-      }
-    ]
-  }
-}
-HOOKEOF
-        echo "  [installed] all hooks (created $SETTINGS_FILE)"
-
-        # Add UserPromptSubmit and SessionStart hooks
-        local tmp_file_fresh=$(mktemp)
-        jq --arg route "$route_cmd" --arg init "$session_init_cmd" --arg monitor "$monitor_cmd" --arg deferral "$deferral_cmd" --arg canary "$canary_cmd" '
-            .hooks.UserPromptSubmit = [{"matcher": "", "hooks": [{"type": "command", "command": $route, "timeout": 5}, {"type": "command", "command": $monitor, "timeout": 5}, {"type": "command", "command": $deferral, "timeout": 5}, {"type": "command", "command": $canary, "timeout": 5}]}] |
-            .hooks.SessionStart = [{"matcher": "startup", "hooks": [{"type": "command", "command": $init, "timeout": 5}]}, {"matcher": "compact", "hooks": [{"type": "command", "command": $init, "timeout": 5}, {"type": "command", "command": $monitor, "timeout": 5, "statusMessage": "Session monitor (compact)..."}]}]
-        ' "$SETTINGS_FILE" > "$tmp_file_fresh" && mv "$tmp_file_fresh" "$SETTINGS_FILE"
-        echo "  [installed] skill routing + session init + session monitor hooks"
-        return
+        echo '{"hooks": {}}' > "$SETTINGS_FILE"
+        echo "  [created] $SETTINGS_FILE"
     fi
 
     # Merge hooks into existing settings — remove old hooks, add new ones
@@ -746,6 +643,8 @@ echo ""
 echo "Done. Installed: $installed, Skipped: $skipped, Cleaned: $cleaned"
 echo ""
 echo "Next: in your project, run agent-toolkit-setup. It asks a few questions and says what to expect."
+echo "Nothing is checked in a project before it is set up: no commit check, no \"test first\". Upgrading? Projects without a"
+echo "gates.json were checked before and are not now; type \`toolkit setup\` in the chat there to turn the checks on."
 echo ""
 echo "Skills available as slash commands:"
 for skill_dir in "$SKILLS_SRC"/*/; do

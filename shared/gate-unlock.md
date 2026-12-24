@@ -42,7 +42,7 @@ One command changes gate settings: `agent-toolkit-setup` (`install.sh` puts it o
 | **strict** | `/precommit` + `/evaluate` | `/reviewer` *(evaluate survives commit)* |
 | **paranoid** | `/precommit` + `/evaluate` | `/reviewer` + `/assess` |
 
-**Gate cleanup:** `gate_cleanup.py` clears `precommit-passed` on commit only. Editing a project file after a green precommit cancels it too (`.md` and `.txt` notes do not): run `/precommit` again.
+**Gate cleanup:** `gate_cleanup.py` clears `precommit-passed` on commit only. Editing a project file after a green precommit cancels it too (notes do not: `.md` and `.rst`, and `.txt` in `docs/`): run `/precommit` again.
 Push-scoped flags (`evaluate`, `reviewer`, `assess`) survive commit so you
 finalize once, commit, then push without re-running evaluate. Push clears
 push-scoped flags for the next cycle.

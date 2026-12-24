@@ -343,7 +343,8 @@ def read_notes(project_dir: Path) -> List[dict]:
 def _plan_reasons(project_dir: Path) -> Dict[str, str]:
     try:
         plan = json.loads((Path(project_dir) / PLAN_RELATIVE).read_text(encoding="utf-8"))
-        return {str(slab.get("name")): _clean(slab.get("reason")) for slab in plan.get("slabs", []) if isinstance(slab, dict)}
+        slabs = plan.get("slabs")
+        return {str(slab.get("name")): _clean(slab.get("reason")) for slab in slabs if isinstance(slab, dict)} if isinstance(slabs, list) else {}
     except (OSError, ValueError, AttributeError):
         return {}
 

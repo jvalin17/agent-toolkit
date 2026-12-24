@@ -572,3 +572,11 @@ class TestPatternsAndBooks:
     def test_the_prompt_and_the_skill_ask_for_it(self):
         prompt, skill = learning.PROMPT_FILE.read_text(), (ROOT / "skills" / "learning" / "SKILL.md").read_text()
         assert "Pattern used" in prompt and "book" in prompt and "--pattern" in skill
+
+
+@pytest.mark.parametrize("plan", ['{"slabs": null}', '{"slabs": 3}', "[]"])
+def test_a_plan_whose_slabs_are_no_list_gives_no_reasons_and_no_crash(tmp_path, plan):
+    (tmp_path / ".scratch").mkdir()
+    (tmp_path / ".scratch" / "execution-plan.json").write_text(plan)
+
+    assert learning._plan_reasons(tmp_path) == {}

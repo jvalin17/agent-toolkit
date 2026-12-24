@@ -9,7 +9,6 @@ pass, or it blocks and names each failed workflow with the error it gave. No exa
 import json
 import os
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -154,6 +153,13 @@ def _choose(project, wanted=True, workflows=WORKFLOWS):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"wanted": True, "workflows": workflows} if wanted else {"wanted": False}))
     return path
+
+
+@pytest.fixture(autouse=True)
+def nothing_of_this_machine(monkeypatch):
+    """Whoever runs the tests may have keys and database addresses set; the messages name what is held back."""
+    for name in runner.held_back():
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture
@@ -1173,3 +1179,81 @@ class TestEndingAnExamOnWindows:
         runner._end(Started())
 
         assert calls == [("killpg", 4242)]
+
+
+class TestThirdReview:
+    @pytest.mark.parametrize("run", [
+        "python3 -W ignore -c 'print(1)' {exam}/test_refunds.py", "{python} -X dev -c 'print(1)' {exam}/test_refunds.py",
+        "node -r {exam}/test_refunds.py -e 1", "bash -o pipefail -c true {exam}/test_refunds.py",
+    ])
+    def test_code_in_the_command_after_an_option_with_a_value_is_refused(self, run):
+        assert "carries its own code" in exam._command_problem(run, {"test_refunds.py": b""})
+
+    @pytest.mark.parametrize("run", [
+        "{python} -W ignore -m pytest {exam}/test_refunds.py -p no:cacheprovider", "{python} -W ignore {exam}/test_refunds.py -c settings",
+        "sh {exam}/test_refunds.py -e staging", "node --require ./setup.js {exam}/test_refunds.py -e",
+    ])
+    def test_options_of_the_test_itself_are_its_own(self, run):
+        assert exam._command_problem(run, {"test_refunds.py": b""}) == ""
+
+    def test_the_users_database_and_keys_do_not_reach_the_exam_and_a_failure_says_so(self, written, home, monkeypatch):
+        monkeypatch.setenv("DATABASE_URL", "postgres://shop:hunter2@db.example.com/shop")
+        monkeypatch.setenv("SHOP_THEME", "dark")
+
+        environment = runner._environment(written)
+        blocking, notes = _check(written, home, NAIVE)
+
+        assert "DATABASE_URL" not in environment and environment["SHOP_THEME"] == "dark" and environment["PATH"] == os.environ["PATH"]
+        assert blocking and any("held back" in note and "DATABASE_URL" in note for note in notes)
+        assert not any("hunter2" in line for line in blocking + notes)
+
+    def test_the_exam_can_name_the_settings_it_needs(self, written, home):
+        files = {"check.sh": 'test "$DATABASE_URL" = sqlite:///exam.db\n'}
+        cases = [{"id": "EX-1", "workflow": "WF-1", "run": "sh {exam}/check.sh", "description": "the exam's own database is used"}]
+        folder = {"files": {name: text.encode() for name, text in files.items()}, "cases": cases, "env": {"DATABASE_URL": "sqlite:///exam.db"}}
+
+        assert runner.run_cases(written, folder, home)[0] == {"EX-1": True}
+        assert runner.run_cases(written, {**folder, "env": {}}, home)[0] == {"EX-1": False}
+
+    def test_settings_that_are_no_object_are_a_mistake_in_the_plan(self, written):
+        plan = json.loads((_draft(written) / "plan.json").read_text())
+        (_draft(written) / "plan.json").write_text(json.dumps({**plan, "env": ["A=1"]}))
+
+        made, problems = exam.validate_draft(written, {row["id"]: row["name"] for row in WORKFLOWS})
+
+        assert made is None and any('"env" must be an object' in problem for problem in problems)
+
+    @pytest.mark.parametrize("name, value, held", [
+        ("DATABASE_URL", "postgres://localhost/shop", True), ("PGPASSWORD", "x", True), ("PGHOST", "db", True), ("REDIS_URL", "redis://cache:6379", True),
+        ("AWS_SECRET_ACCESS_KEY", "x", True), ("AWS_PROFILE", "prod", True), ("GITHUB_TOKEN", "x", True), ("STRIPE_API_KEY", "x", True),
+        ("SHOP_DB_DSN", "x", True), ("GOOGLE_APPLICATION_CREDENTIALS", "/k.json", True), ("KUBECONFIG", "/k", True), ("STORE", "jdbc:postgresql://db/shop", True),
+        ("SERVICE", "https://ana:hunter2@api.example.com", True), ("SLACK_WEBHOOK_URL", "https://hooks.example.com/x", True), ("DB_HOST", "db1", True),
+        ("PATH", "/usr/bin", False), ("HOME", "/home/ana", False), ("LANG", "en_US.UTF-8", False), ("JAVA_HOME", "/opt/java", False),
+        ("HTTPS_PROXY", "http://ana:x@proxy:8080", False), ("API_BASE_URL", "http://localhost:3000", False), ("NODE_ENV", "test", False),
+        ("GOPATH", "/go", False), ("PGO_LEVEL", "2", False), ("KEYBOARD", "us", False), ("TOKENIZERS_PARALLELISM", "false", False), ("SSL_CERT_FILE", "/c.pem", False),
+    ])
+    def test_what_is_held_back_and_what_is_not(self, name, value, held):
+        assert (runner.held_back({name: value}) == [name]) is held
+
+    @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="Windows has no such signal")
+    def test_a_closed_terminal_removes_the_copy_of_the_exam_and_what_it_started(self, written, home):
+        script = written.parent / "drive.py"
+        pid = written.parent / "pid"
+        folder = {"files": {"slow.sh": f"echo $$ > '{pid}'\nsleep 60\n".encode()}, "cases": [{"id": "EX-1", "run": "sh {exam}/slow.sh"}]}
+        script.write_text(
+            f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {str(ROOT / 'hooks')!r})\nimport pilot_assist_exam_run as r\n"
+            f"r.run_cases(Path({str(written)!r}), {folder!r}, Path({str(home)!r}))\n")
+        driver = subprocess.Popen([sys.executable, str(script)])
+        try:
+            ends_at = time.monotonic() + 15
+            while not (pid.is_file() and pid.read_text().strip()) and time.monotonic() < ends_at:
+                time.sleep(0.05)
+            driver.send_signal(signal.SIGHUP)
+            driver.wait(timeout=10)
+        finally:
+            driver.kill()
+            driver.wait()
+        time.sleep(0.2)
+        assert list(runner.run_dir(written, home).iterdir()) == []
+        with pytest.raises(OSError):
+            os.kill(int(pid.read_text()), 0)

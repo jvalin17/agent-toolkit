@@ -4,12 +4,51 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 
 UNATTENDED_ENV = "AGENT_TOOLKIT_UNATTENDED"  # set by agent-toolkit-continue --headless
 
 
 def nobody_is_there() -> bool:
     return os.environ.get(UNATTENDED_ENV) == "1"
+
+
+def main_worktree_of(folder: Path) -> Optional[Path]:
+    """The repository's first folder when this one is a second worktree of it, else None. Reads a file; runs nothing."""
+    try:
+        pointer = (Path(folder) / ".git").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):  # a folder: the main worktree itself, or no repository
+        return None
+    if not pointer.startswith("gitdir:"):
+        return None
+    own = (Path(folder) / pointer[len("gitdir:"):].strip()).resolve()
+    if own.parent.name != "worktrees" or own.parent.parent.name != ".git":
+        return None  # a submodule, or a bare repository
+    return own.parent.parent.parent
+
+
+def project_home(folder: Path) -> Path:
+    """The project a session in ``folder`` works on: the folder itself when it has a gates.json, else its root.
+
+    A session can be in a subfolder; the settings, the passes and the records are
+    the project's. The home folder is never taken for the root of a project below it.
+    """
+    from project_root import resolve_project_root
+
+    folder = Path(folder)
+    if (folder / "gates.json").is_file():
+        return folder
+    root = resolve_project_root(folder)
+    return folder if root == Path.home().resolve() else root
+
+
+def settings_home(folder: Path) -> Path:
+    """The folder whose gates.json counts for work in ``folder``, or where a new one belongs: the project's, or its main worktree's."""
+    root = project_home(folder)
+    main = main_worktree_of(root)
+    if main and not (root / "gates.json").is_file() and (main / "gates.json").is_file():
+        return main
+    return root
 
 
 def keep_out_of_git(folder: Path, names: tuple = ("*",)) -> None:

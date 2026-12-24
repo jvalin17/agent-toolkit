@@ -22,6 +22,7 @@ import pilot_assist_infra_check as infra  # noqa: E402
 import pilot_assist_test_check as test_check  # noqa: E402
 import pilot_assist_ui_gate as ui_gate  # noqa: E402
 from gate import attest  # noqa: E402
+from pilot_assist_prompt import on_prompt  # noqa: E402
 from pilot_assist_record import start_run  # noqa: E402
 
 
@@ -70,7 +71,7 @@ class TestDataLossIsFoundWhateverTheFileIsCalled:
     def test_the_same_for_a_migration_in_code(self):
         assert _lost("db/migrate/20240101_remove_drop_down_options.rb", "def change\n  drop_table :options\nend") == [2]
 
-    @pytest.mark.parametrize("name", ["migrations/001_refunds.down.sql", "migrations/001_refunds_down.sql", "migrations/001/down.sql", "db/U7__refunds.sql", "db/seeds/users.sql"])
+    @pytest.mark.parametrize("name", ["migrations/001_refunds.down.sql", "migrations/001/down.sql", "db/U7__refunds.sql", "db/seeds/users.sql"])
     def test_the_real_way_back_and_seed_folders_stay_exempt(self, name):
         assert _lost(name, "DROP TABLE refunds;") == []
 
@@ -231,6 +232,7 @@ class TestTheCleanUpDeletesWhatWasSeen:
         cleanup.show(project)
         _write(project, "docs/a.md", "one\ntwo, written after the list\n")
 
+        on_prompt("yes", project)
         done, message = cleanup.delete(project)
 
         assert (project / "docs" / "a.md").is_file() and not (project / "docs" / "b.md").exists()

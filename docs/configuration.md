@@ -48,6 +48,7 @@ What the gate runs in your project.
 | `test_command` | not set: found automatically | The command that runs your tests. Known test runners only; never passed to a shell. |
 | `lint_command` | not set: found automatically | The command that runs your linter. Known linters only; never passed to a shell. |
 | `migration_check_command` | not set: no command is run | A command that tries your database migrations; it must succeed before a commit of a `/pilot-assist` run. |
+| `migration_check_env` | not set: nothing | What the migration command is given, such as the address of the scratch database: `{"DATABASE_URL": "..."}`. It never gets your own. |
 
 ### Protection
 
@@ -110,7 +111,7 @@ How a `/pilot-assist` run teaches, logs and cleans up.
 | `pilot_assist_notes` | `"docs/feature-notes.jsonl"` | Where the learning notes and explanations are kept. |
 | `pilot_assist_feature_log` | `"docs/feature-log.jsonl"` | Where one line for each finished step is kept. `false`: no log. |
 | `pilot_assist_logs` | `"pilot-assist-logs"` | The folder for the log of decisions the agent took alone. `false`: no log. |
-| `cleanup_keep` | not set: README, licence and the like | More `.md` files the clean-up after a run must leave alone. |
+| `cleanup_keep` | not set: README, licence and the like | The whole list of `.md` files the clean-up after a run leaves alone. It replaces the usual list, so name README.md and the others in it too. |
 | `role_agent_cap` | `4` | The most role agents a review starts. |
 | `dedicated_roles` | not set: `security` | Roles that always get an agent of their own. |
 
@@ -166,7 +167,7 @@ Not secret unless the list names the file exactly: public keys (`*.pub`), `known
 
 **Turning it off:** `agent-toolkit-setup --secret-protect off`, which writes `"secret_protect": false`. Only `false` turns the rule off. An `AGENT_TOOLKIT_SECRET_PROTECT` environment variable can turn the rule on, never off. Presets keep the rule on and keep your `secret_paths`.
 
-**Hosts.** Claude Code, Cursor, Codex and Grok enforce it by hook. Gemini, Windsurf and others have no hooks: there it is an instruction (rule 7 of the core rules, G-SECRET-1), not a block. A Claude Code install made before this rule did not send the Read tool to the hook; re-run `./install.sh` once to add it.
+**Hosts.** Claude Code, Cursor, Codex, Grok, Gemini and Windsurf enforce it by hook (Windsurf's has not been tried in the real tool yet). In any other tool it is an instruction (rule 7 of the core rules, G-SECRET-1), not a block. A Claude Code install made before this rule did not send the Read tool to the hook; re-run `./install.sh` once to add it.
 
 **Limits.** Shell commands are read as text, not run. Not seen:
 

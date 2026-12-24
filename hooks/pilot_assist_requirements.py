@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pilot_assist_record as work_record
+import pilot_assist_test_places as test_places
+from pilot_assist_test_places import LINES_ABOVE_A_TEST
 
 AGENT_LIST_RELATIVE = Path(".scratch") / "pilot-assist" / "requirements.json"
 KEPT_LIST_RELATIVE = work_record.KEPT_REQUIREMENTS_RELATIVE
@@ -43,12 +45,12 @@ PYTHON_TEST = re.compile(r"^(\s*)(?:async\s+)?def\s+(test\w*)\s*\(")
 PYTHON_TEST_CLASS = re.compile(r"^(\s*)class\s+(Test\w*)\b")
 PYTHON_DEF_OR_CLASS = re.compile(r"^(\s*)(?:(?:async\s+)?def|class)\s+\w+")
 PYTHON_TEST_FILE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$")
-# How far above a test a comment or decorator may start and still belong to it.
-LINES_ABOVE_A_TEST = 12
-# Where a test starts in the other languages, by file ending. A tag counts on
-# that line, in the comment lines just above it, or after it (inside the test).
+# Where a test starts in the other languages, by file ending. A tag counts on that line, in the comment lines
+# just above it, or inside the test (pilot_assist_test_places.py finds its end).
 TEST_STARTS = {
-    (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"): re.compile(r"(?<![\w.])(?:it|test)(?:\.\w+)*\s*\("),
+    (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"): re.compile(
+        r"(?<![\w.])(?:it|test)(?!\.(?:describe|step|use|extend|info|configure|setTimeout|before\w+|after\w+)\b)(?:\.\w+)*\s*[(`]"
+    ),
     (".go",): re.compile(r"^\s*func\s+Test\w*\s*\("),
     (".rs",): re.compile(r"#\[(?:\w+::)?test\b|^\s*(?:async\s+)?fn\s+test\w*"),
     (".java", ".kt", ".scala"): re.compile(r"@(?:Test|ParameterizedTest)\b"),
@@ -61,7 +63,6 @@ TEST_STARTS = {
 OTHER_TEST_FILE = re.compile(
     r"(?:_test\.(?:go|rb|rs)|_spec\.rb|\.(?:test|spec)\.[cm]?[jt]sx?|Tests?\.(?:java|kt|scala|cs|php|swift))$|(?:^|/)spec/"
 )
-COMMENT_STARTS = ("//", "#", "/*", "*", "--", "@", "[")
 
 
 def _now() -> str:
@@ -211,7 +212,7 @@ def test_files(project_dir: Path) -> List[str]:
 
 
 def _python_test_at(lines: List[str], index: int) -> str:
-    """The test a tag on this line belongs to; "" when it belongs to none.
+    """The test a tag on this line belongs to; "" when it belongs to none, or to one that is always skipped.
 
     Inside a test's body (also in a helper defined inside the test), inside a
     ``Test…`` class, or in the comment and decorator lines directly above a
@@ -227,7 +228,7 @@ def _python_test_at(lines: List[str], index: int) -> str:
             if below > index and depth <= 0:
                 test = PYTHON_TEST.match(line) or PYTHON_TEST_CLASS.match(line)
                 if test:
-                    return test.group(2)
+                    return "" if test_places.python_is_skipped(lines, below) else test.group(2)
                 if not line.lstrip().startswith(("#", "@")):
                     break  # a blank line or code ends the block above the test
             depth += line.count("(") + line.count("[") - line.count(")") - line.count("]")  # a decorator over several lines
@@ -238,34 +239,11 @@ def _python_test_at(lines: List[str], index: int) -> str:
             continue  # not a definition, or a sibling: keep looking for what encloses the tag
         test = PYTHON_TEST.match(lines[above]) or PYTHON_TEST_CLASS.match(lines[above])
         if test:
-            return test.group(2)
+            return "" if test_places.python_is_skipped(lines, above) else test.group(2)
         indent = len(match.group(1))  # a helper or a plain class: look at what encloses that
         if indent == 0:
             break
     return ""
-
-
-def _other_test_at(lines: List[str], index: int, starts: "re.Pattern[str]") -> bool:
-    """True when the tag on this line is at a test: on its first line, just above it, or after it has started."""
-    if any(starts.search(lines[above]) for above in range(index, -1, -1)):
-        return True
-    for below in range(index + 1, min(index + 1 + LINES_ABOVE_A_TEST, len(lines))):
-        if starts.search(lines[below]):
-            return True
-        if not lines[below].lstrip().startswith(COMMENT_STARTS):
-            break
-    return False
-
-
-def _start_line_of(lines: List[str], index: int, starts: "re.Pattern[str]") -> str:
-    """The first line of the test a tag belongs to, in a language other than Python: what tells the test apart when lines move."""
-    if lines[index].lstrip().startswith(COMMENT_STARTS):
-        for below in range(index, min(index + 1 + LINES_ABOVE_A_TEST, len(lines))):
-            if starts.search(lines[below]):
-                return lines[below].strip()
-            if not lines[below].lstrip().startswith(COMMENT_STARTS):
-                break
-    return next((lines[above].strip() for above in range(index, -1, -1) if starts.search(lines[above])), "")
 
 
 def _tagged(name: str, text: str, tags: "re.Pattern[str]") -> List[Tuple[str, str, str]]:
@@ -273,6 +251,7 @@ def _tagged(name: str, text: str, tags: "re.Pattern[str]") -> List[Tuple[str, st
     found: List[Tuple[str, str, str]] = []
     lines = text.splitlines()
     starts = None if name.endswith(".py") else _test_start(name)
+    others = test_places.places(name, "\n".join(lines), starts) if starts is not None and "REQ-" in text else []
     for index, line in enumerate(lines):
         if "REQ-" not in line:
             continue
@@ -281,8 +260,10 @@ def _tagged(name: str, text: str, tags: "re.Pattern[str]") -> List[Tuple[str, st
                 test = _python_test_at(lines, index)
                 if test:
                     found.append((identifier, f"{name}::{test}", test))
-            elif _other_test_at(lines, index, starts):
-                found.append((identifier, f"{name}:{index + 1}", _start_line_of(lines, index, starts)))
+                continue
+            place = test_places.test_at(lines, index, others)
+            if place:
+                found.append((identifier, f"{name}:{index + 1}", lines[place.start].strip()))
     return found
 
 

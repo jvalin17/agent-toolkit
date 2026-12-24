@@ -40,6 +40,7 @@ if str(_TOOLKIT_ROOT) not in sys.path:
     sys.path.insert(0, str(_TOOLKIT_ROOT))
 
 from gate.flags import verify_flag  # noqa: E402
+from project_files import main_worktree_of, project_home  # noqa: E402
 from hook_io import context_json as make_hook_response  # noqa: E402,F401 — context injection, non-blocking
 # Skills that modify code: a stamp of theirs newer than precommit makes that pass stale
 from toolkit_names import CODE_CHANGE_STAMPS as _CODE_CHANGE_STAMPS  # noqa: E402
@@ -56,7 +57,10 @@ _CORRUPT_CONFIG_FALLBACK = {"gate_mode": "legacy", "mode": "safe"}
 def load_gate_config(project_dir: Path) -> dict:
     """Load gates.json from project directory (search order in gate.config).
 
-    No file → defaults with ``_no_config`` (not a toolkit-managed project).
+    No file → the main worktree's, when this is a second one of the same repository
+    (gates.json is often not in git); else defaults with ``_no_config`` (not a
+    toolkit-managed project). A file that git has and this worktree lost is not
+    replaced that way: that is a deleted policy.
     Corrupt file → safe-mode config with ``_config_error`` so every consumer
     fails closed instead of silently falling back to weaker defaults.
     """
@@ -66,6 +70,10 @@ def load_gate_config(project_dir: Path) -> dict:
 
     try:
         config = load_gates_config(project_dir)
+        if config is None:
+            main = main_worktree_of(project_dir)
+            if main is not None and not _is_tracked_in_head(project_dir):
+                config = load_gates_config(main)
     except GatesConfigError as exc:
         sys.stderr.write(f"gate_hook: {exc}\n")
         return {**_CORRUPT_CONFIG_FALLBACK, "_config_error": str(exc)}
@@ -82,16 +90,20 @@ def _toolkit_project_marker(project_dir: Path) -> Optional[str]:
     """
     if (project_dir / ".agent-toolkit").is_dir():
         return ".agent-toolkit/ exists"
+    if _is_tracked_in_head(project_dir):
+        return "gates.json is tracked in HEAD (deleted from the working tree)"
+    return None
+
+
+def _is_tracked_in_head(project_dir: Path) -> bool:
     try:
         probe = subprocess.run(
             ["git", "cat-file", "-e", "HEAD:gates.json"],
             cwd=project_dir, capture_output=True, text=True, timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    if probe.returncode == 0:
-        return "gates.json is tracked in HEAD (deleted from the working tree)"
-    return None
+        return False
+    return probe.returncode == 0
 
 
 def is_set_up(project_dir: Path) -> bool:
@@ -99,16 +111,19 @@ def is_set_up(project_dir: Path) -> bool:
 
     Any sign of a yes counts, so that a missing gates.json, a subfolder or a
     second worktree does not end the rules: gates.json or the toolkit's folder
-    at the project's root or at its main worktree's, gates.json in git, a mode
-    set in the environment, or a pilot-assist run.
+    at the project's root or at its main worktree's, gates.json in git or in a
+    folder this repository lies in, a mode set in the environment, or a
+    pilot-assist run.
     """
     project_dir = Path(project_dir)
     if not load_gate_config(project_dir).get("_no_config") or os.environ.get("AGENT_TOOLKIT_MODE"):
         return True
     from pilot_door import run_is_going
-    from project_root import resolve_project_root
+    from project_root import _find_gates_json_ancestor, resolve_project_root
 
     root = resolve_project_root(project_dir)
+    if _find_gates_json_ancestor(root.parent):
+        return True
     roots = {root, _main_worktree(root)}
     if any(not load_gate_config(one).get("_no_config") or _toolkit_project_marker(one) for one in roots):
         return True
@@ -517,7 +532,7 @@ def run_gate(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    project_dir = project_home(Path.cwd())
 
     exit_code, output = run_gate(stdin_input, project_dir)
     if output:

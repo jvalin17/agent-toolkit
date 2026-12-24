@@ -518,3 +518,116 @@ class TestTheSkillsSayIt:
         text = (ROOT / "skills" / "implementation" / "modules" / "workflow.md").read_text()
 
         assert '"new_public_interface": false' in text and '"depends_on": []' in text
+
+
+BETTER = "def total(lines):\n    return round(sum(lines), 2)\n"
+
+
+def _started(project, body=BETTER, name="round totals"):
+    done, place = slabs.start(project, name)
+    assert done, place
+    (project / place / "cart" / "total.py").write_text(body)
+    return project / place
+
+
+class TestOnlyTheSlabsFilesComeAcross:
+    """Found in review: files a test run left behind were committed with the slab, and the merge then refused it."""
+
+    def test_what_a_test_run_left_behind_is_not_committed_and_does_not_hold_the_slab_up(self, project):
+        _plan(project, TOTALS)
+        place = _started(project)
+        (place / "cart" / "__pycache__").mkdir()
+        (place / "cart" / "__pycache__" / "total.pyc").write_bytes(b"\0")
+        (place / "coverage.xml").write_text("<x/>")
+
+        done, message = slabs.finish(project, "round totals")
+
+        assert done and "(1 file)" in message and "coverage.xml" in message
+        assert slabs.merge(project) == {"merged": ["round totals"], "stopped": "", "waiting": []}
+        assert (project / "cart" / "total.py").read_text() == BETTER and not (project / "coverage.xml").exists()
+
+    @pytest.mark.parametrize("name, body", [("cart/helper.py", "RATE = 1\n"), ("cart/labels.py", "BROKEN = True\n")])
+    def test_code_off_the_list_is_named_and_nothing_is_committed(self, project, name, body):
+        _plan(project, TOTALS)
+        place = _started(project)
+        (place / name).write_text(body)
+
+        done, message = slabs.finish(project, "round totals")
+
+        assert not done and name in message and "not on the slab's list" in message
+        assert slabs.merge(project) == {"merged": [], "stopped": "", "waiting": ["round totals"]}
+
+    def test_a_listed_file_that_was_deleted_comes_across_as_deleted(self, project):
+        _plan(project, _slab("drop labels", ["cart/labels.py", "cart/never_made.py"]))
+        done, place = slabs.start(project, "drop labels")
+        (project / place / "cart" / "labels.py").unlink()
+
+        assert slabs.finish(project, "drop labels")[0] and slabs.merge(project)["merged"] == ["drop labels"]
+        assert not (project / "cart" / "labels.py").exists()
+
+
+class TestSlabsInTheRunsRecord:
+    def test_merged_files_are_edits_of_the_run_and_freeze_the_requirement_list(self, project):
+        from pilot_assist_record import read_record
+
+        _plan(project, TOTALS)
+        _started(project)
+        assert slabs.finish(project, "round totals")[0] and slabs.merge(project)["merged"] == ["round totals"]
+
+        assert [entry["file"] for entry in read_record(project) if entry["event"] == "edit"] == ["cart/total.py"]
+
+    def test_the_list_is_frozen_when_the_first_slab_starts(self, project, monkeypatch):
+        import pilot_assist_review
+
+        frozen = []
+        monkeypatch.setattr(pilot_assist_review, "freeze_if_due", frozen.append)
+        _plan(project, TOTALS)
+        _started(project)
+
+        assert frozen == [project]
+
+
+class TestSlabsLeftWhenTheRunEnds:
+    def test_an_empty_one_is_removed_and_one_with_work_is_kept_and_named(self, project):
+        import pilot_assist_handoff
+        from pilot_assist_record import handle_prompt
+
+        _plan(project, TOTALS, LABELS)
+        place = _started(project)
+        assert slabs.start(project, "upper-case labels")[0]
+
+        handle_prompt(project, "/pilot-assist stop")
+
+        assert (place / "cart" / "total.py").read_text() == BETTER
+        assert _git(project, "branch", "--list", "pilot-assist-slab/*", "--format=%(refname:short)").split() == ["pilot-assist-slab/round-totals"]
+        assert not (place.parent / "upper-case-labels").exists()
+        text = pilot_assist_handoff.compose(project)
+        assert "Never brought in: round-totals" in text and "upper-case" not in text
+
+
+class TestGuards:
+    def test_two_slabs_with_the_same_name_are_refused(self, project):
+        _plan(project, TOTALS, _slab("Round  Totals", ["cart/labels.py"]))
+
+        assert "two slabs have the same name" in slabs.schedule(project)["problem"]
+        assert not slabs.start(project, "round totals")[0]
+
+    def test_a_slab_that_has_a_worktree_is_not_started_again(self, project):
+        _plan(project, TOTALS)
+        place = _started(project)
+
+        assert slabs.start(project, "round totals") == (False, "round totals already has a worktree at .scratch/pilot-assist/slabs/round-totals")
+        assert (place / "cart" / "total.py").read_text() == BETTER
+
+    def test_a_slab_file_changed_through_the_shell_after_the_hooks_saw_it_is_still_reported(self, project):
+        import gate_integrity
+        from gate_integrity_checks import detect
+
+        _plan(project, TOTALS)
+        gate_integrity.ensure_baseline(project)
+        place = _started(project)
+        gate_integrity.record_seen_file(project, str(place / "cart" / "total.py"))
+        (place / "cart" / "total.py").write_text("def total(lines):\n    return 0\n")
+        assert slabs.finish(project, "round totals")[0] and slabs.merge(project)["merged"] == ["round totals"]
+
+        assert [(found["code"], found["where"]) for found in detect(project)] == [("file-changed-outside-hooks", "cart/total.py")]

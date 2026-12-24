@@ -156,3 +156,20 @@ class TestAnEditCancelsThePass:
         (passed / "gates.json").write_text('{"mode": "guarded"}')
         _invalidate_precommit_on_bash("sed -i 's/old/new/' src/app.py", passed)
         assert not (passed / ".gates" / "precommit-passed").exists()
+
+
+@pytest.mark.parametrize("name, cancelled", [
+    ("requirements.txt", True), ("requirements/dev.txt", True), ("CMakeLists.txt", True), ("data/rates.txt", True), ("requirements.in", True),
+    ("README.md", False), ("docs/start.rst", False), ("docs/notes.txt", False), ("LICENSE.txt", False), ("CHANGELOG.txt", False),
+])
+def test_only_notes_leave_the_pass_in_place(tmp_path, name, cancelled):
+    from session_monitor import _invalidate_precommit_on_edit
+
+    (tmp_path / "gates.json").write_text('{"mode": "default"}')
+    flag = tmp_path / ".gates" / "precommit-passed"
+    flag.parent.mkdir()
+    flag.write_text("x")
+
+    _invalidate_precommit_on_edit("Edit", name, tmp_path)
+
+    assert flag.exists() is not cancelled

@@ -13,6 +13,8 @@ It is the user's choice each time, never the agent's:
 - with no ``--yes`` it only lists what would be deleted and what is kept;
 - ``--yes`` deletes that list and nothing else: a file that appeared after
   the list was shown stays;
+- the yes is the user's own: the prompt hook notes it when the next thing they
+  type after the list is a yes; in their own terminal the command asks there;
 - a session nobody watches (``agent-toolkit-continue --headless``) never
   deletes, and a state file that cannot be read counts as one.
 
@@ -37,6 +39,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import List, Tuple
@@ -51,6 +54,9 @@ DEFAULT_KEEP = (
     "CODE_OF_CONDUCT.md", "SECURITY.md",
 )
 SKIPPED_FOLDERS = frozenset({"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__", "site-packages", "Pods"})
+# What counts as a yes to the list, and what takes it back in the same breath.
+YES = re.compile(r"^\s*(?:yes|yep|yeah|y|ok|okay|sure|go ahead|do it|delete (?:them|it|all))\b", re.IGNORECASE)
+NOT_A_YES = re.compile(r"\?|\b(?:no|not|don'?t|do not|but|except|keep|wait|later|first)\b", re.IGNORECASE)
 SHOWN_RELATIVE = work_record.RECORD_DIR / "cleanup-shown.json"
 
 
@@ -154,7 +160,8 @@ def plan(project_dir: Path) -> dict:
             used.update(matched)
             (kept if matched else delete).append(relative)
     tracked = _git_names(project_dir, "ls-files")
-    changed = _git_names(project_dir, "diff", "--name-only", "--relative", "HEAD")
+    # With no commit yet there is nothing a file could be brought back from.
+    changed = _git_names(project_dir, "diff", "--name-only", "--relative", "HEAD") if work_record._head(project_dir) else tracked
     asked = _config(project_dir).get(CONFIG_KEEP)
     return {
         "refused": "", "delete": delete, "keep": kept,
@@ -207,6 +214,22 @@ def show(project_dir: Path) -> str:
     return describe(found)
 
 
+def note_answer(project_dir: Path, prompt: str) -> str:
+    """The first thing the user types after the list: a yes is kept for ``--yes``, anything else ends the offer."""
+    path = Path(project_dir) / SHOWN_RELATIVE
+    if not path.is_file():
+        return ""
+    try:
+        shown = json.loads(path.read_text(encoding="utf-8"))
+        if shown.get("yes") or not YES.match(prompt) or NOT_A_YES.search(prompt) or len(prompt) > 200:
+            path.unlink()  # answered already, or not with a yes: the next yes will be about something else
+            return ""
+        path.write_text(json.dumps({**shown, "yes": True}), encoding="utf-8")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return ""
+    return "PILOT-ASSIST: the user said yes to the clean-up list. If it is what you just asked, run `atk.py pilot-assist cleanup --yes` now."
+
+
 def _hands_off(project_dir: Path) -> bool:
     """True when nobody watches this session, and when the state file cannot be read as saying otherwise.
 
@@ -226,8 +249,11 @@ def _hands_off(project_dir: Path) -> bool:
         return True
 
 
-def delete(project_dir: Path) -> Tuple[bool, str]:
-    """Delete the list the user was shown. Returns (done, what happened)."""
+def delete(project_dir: Path, confirmed: bool = False) -> Tuple[bool, str]:
+    """Delete the list the user was shown and said yes to. Returns (done, what happened).
+
+    ``confirmed``: they said it in their own terminal just now, where no prompt hook sees it.
+    """
     project_dir = Path(project_dir).resolve()
     found = plan(project_dir)
     if found["refused"]:
@@ -236,9 +262,15 @@ def delete(project_dir: Path) -> Tuple[bool, str]:
         return False, "nothing deleted: this run is hands-off, and the clean-up needs the user's yes"
     shown_path = project_dir / SHOWN_RELATIVE
     try:
-        shown = dict(json.loads(shown_path.read_text(encoding="utf-8"))["delete"])
+        kept = json.loads(shown_path.read_text(encoding="utf-8"))
+        shown = dict(kept["delete"])
     except (OSError, ValueError, KeyError, TypeError):
         return False, "nothing deleted: show the user the list first (atk.py pilot-assist cleanup)"
+    if not confirmed and kept.get("yes") is not True:
+        return False, (
+            "nothing deleted: the user has not said yes to this list. Show it, ask, and run this after they typed yes; "
+            "where no hook sees what they type, they run the command in their own terminal"
+        )
     found["delete"] = [name for name in found["delete"] if name in shown]  # what the user saw, and still not kept
     try:
         shown_path.unlink()  # one yes is for one list

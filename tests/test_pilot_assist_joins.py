@@ -9,7 +9,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -327,7 +326,7 @@ class TestAKilledTestCheckIsPutBackFirst:
         _build_divide(project)
         good = (project / "calc.py").read_bytes()
         broken = good.replace(b"left + right", b"left - right")
-        test_check._write_note(project / test_check.RESTORE_RELATIVE, "calc.py", good, broken, time.time())
+        test_check._write_note(project / test_check.RESTORE_RELATIVE, "calc.py", good, broken)
         (project / "calc.py").write_bytes(broken)
         seen = []
 

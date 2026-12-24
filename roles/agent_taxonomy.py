@@ -219,7 +219,7 @@ def select_agent(
     if not task:
         # Unknown task: the middle tier
         middle = model_tiers.name("mid")
-        model = middle if middle in available_set else available[0]
+        model = available[0] if available and middle not in available_set else middle
         return {
             "model": model,
             "model_id": model_tiers.model_id(model),

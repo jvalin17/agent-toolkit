@@ -7,8 +7,10 @@ project's tests again and expects them to fail. Tests that still pass are not te
 import json
 import os
 import random
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -154,12 +156,9 @@ class TestRealAndFakeTests:
         ]
 
     def test_the_file_is_put_back_exactly_as_it_was(self, shop):
-        before = (shop / "shipping.py").stat().st_mtime
-
         _check(shop)
 
         assert (shop / "shipping.py").read_text() == SHIPPING
-        assert (shop / "shipping.py").stat().st_mtime == before
         assert not (shop / test_check.RESTORE_RELATIVE).exists()
 
     def test_the_file_is_put_back_when_the_tests_cannot_be_run(self, shop):
@@ -176,7 +175,7 @@ class TestRealAndFakeTests:
         (shop / "shipping.py").write_text(SHIPPING.replace(">=", "<"))
         note = shop / test_check.RESTORE_RELATIVE
         note.parent.mkdir(parents=True, exist_ok=True)
-        test_check._write_note(note, "shipping.py", SHIPPING.encode(), SHIPPING.replace(">=", "<").encode(), 1760227200)
+        test_check._write_note(note, "shipping.py", SHIPPING.encode(), SHIPPING.replace(">=", "<").encode())
 
         _blocking, notes = test_check.checked_at_precommit(shop, False)
 
@@ -333,7 +332,7 @@ class TestTheFileIsNeverDamaged:
         broken = SHIPPING.replace(">= 50", "< 50")
         (shop / "shipping.py").write_text(broken)
         note.parent.mkdir(parents=True, exist_ok=True)
-        test_check._write_note(note, "shipping.py", SHIPPING.encode(), broken.encode(), (shop / "shipping.py").stat().st_mtime)
+        test_check._write_note(note, "shipping.py", SHIPPING.encode(), broken.encode())
 
         assert test_check.restore_leftover(shop) is True
         assert (shop / "shipping.py").read_text() == SHIPPING and not note.exists()
@@ -344,7 +343,7 @@ class TestTheFileIsNeverDamaged:
         later = broken + "\n\ndef express_surcharge():\n    return 6.0\n"
         (shop / "shipping.py").write_text(later)
         note.parent.mkdir(parents=True, exist_ok=True)
-        test_check._write_note(note, "shipping.py", SHIPPING.encode(), broken.encode(), 0)
+        test_check._write_note(note, "shipping.py", SHIPPING.encode(), broken.encode())
 
         assert test_check.restore_leftover(shop) is True
         text = (shop / "shipping.py").read_text()
@@ -415,7 +414,7 @@ class TestSecondReviewOfTheFixes:
         (shop / "shipping.py").write_text(later)
         note = shop / test_check.RESTORE_RELATIVE
         note.parent.mkdir(parents=True, exist_ok=True)
-        test_check._write_note(note, "shipping.py", original.encode(), broken.encode(), 0)
+        test_check._write_note(note, "shipping.py", original.encode(), broken.encode())
 
         assert test_check.restore_leftover(shop) is True
         assert (shop / "shipping.py").read_text() == "import math\n" + original + "\n\ndef surcharge():\n    return False\n"
@@ -424,3 +423,187 @@ class TestSecondReviewOfTheFixes:
         (shop / "shipping.py").write_text("# wrap names in `backticks\n" + SHIPPING)
 
         assert test_check.choose(shop, 50, random.Random(1)) != []
+
+
+FEE_CHECK = "import shipping\nassert shipping.fee(2) and not shipping.fee(3)\n"
+
+
+class TestABrokenLineIsReallyRun:
+    """Found in review: tools that compare file times (Python's own cache, cargo, make) ran an old build of the file."""
+
+    def _plain_run(self, project):
+        """The tests as a plain command, with Python's cache on, as any project has it."""
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST") and key != "PYTHONDONTWRITEBYTECODE"}
+        environment["PYTHONPYCACHEPREFIX"] = str(project.parent / "cache")
+
+        def run():
+            done = subprocess.run([sys.executable, "check_it.py"], cwd=project, capture_output=True, env=environment)
+            return done.returncode == 0, "ran"
+
+        return run
+
+    def test_two_breaks_of_the_same_size_in_one_file_are_each_run(self, shop):
+        (shop / "shipping.py").write_text("def other(x):\n    return x == 1\n\n\ndef fee(x):\n    return x == 2\n")
+        (shop / "check_it.py").write_text(FEE_CHECK)
+        run = self._plain_run(shop)
+        first, second = sorted((one for one in test_check.choose(shop, 9, random.Random(0)) if one[0] == "shipping.py"), key=lambda one: one[1])
+
+        assert run()[0] is True
+        assert test_check._tests_with(shop, first, run)[0] is True  # nothing tests other()
+        assert test_check._tests_with(shop, second, run)[0] is False
+        assert run()[0] is True
+
+    def test_the_file_is_newer_at_every_step_so_that_everything_built_from_it_is_built_again(self, shop):
+        target = shop / "shipping.py"
+        times = [target.stat().st_mtime]
+
+        def run():
+            times.append(target.stat().st_mtime)
+            return False, "ran"
+
+        test_check.check(shop, {"test_check_breaks": 2}, run, random.Random(3))
+        times.append(target.stat().st_mtime)
+
+        assert len(times) == 4
+        assert all(int(later) > int(earlier) for earlier, later in zip(times, times[1:]))
+
+    def test_a_break_is_newer_than_what_was_built_after_the_file_was_last_saved(self, shop):
+        long_ago = time.time() - 3600
+        os.utime(shop / "shipping.py", (long_ago, long_ago))
+        started = time.time()
+        seen = []
+
+        test_check.check(shop, {"test_check_breaks": 1}, lambda: (seen.append((shop / "shipping.py").stat().st_mtime), (False, "ran"))[1], random.Random(3))
+
+        assert seen[0] >= started - 1 and (shop / "shipping.py").stat().st_mtime > seen[0]
+
+
+class TestARemarkIsNotCode:
+    """Found in review: words in a remark after the code were broken, which no test can notice."""
+
+    @pytest.mark.parametrize("path, line", [
+        ("shipping.py", "    return total  # True when paid and shipped"),
+        ("shipping.py", "    return total  #True when paid"),
+        ("web/cart.ts", "  const n = items.length; // true if x == y"),
+        ("web/cart.ts", "  const n = items.length; /* true if x == y */"),
+        ("src/Cart.java", "    int n = a.size(); // a - b"),
+        ("src/cart.rs", "    fn name<'a>(&self, it: &'a str) -> &'a str; // a - b"),
+        ("app/cart.rb", "  total # true and paid"),
+    ])
+    def test_nothing_in_it_is_broken(self, path, line):
+        assert test_check.breaks_of(path, 1, line) == []
+
+    @pytest.mark.parametrize("path, line, changed", [
+        ("shipping.py", "    return total >= 50  # raise it later and tell True", "    return total < 50  # raise it later and tell True"),
+        ("shipping.py", "    return '#' == mark", "    return '#' != mark"),
+        ("shipping.py", "    return total // 2 == 1", "    return total // 2 != 1"),
+        ("web/cart.ts", "  return url === 'https://shop.example'; // same", "  return url !== 'https://shop.example'; // same"),
+    ])
+    def test_the_code_before_it_still_is_and_the_remark_stays(self, path, line, changed):
+        assert [found[2] for found in test_check.breaks_of(path, 1, line)] == [changed]
+
+    def test_a_remark_over_several_lines_without_stars_is_left_alone(self, shop):
+        (shop / "cart.js").write_text("/*\n  true when paid and shipped\n  a == b\n*/\nconst free = total >= 50;\n")
+
+        assert {number for name, number, *_rest in test_check.choose(shop, 50, random.Random(1)) if name == "cart.js"} == {5}
+
+    def test_the_test_module_inside_a_rust_file_is_not_the_new_code(self, shop):
+        (shop / "cart.rs").write_text(
+            "pub fn free(t: i64) -> bool {\n    t >= 50\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it() {\n        assert!(super::free(50) == true);\n    }\n}\n")
+
+        assert {number for name, number, *_rest in test_check.choose(shop, 50, random.Random(1)) if name == "cart.rs"} == {2}
+
+
+class TestTheTimeItMayTake:
+    def test_no_new_break_is_started_once_the_time_is_up_and_that_is_said(self, shop, monkeypatch):
+        clock = [0.0]
+        monkeypatch.setattr(test_check.time, "monotonic", lambda: clock[0])
+        runs = []
+
+        def slow():
+            runs.append(1)
+            clock[0] += 200
+            return False, "ran"
+
+        blocking, notes = test_check.check(shop, {"test_check_breaks": 5, "test_check_seconds": 100}, slow, random.Random(3))
+
+        assert len(runs) == 1 and blocking == []
+        assert "1 of 2" in notes[1] and "test_check_seconds" in notes[1]
+
+    def test_a_break_that_makes_the_tests_hang_is_stopped_when_the_time_is_up_with_all_it_started(self, shop, monkeypatch):
+        monkeypatch.delenv("PYTEST_CURRENT_TEST")
+        pid = shop / "pid"
+        tool = shop / "node_modules" / ".bin" / "jest"  # a program of the project that gates.json may name
+        tool.parent.mkdir(parents=True)
+        tool.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > '{pid}'\nwait\n")
+        tool.chmod(0o755)
+        (shop / "shipping.py").write_text("def is_free(total):\n    return total >= 50\n")
+        started = time.monotonic()
+
+        blocking, notes = test_check.check(shop, {"test_command": "node_modules/.bin/jest", "test_check_seconds": 2}, rng=random.Random(3))
+
+        assert time.monotonic() - started < 20
+        assert blocking == [] and "0 of 1" in notes[0] and "test_check_seconds" in notes[0]
+        assert (shop / "shipping.py").read_text() == "def is_free(total):\n    return total >= 50\n"
+        time.sleep(0.2)
+        with pytest.raises(OSError):
+            os.kill(int(pid.read_text()), 0)
+
+
+class TestWhatWasNotGuardedByATest:
+    def test_a_line_that_holds_the_same_sign_but_is_another_line_now_is_not_broken(self):
+        chosen = ("shipping.py", 1, "    if total < 50 and not express:", ">=", "<")
+
+        assert test_check._broken_copy(b"    if weight >= 20:\n", chosen) is None
+
+    def test_a_broken_line_whose_place_cannot_be_told_is_left_alone(self, shop):
+        original = "def a(t):\n    if t >= 50:\n        return True\n    return False\n"
+        broken = original.replace("return True", "return False")
+        later = "x = 1\n        return False\ny = 2\n        return False\nz = 3\n"  # twice, and nothing around it is as it was
+        (shop / "shipping.py").write_text(later)
+        note = shop / test_check.RESTORE_RELATIVE
+        note.parent.mkdir(parents=True, exist_ok=True)
+        test_check._write_note(note, "shipping.py", original.encode(), broken.encode())
+
+        assert test_check.restore_leftover(shop) is False
+        assert (shop / "shipping.py").read_text() == later and not note.exists()
+
+    def test_the_check_itself_first_puts_back_what_a_killed_one_left(self, shop):
+        broken = SHIPPING.replace(">= 50", "< 50")
+        (shop / "shipping.py").write_text(broken)
+        note = shop / test_check.RESTORE_RELATIVE
+        note.parent.mkdir(parents=True, exist_ok=True)
+        test_check._write_note(note, "shipping.py", SHIPPING.encode(), broken.encode())
+
+        test_check.check(shop, {"test_check_breaks": 1}, lambda: (False, "ran"), random.Random(3))
+
+        assert (shop / "shipping.py").read_text() == SHIPPING
+
+    def test_a_file_nobody_may_write_is_checked_too_and_stays_read_only(self, shop):
+        (shop / "shipping.py").chmod(0o444)
+        seen = []
+
+        blocking, _notes = test_check.check(
+            shop, {"test_check_breaks": 1}, lambda: (seen.append((shop / "shipping.py").read_text()), (False, "ran"))[1], random.Random(3))
+
+        assert blocking == [] and seen[0] != SHIPPING
+        assert (shop / "shipping.py").read_text() == SHIPPING and (shop / "shipping.py").stat().st_mode & 0o777 == 0o444
+
+    @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="Windows has no such signal")
+    @pytest.mark.parametrize("name", ["SIGHUP", "SIGTERM"])
+    def test_a_closed_terminal_puts_the_file_back(self, shop, name):
+        script = shop.parent / "drive.py"
+        script.write_text(
+            f"import sys, time, random\nsys.path.insert(0, {str(ROOT / 'hooks')!r})\nimport pilot_assist_test_check as t\n"
+            f"t.check({str(shop)!r}, {{'test_check_breaks': 1}}, lambda: (print('broken', flush=True), time.sleep(30)), random.Random(3))\n")
+        driver = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+        try:
+            assert driver.stdout.readline() == "broken\n"
+            assert (shop / "shipping.py").read_text() != SHIPPING
+            driver.send_signal(getattr(signal, name))
+            driver.wait(timeout=10)
+        finally:
+            driver.kill()
+            driver.wait()
+
+        assert (shop / "shipping.py").read_text() == SHIPPING and not (shop / test_check.RESTORE_RELATIVE).exists()

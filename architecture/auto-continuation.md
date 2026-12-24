@@ -40,7 +40,7 @@ Three Python components that replace bash session hooks and add automatic sessio
 │    - Increment compaction counter                       │
 │    - Trigger immediate handoff preparation              │
 │                                                         │
-│  Orchestrator (shared/orchestrator.md) runs inside      │
+│  A /pilot-assist run goes on inside each session        │
 │  Auto-continue manages the boundary between sessions    │
 └─────────────────────────────────────────────────────────┘
 ```

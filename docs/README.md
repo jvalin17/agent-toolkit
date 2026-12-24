@@ -10,7 +10,7 @@ Public design documentation for Agent Toolkit — how skills, hooks, gates, and 
 | [**Daily workflow**](workflow.md) | Day-to-day users | Commit, push, finalize, gate profiles |
 | [**Install & updates**](install-and-updates.md) | Claude Code users | First setup, auto-sync, manual refresh |
 | [**Other LLMs**](other-llms.md) | Cursor, GPT, Gemini, etc. | Hooks, project rules and what is enforced on each |
-| [**Skills reference**](skills.md) | All users | All 14 skills and gated skills |
+| [**Skills reference**](skills.md) | All users | All 18 skills and gated skills |
 | [**Configuration**](configuration.md) | Project admins | `gates.json`, presets, signed mode |
 | [**Language support**](languages.md) | Rust, Go, Java, Kotlin, front-end, Databricks, SQL projects | What the hooks recognise in each language, and the limits |
 | [**Gate unlock**](../shared/gate-unlock.md) | Teams adopting gates | Legacy vs signed, rare options |
@@ -30,7 +30,7 @@ Product intent and acceptance criteria — written before implementation.
 
 | Doc | Topic |
 |-----|-------|
-| [Guardrails](../shared/guardrails.md) | 26 guardrail rules across 9 groups (G-*) |
+| [Guardrails](../shared/guardrails.md) | The guardrail rules, in groups (G-*) |
 | [Report format](../shared/report-format.md) | Canonical report schema |
 | [Troubleshooting](../shared/troubleshooting.md) | Common gate/hook failures |
 
@@ -52,7 +52,7 @@ Product intent and acceptance criteria — written before implementation.
 ## Repo map (design-relevant paths)
 
 ```
-skills/          Workflow definitions (14 skills)
+skills/          Workflow definitions (18 skills)
 hooks/           Structural enforcement (gate_hook, finalize_report, session_monitor, …)
 gate/            JWT attest/verify (copied to .agent-toolkit/gate/ on install)
 shared/          Guardrails, gate-unlock, report-format

@@ -187,8 +187,12 @@ def _extract_settings_commands(settings: dict) -> list[str]:
 def check_hook_integrity(
     project_dir: Path,
     settings_path: Optional[Path],
+    in_claude_code: bool = True,
 ) -> List[str]:
     """Check toolkit hooks exist and are registered in ~/.claude/settings.json.
+
+    Another host registers them in its own file, and a hook that runs there is
+    the proof: ``in_claude_code=False`` leaves Claude Code's settings out of it.
 
     Does NOT look for hooks under project_dir/hooks/ — that path is not used
     by the harness. Returns list of warning strings.
@@ -204,6 +208,9 @@ def check_hook_integrity(
             )
         elif not hook_name.endswith(".py") and not os.access(hook_path, os.X_OK):
             warnings.append(f"NOT EXECUTABLE: {hook_name}")
+
+    if not in_claude_code:
+        return warnings
 
     if settings_path and settings_path.is_file():
         try:
@@ -522,7 +529,8 @@ def main() -> int:
     session_dir = project_dir / ".session"
 
     # 0. Pull + sync toolkit (session load)
-    if event.get("asked_by") != "host_hook":  # the update links into ~/.claude, which is Claude Code's
+    in_claude_code = event.get("asked_by") != "host_hook"
+    if in_claude_code:  # the update links into ~/.claude, which is Claude Code's
         run_toolkit_update()
 
     # 1. Load config from gates.json
@@ -544,7 +552,7 @@ def main() -> int:
     gate_warnings = clear_stale_gates(project_dir)
 
     # 4. Hook integrity check
-    integrity_warnings = check_hook_integrity(project_dir, settings_path)
+    integrity_warnings = check_hook_integrity(project_dir, settings_path, in_claude_code)
     all_warnings = gate_warnings + integrity_warnings + session_warnings(project_dir)
 
     # 5. Scan project files
@@ -599,6 +607,13 @@ def main() -> int:
         role_context=role_context,
         canary=canary,
     )
+
+    try:
+        import pilot_door
+
+        context = "\n".join([*pilot_door.put_back_leftovers(project_dir), context])
+    except Exception as exc:  # noqa: BLE001 — said, and the session starts; the next precommit tries again
+        sys.stderr.write(f"A file a stopped check left changed could not be put back: {exc}\n")
 
     if event.get("source") in (None, "", "startup", "clear"):  # not in the middle of a session that goes on
         try:

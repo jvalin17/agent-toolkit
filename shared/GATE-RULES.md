@@ -1,6 +1,6 @@
-# Gate Rules (exhaustive)
+# Gate Rules
 
-These are the **only** things the precommit gate checks. If a requirement is not on this list, it does not exist. Do not invent additional requirements.
+This is what the precommit gate checks. Do not invent additional requirements. What the gate prints counts: a reason it gives is real also when it is not on this list, such as the extra checks of a run whose skill says so.
 
 ## Mechanical checks (run by finalize_report.py, not the agent)
 
@@ -41,4 +41,4 @@ If CI fails, read the actual error log (`gh run view <id> --log-failed`) before 
 - Number of test files
 - Specific lint rules beyond what ruff enforces
 - File naming conventions beyond what ruff checks
-- Any requirement not listed above
+- Any requirement that is neither listed above nor printed by the gate

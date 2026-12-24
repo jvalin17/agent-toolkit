@@ -72,7 +72,17 @@ SAYS_NOTHING = ("nothing", "none", "na", "n/a", "tbd", "todo", "")
 ENDPOINT = re.compile(
     r"@\w+\.(?:route|get|post|put|patch|delete)\(|\b(?:app|router|server)\.(?:get|post|put|patch|delete|all)\(\s*[\"'`/]|"
     r"\bhttp\.HandleFunc\(|\.(?:GET|POST|PUT|PATCH|DELETE)\(\s*\"|@(?:Get|Post|Put|Patch|Delete|Request)Mapping\b|"
-    r"\[Http(?:Get|Post|Put|Patch|Delete)\b|\bRoute::(?:get|post|put|patch|delete)\(|^\s*(?:get|post|put|patch|delete)\s+['\"]/|\bpath\(\s*[\"']"
+    r"\[Http(?:Get|Post|Put|Patch|Delete)\b|\bRoute::(?:get|post|put|patch|delete)\(|^\s*(?:get|post|put|patch|delete)\s+['\"]/|\bpath\(\s*[\"']|"
+    # Go: net/http, gorilla and chi, whose methods start with a capital and take the handler as well; C#'s MapGet.
+    r"\.Handle(?:Func)?\(\s*[\"`](?:[A-Z]+ )?[^\"`]*/|\.Map(?:Get|Post|Put|Patch|Delete)\(\s*\"|"
+    r"\b(?!(?:http|cache|session|\w*[cC]lient)\.)\w+\.(?:Get|Post|Put|Patch|Delete)\(\s*[\"`]/[^\"`]*[\"`]\s*,|"
+    # JavaScript: only on something called an app, a router or a server; `api.get("/x")` is more often a call to one.
+    r"\b(?:\w*(?:App|Router|Server|Routes)|routes|fastify|hono|elysia)\.(?:get|post|put|patch|delete|all)\(\s*[\"'`]/|"
+    r"\b(?:fastify|server)\.route\(\s*\{|\b\w*[rR]outer\.route\(\s*[\"'`]/|"
+    # Rust (actix, rocket, axum), NestJS and Micronaut, JAX-RS, Ktor, aiohttp, Django's older forms.
+    r"#\[(?:get|post|put|patch|delete)\(\s*\"|\.route\(\s*\"[^\"]*\"\s*,|^\s*@(?:Get|Post|Put|Patch|Delete|All)\(|"
+    r"^\s*@(?:GET|POST|PUT|PATCH|DELETE)\s*$|^\s*(?:get|post|put|patch|delete)\(\s*\"[^\"]*\"\s*\)\s*\{|"
+    r"\.add_(?:get|post|put|patch|delete)\(\s*[\"']|\b(?:re_path|url)\(\s*r?[\"']\^"
 )
 ROW_KEYS = ("element", "does", "must_not", "requirement")
 MAX_LISTED = 8
