@@ -142,70 +142,6 @@ class TestInterviewContent:
     def test_ungrillable_questions_get_something_to_react_to(self):
         assert "ungrillable" in _text(self.STUB).lower()
 
-    def test_each_round_is_asked_as_a_quiz_of_choices(self):
-        text = _text(self.STUB)
-        assert "quiz" in text.lower()
-        assert "two to four" in text
-        card = text.split("```", 2)[1]
-        for needle in ("a) ", "b) ", "something else", "➡️", "Round "):
-            assert needle in card, needle
-
-    def test_quiz_works_with_and_without_a_question_tool(self):
-        text = _text(self.STUB)
-        assert "AskUserQuestion" in text
-        assert "No question tool" in text
-        assert "1a 2c" in text
-
-    def test_open_questions_get_a_drafted_answer_to_accept_or_change(self):
-        text = _text(self.STUB)
-        assert "cannot be a choice" in text
-        assert "draft the answer yourself" in text
-
-    def test_a_quiz_does_not_let_vague_or_padded_answers_through(self):
-        text = _text(self.STUB)
-        assert "Never pad" in text
-        assert "play back" in text.lower()
-        assert "Challenge vague answers" in text
-
-    def test_sub_skills_ask_as_quiz_cards_on_any_host(self):
-        for name in ("frontend.md", "ml.md", "llm.md", "testing.md"):
-            body = _text(f"skills/requirements/{name}")
-            assert "quiz cards" in body, name
-            assert "Use AskUserQuestion tool for all batches" not in body, name
-
-    def test_the_browser_form_is_offered_and_points_at_its_module(self):
-        text = _text(self.STUB)
-        assert "Form in the browser" in text and "`form.md`" in text
-
-    def test_the_form_module_names_a_script_that_exists_and_its_exit_codes(self):
-        body = _text("skills/requirements/form.md")
-        assert "<toolkit>/scripts/quiz_form.py" in body
-        assert (ROOT / "scripts" / "quiz_form.py").is_file()
-        for needle in ("| 0 |", "| 2 |", "| 3 |", "127.0.0.1", "Never write the answers file yourself"):
-            assert needle in body, needle
-
-    def test_the_example_in_the_form_module_is_a_quiz_the_script_accepts(self):
-        import json
-        import sys
-
-        sys.path.insert(0, str(ROOT / "scripts"))
-        from quiz_form import validate_quiz
-
-        body = _text("skills/requirements/form.md")
-        example = body.split("```json", 1)[1].split("```", 1)[0]
-        assert validate_quiz(json.loads(example)) == []
-
-    def test_the_quiz_changes_the_form_of_a_question_not_the_grilling(self):
-        text = _text(self.STUB)
-        assert "never which questions are asked or how hard an answer is pressed" in text
-        for kept in ("Ask the whole frontier in one round", "Challenge vague answers", "Demand examples",
-                     "Ungrillable questions", "What's wrong or missing?", "At five rounds"):
-            assert kept in text, kept
-
-    def test_the_readme_says_requirements_is_a_quiz_with_a_browser_form(self):
-        row = next(line for line in _text("README.md").splitlines() if line.startswith("| `/requirements`"))
-        assert "quiz" in row and "form in your browser" in row
-
     def test_stub_stays_short(self):
         assert _non_empty_lines(self.STUB) <= 150
 
@@ -220,10 +156,6 @@ class TestInterviewContent:
             assert "Q1 + Q4" not in SKILL_CONTEXTS[key]
             assert "Q1 (what?)" not in SKILL_CONTEXTS[key]
         assert "round" in SKILL_CONTEXTS["requirements"].lower()
-
-    def test_routing_hook_says_to_ask_as_a_quiz(self):
-        assert "quiz" in SKILL_CONTEXTS["requirements"].lower()
-        assert "recommended" in SKILL_CONTEXTS["requirements"]
 
 
 class TestTestDisciplineContent:

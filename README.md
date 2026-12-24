@@ -103,7 +103,7 @@ Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro)
 | Skill | Role |
 |-------|------|
 | `/autopilot` | Whole pipeline for one task, stays in it until gates are green |
-| `/requirements` | Specs (front if missing): an interview in rounds, each question a quiz card with answers to pick from, in chat or as a form in your browser |
+| `/requirements` | Specs (front if missing) |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
 | `/implementation` | TDD build |
