@@ -178,6 +178,7 @@ Hooks block bypass. Agent text in `findings.json` is not trusted alone.
 /agent-toolkit-mode safe                          # mid-session
 # gates.json: { "mode": "safe" }                  # permanent
 AGENT_TOOLKIT_MODE=safe claude "Build auth"       # one session
+agent-toolkit-setup                               # a few questions, then what to expect
 agent-toolkit-setup --balanced                    # → default
 agent-toolkit-setup --guarded                     # → standard
 agent-toolkit-setup --lockdown                    # → safe

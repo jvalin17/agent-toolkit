@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""tdd_enforce.py — TDD reminder or strict block before file edits.
+"""tdd_enforce.py — no source edit before its test.
 
-Runs as PreToolUse hook on Edit and Write tools.
-Default (`tdd_mode: remind`): injects TDD reminder context.
-Strict (`tdd_mode: strict`): blocks source edits until a test exists or
-a test file was edited in the last 5 tool calls (F2.5).
+Runs as PreToolUse hook on Edit and Write tools. In a mode with TDD it
+blocks a source edit until a test for the file exists or a test file was
+edited a moment ago (F2.5).
 """
 
 if __name__ == "__main__":  # developer mode: first, before any other import (dev_mode.py)

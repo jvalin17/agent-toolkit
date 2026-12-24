@@ -1,4 +1,4 @@
-"""Preset and setting definitions for setup_modes.
+"""Presets and start questions for setup_modes.
 
 The mode names come from hooks/toolkit_names.py; hooks/mode_resolver.py says
 what each mode turns on.
@@ -11,74 +11,16 @@ _HOOKS = str(Path(__file__).resolve().parents[1] / "hooks")
 if _HOOKS not in sys.path:
     sys.path.insert(0, _HOOKS)
 
-from toolkit_names import MODE_NAMES  # noqa: E402
+from toolkit_names import MODE_NAMES  # noqa: E402, F401 — setup_modes takes it from here
 
-SETTINGS = [
-    {
-        "key": "mode",
-        "label": "Enforcement mode",
-        "description": "Controls which checks are enforced (TDD, plan ordering, precommit, reviewer)",
-        "example": "default = TDD + precommit, safe = all checks + reviewer on push",
-        "type": "choice",
-        "options": list(MODE_NAMES),
-    },
-    {
-        "key": "skill_routing",
-        "label": "Skill routing",
-        "description": "Auto-detects what you're doing and suggests the right workflow",
-        "example": '"fix the login bug" -> routes to /debug_tool skill',
-        "type": "bool",
-        "options": ["on", "off"],
-    },
-    {
-        "key": "eval_threshold",
-        "label": "Eval threshold",
-        "description": "Minimum /evaluate percentage to pass gate",
-        "example": "Range: 0-100. Default: 95",
-        "type": "int",
-        "options": None,
-    },
-    {
-        "key": "continue",
-        "label": "Continue mode",
-        "description": "Sessions restart when context runs out (agent-toolkit-continue continues /pilot-assist)",
-        "example": "Uses agent-toolkit-continue wrapper for long-running tasks",
-        "type": "bool",
-        "options": ["on", "off"],
-    },
-    {
-        "key": "max_session_minutes",
-        "label": "Time limit",
-        "description": "Hard stop after N minutes. 0 = only stops on context exhaustion",
-        "example": "Useful for preventing runaway sessions",
-        "type": "int",
-        "options": None,
-    },
-    {
-        "key": "gate_protect",
-        "label": "Gate protection",
-        "description": "Blocks the agent from writing gate files directly (prevents bypassing /precommit)",
-        "example": "on = only hooks/finalize_report.py can write .gates/ (default)",
-        "type": "bool",
-        "options": ["off", "on"],
-    },
-    {
-        "key": "report_protect",
-        "label": "Report protection",
-        "description": "Blocks the agent from writing reports/ directly (prevents forged skill reports)",
-        "example": "on = only hooks/finalize_report.py can write reports/ (default)",
-        "type": "bool",
-        "options": ["off", "on"],
-    },
-    {
-        "key": "model",
-        "label": "Model",
-        "description": "Which LLM to use. 'auto' = whatever the tool defaults to",
-        "example": "any model name your tool accepts",
-        "type": "str",
-        "options": None,
-    },
-]
+from toolkit_settings import setting  # noqa: E402
+
+LABELS = {
+    "mode": "Enforcement mode", "skill_routing": "Skill routing", "eval_threshold": "Eval threshold", "continue": "Continue mode",
+    "max_session_minutes": "Time limit", "gate_protect": "Gate protection", "report_protect": "Report protection", "model": "Model",
+}
+# The settings a preset decides. Their meaning and defaults are in hooks/toolkit_settings.py.
+SETTINGS = [{"key": key, "label": label, "options": list(setting(key).choices) or None} for key, label in LABELS.items()]
 
 PRESETS = {
     "quick": {
@@ -123,25 +65,39 @@ PRESETS = {
     },
 }
 
-PRESET_DESCRIPTIONS = {
-    "quick": (
-        "No enforcement — for local experiments only.\n"
-        "                 Good for: learning the toolkit layout\n"
-        '                 Prefer: balanced or guarded for real work'
-    ),
-    "balanced": (
-        "TDD + precommit enforced. Commits gated.\n"
-        '                 Good for: daily development, solo projects\n'
-        '                 Example: "Guide me but let me work"'
-    ),
-    "guarded": (
-        "TDD + plan + precommit enforced. Time-limited.\n"
-        '                 Good for: production code, team branches\n'
-        '                 Example: "Check my work before it ships"'
-    ),
-    "lockdown": (
-        "All checks + reviewer on push. Time-limited.\n"
-        '                 Good for: regulated code, compliance, audits\n'
-        '                 Example: "Nothing ships without full review"'
-    ),
-}
+# The questions a project starts with. Each case: (what it is called, what it is good for, what the user
+# will notice, the settings it stands for). "recommended" is the case that Enter takes.
+QUESTIONS = (
+    {
+        "ask": "How strict should the toolkit be?",
+        "recommended": 2,
+        "cases": (
+            ("Try it out", "looking around, throwaway code", "Skills work, but commits and pushes are not checked.", {"preset": "quick"}),
+            ("Daily work", "most projects, working alone",
+             "Tests come first, and a commit waits until /precommit has passed. Each change takes a little longer.", {"preset": "balanced"}),
+            ("Production", "code other people depend on",
+             "The same, plus a test plan before the code and spot checks on the result. Expect more steps for each feature.", {"preset": "guarded"}),
+            ("Nothing ships unreviewed", "payments, health data, audits",
+             "The same, plus a review before every push. The slowest, and it uses the most tokens.", {"preset": "lockdown"}),
+        ),
+    },
+    {
+        "ask": "When /pilot-assist builds something, should it teach you what it built?",
+        "recommended": 1,
+        "cases": (
+            ("Yes", "learning the code, checking each step",
+             "After each part it explains the stack, how data moves, new syntax and patterns, then waits for you. A build takes longer.",
+             {"pilot_assist_learning": True}),
+            ("No", "code you know well, or leaving it to work alone",
+             "It builds without stopping to explain. You read the result at the end.", {"pilot_assist_learning": False}),
+        ),
+    },
+    {
+        "ask": "Should a long session be stopped?",
+        "recommended": 1,
+        "cases": (
+            ("No limit", "being there while it works", "A session goes on until its context is full.", {"max_session_minutes": 0}),
+            ("Stop after 200 minutes", "keeping the cost in hand", "The session stops there and leaves a handoff to go on from.", {"max_session_minutes": 200}),
+        ),
+    },
+)

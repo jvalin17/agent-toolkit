@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Setup wizard for agent-toolkit modes.
 
-Interactive wizard or CLI one-liners to configure gates.json.
-Offers named presets (quick/balanced/guarded/lockdown) as starting
-points, with full customization of every setting.
+With no option it asks a few questions, explains each case, says what to
+expect and saves the answers in gates.json. Presets and single settings can
+also be given as options, with no questions.
 
 Usage:
-    python3 scripts/setup_modes.py                    # interactive wizard
+    python3 scripts/setup_modes.py                    # the start questions
     python3 scripts/setup_modes.py --quick             # preset, no questions
     python3 scripts/setup_modes.py --tdd off --model NAME  # individual flags
     python3 scripts/setup_modes.py --status            # show current config
@@ -20,19 +20,22 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from setup_modes_data import MODE_NAMES, PRESET_DESCRIPTIONS, PRESETS, SETTINGS
+from setup_modes_data import MODE_NAMES, PRESETS, QUESTIONS, SETTINGS
 from setup_modes_io import (
     apply_overrides,
     apply_preset,
-    build_full_config,
+    expectations,
     format_value,
+    load_config_strictly,
     refused_commands,
     set_legacy_gate_mode,
     UnreadableConfig,
     show_confirmation,
     show_status,
+    with_preset,
     write_config,
 )
+from toolkit_settings import SETTINGS as ALL_SETTINGS, Setting
 
 # Re-export for tests
 __all__ = [
@@ -46,91 +49,75 @@ __all__ = [
 ]
 
 
-def prompt_choice(setting: dict, current_value) -> object:
-    """Prompt user for a single setting. Returns new value or current."""
-    key = setting["key"]
-    label = setting["label"]
-    description = setting["description"]
-    example = setting["example"]
-    stype = setting["type"]
-    current_display = format_value(key, current_value)
+def ask_case(question: dict, number: int) -> dict:
+    """Ask one start question until the answer is one of its cases. Returns the settings that case stands for."""
+    cases, recommended = question["cases"], question["recommended"]
+    print(f"\n{number}. {question['ask']}\n")
+    for i, (name, good_for, notice, _settings) in enumerate(cases, 1):
+        print(f"  {i}) {name}{'  (recommended)' if i == recommended else ''}")
+        print(f"     Good for: {good_for}")
+        print(f"     What you will notice: {notice}\n")
+    while True:
+        raw = input(f"Your choice [{recommended}]: ").strip() or str(recommended)
+        if raw in [str(i) for i in range(1, len(cases) + 1)]:
+            return dict(cases[int(raw) - 1][3])
+        print(f"Type a number from 1 to {len(cases)}, or press Enter for {recommended}.")
 
-    print(f"\n  {label} [{current_display}]")
-    print(f"    What: {description}")
-    print(f"    Example: {example}")
 
-    if stype == "bool":
-        raw = input(f"    on/off [{current_display}]: ").strip().lower()
-        if not raw:
-            return current_value
-        return raw in ("on", "true", "1", "yes")
-    if stype == "choice":
-        options = ", ".join(setting["options"])
-        raw = input(f"    {options} [{current_display}]: ").strip().lower()
-        if not raw:
-            return current_value
-        if raw in setting["options"]:
-            return raw
-        print(f"    Invalid choice. Keeping: {current_display}")
-        return current_value
-    if stype == "int":
-        display_hint = "0=none" if key == "max_session_minutes" else ""
-        raw = input(f"    Enter number {display_hint} [{current_display}]: ").strip()
-        if not raw:
-            return current_value
-        if raw.lower() == "none":
-            return 0
-        try:
-            return int(raw)
-        except ValueError:
-            print(f"    Not a number. Keeping: {current_display}")
-            return current_value
-    if stype == "str":
-        raw = input(f"    [{current_display}]: ").strip()
-        return raw if raw else current_value
-    return current_value
+def ask_setting(one: Setting, config: dict) -> None:
+    """Ask for one setting. Enter leaves it alone, so an untouched setting keeps following the toolkit's default."""
+    now = format_value(one.key, config[one.key]) if one.key in config else one.unset.replace("`", "") or format_value(one.key, one.default)
+    takes = "on/off" if isinstance(one.default, bool) else ", ".join(one.choices) or ("a number" if isinstance(one.default, int) else "text")
+    print(f"\n  {one.key}: {one.what}")
+    raw = input(f"    {takes} [{now}]: ").strip()
+    if not raw:
+        return
+    value: object = raw
+    if isinstance(one.default, bool):
+        value = {"on": True, "yes": True, "true": True, "off": False, "no": False, "false": False}.get(raw.lower())
+    elif one.choices:
+        value = raw.lower() if raw.lower() in one.choices else None
+    elif isinstance(one.default, int):
+        value = int(raw) if raw.isdigit() else None
+    if value is None:
+        print(f"    That is not one of: {takes}. Left as it was: {now}")
+        return
+    for _key, reason in refused_commands({one.key: value}):
+        print(f"    {one.key} not set: {reason}")
+        return
+    config[one.key] = value
 
 
 def interactive_wizard(project_dir: Path) -> Optional[dict]:
-    """Run the full interactive wizard. Returns config or None if cancelled."""
-    print("\n=== Agent Toolkit Setup ===\n")
-    print("Pick a starting point (you can customize after):\n")
-
-    for i, (name, desc) in enumerate(PRESET_DESCRIPTIONS.items(), 1):
-        print(f"  {i}. {name:<10} — {desc}\n")
-    print(f"  5. {'custom':<10} — Set every option yourself\n")
-
-    raw = input("Choice [1-5]: ").strip()
-    choice_map = {"1": "quick", "2": "balanced", "3": "guarded", "4": "lockdown"}
-
-    if raw in choice_map:
-        preset_name = choice_map[raw]
-        config = dict(PRESETS[preset_name])
-        print(f"\n--- You picked: {preset_name} ---\n")
-    elif raw == "5":
-        config = dict(PRESETS["balanced"])
-        print("\n--- Custom mode (starting from balanced defaults) ---\n")
-    else:
-        print("Invalid choice.")
+    """The start questions: each case explained, then what to expect. Returns the settings, or None when nothing was written."""
+    try:
+        config = load_config_strictly(project_dir)
+    except UnreadableConfig as error:
+        print(str(error))
         return None
+    print("\n=== Agent Toolkit: how should it work in this project? ===")
+    print(f"\n{len(QUESTIONS)} questions. Enter takes the recommended answer. Nothing is saved until you say yes.")
+    for number, question in enumerate(QUESTIONS, 1):
+        answer = ask_case(question, number)
+        preset = answer.pop("preset", None)
+        if preset:
+            config = with_preset(preset, config)
+        config.update(answer)
 
-    print("Customize? Each setting is explained. Press Enter to keep default.\n")
+    if input("\nGo through every other setting as well? Most projects never need to. [y/N]: ").strip().lower() in ("y", "yes"):
+        for one in ALL_SETTINGS:
+            if one.asked:
+                ask_setting(one, config)
 
-    for setting in SETTINGS:
-        key = setting["key"]
-        current = config.get(key)
-        config[key] = prompt_choice(setting, current)
-
-    full_config = build_full_config(config)
-    show_confirmation(full_config)
-
-    confirm = input("Write to gates.json? [yes / no]: ").strip().lower()
-    if confirm in ("yes", "y"):
-        write_config(full_config, project_dir)
-        print(f"\nWritten to {project_dir / 'gates.json'}")
-        return full_config
-    print("Cancelled. No changes made.")
-    return None
+    print("\n--- What to expect ---\n")
+    for sentence in expectations(config):
+        print(f"  - {sentence}")
+    if input("\nSave this for the project? [yes/no]: ").strip().lower() not in ("yes", "y"):
+        print("Nothing was changed.")
+        return None
+    write_config(config, project_dir)
+    print(f"\nSaved in {project_dir / 'gates.json'}. Every setting: agent-toolkit-setup --status")
+    return config
 
 
 def parse_args(argv=None):
@@ -277,8 +264,11 @@ def main(argv=None) -> int:
         show_confirmation(config)
         return 0
 
-    interactive_wizard(project_dir)
-    return 0
+    try:
+        return 0 if interactive_wizard(project_dir) else 1
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped. Nothing was changed.")
+        return 1
 
 
 if __name__ == "__main__":

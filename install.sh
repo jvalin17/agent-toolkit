@@ -738,6 +738,8 @@ fi
 echo ""
 echo "Done. Installed: $installed, Skipped: $skipped, Cleaned: $cleaned"
 echo ""
+echo "Next: in your project, run agent-toolkit-setup. It asks a few questions and says what to expect."
+echo ""
 echo "Skills available as slash commands:"
 for skill_dir in "$SKILLS_SRC"/*/; do
     [ -d "$skill_dir" ] || continue

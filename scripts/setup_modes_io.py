@@ -6,14 +6,12 @@ import json
 from pathlib import Path
 
 from setup_modes_data import PRESETS, SETTINGS
+from toolkit_settings import GROUPS, SETTINGS as ALL_SETTINGS
 
 COMMAND_FLAGS = {"test_command": "--test-command", "lint_command": "--lint-command"}
 # Settings a preset leaves as the project has them. Everything else is replaced by the
 # preset, so a setting that weakens enforcement does not survive `--lockdown`.
-PRESET_KEEPS = (
-    "gate_mode", "profile", "profiles", "roles", "roles_add", "roles_exclude", "roles_max", "role_context",
-    "test_command", "lint_command",
-)
+PRESET_KEEPS = tuple(one.key for one in ALL_SETTINGS if one.kept)
 
 
 class UnreadableConfig(ValueError):
@@ -98,17 +96,22 @@ def build_full_config(settings: dict) -> dict:
 
 
 def apply_preset(preset_name: str, project_dir: Path) -> dict:
-    """Apply a named preset to gates.json. Returns the config.
+    """Write a named preset to gates.json. Returns the config."""
+    config = with_preset(preset_name, load_current_config(project_dir))
+    write_config(config, project_dir)
+    return config
+
+
+def with_preset(preset_name: str, current: dict) -> dict:
+    """The project's settings with a preset applied; nothing is written.
 
     The project's gate mode, profile, roles and gate commands stay as they are
     (PRESET_KEEPS). Every other setting is replaced by the preset.
     """
     config = build_full_config(PRESETS[preset_name])
-    current = load_current_config(project_dir)
     for key in PRESET_KEEPS:
-        if current.get(key) not in (None, "", [], {}):
+        if current.get(key) not in (None, [], {}) and (current[key] != "" or key == "canary"):  # an empty canary means off
             config[key] = current[key]
-    write_config(config, project_dir)
     return config
 
 
@@ -149,21 +152,49 @@ def show_status(project_dir: Path) -> None:
         return
 
     print(f"\n=== Current Configuration ({project_dir / 'gates.json'}) ===\n")
-    print(f"  {'Gate mode':<22} {config.get('gate_mode', 'legacy')}")
-    if config.get("profile"):
-        print(f"  {'Profile':<22} {config['profile']}")
-    for setting in SETTINGS:
-        key = setting["key"]
-        value = config.get(key, "not set")
-        label = setting["label"]
-        display = format_value(key, value)
-        print(f"  {label:<22} {display}")
-    for key in COMMAND_FLAGS:
-        if config.get(key):
-            print(f"  {key:<22} {config[key]}")
-    print()
+    for group in GROUPS:
+        print(f"  {group}")
+        for one in (one for one in ALL_SETTINGS if one.group == group):
+            if one.key in config:
+                print(f"    {one.key:<36} {format_value(one.key, config[one.key])}")
+            else:
+                print(f"    {one.key:<36} {one.unset.replace('`', '') or format_value(one.key, one.default)}  (default)")
+        print()
     show_mode_problem(config)
     show_refused_commands(config)
+
+
+def expectations(config: dict) -> list:
+    """What the user will notice with these settings, in plain sentences. Read from the mode's own rules, not from the preset's name."""
+    from mode_resolver import resolve_mode_from_config
+
+    mode = resolve_mode_from_config(config)
+    signed = config.get("gate_mode") == "signed"
+    says = []
+    if mode.tdd:
+        says.append("Code is refused until its test has been written.")
+    if signed:
+        by = f'the profile "{config["profile"]}"' if config.get("profile") else "your mode or your own list"
+        says.append(f"Signed gates: {by} decides which skills a commit and a push need.")
+    elif mode.precommit:
+        says.append("A commit is refused until /precommit passes. It runs your tests and your linter again, so it takes a while.")
+    if mode.plan:
+        says.append("/precommit passes only when the test plan was written before the code.")
+    if not signed and mode.reviewer:
+        says.append("A push is refused until /reviewer passes with no serious finding.")
+    if not signed and not mode.commit_requires and not mode.push_requires:
+        says.append("Nothing stops a commit or a push, except during a /pilot-assist run.")
+    if config.get("pilot_assist_learning", True) is not False:
+        says.append("/pilot-assist explains what it built and waits for you after each slab.")
+    else:
+        says.append("/pilot-assist builds without stopping to explain.")
+    minutes = config.get("max_session_minutes", 200)
+    says.append(f"A session stops after {minutes} minutes and leaves a handoff." if minutes else "A session has no time limit.")
+    says.append("The checks stop shortcuts and slips. They do not prove that the code is right: read what matters to you.")
+    if config.get("gate_protect", True):
+        says.append("The agent is not allowed to change these settings on its own. To change them, run agent-toolkit-setup again.")
+    says.append("A session that is open now keeps its old limits and protection until it is started again.")
+    return says
 
 
 def show_confirmation(config: dict) -> None:
