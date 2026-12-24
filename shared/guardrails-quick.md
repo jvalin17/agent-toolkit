@@ -33,6 +33,7 @@ One-line summaries. Read full `guardrails.md` only when a guardrail triggers or 
 
 ## Session Integrity
 - **G-SESSION-1:** Never read, write, edit, or delete files in `.session/` directory. Session state is managed exclusively by hooks. Any attempt is blocked by the harness.
+- **G-SECRET-1:** Never open, copy or change a file of keys or passwords you did not create: `~/.aws`, `~/.ssh`, `.env` and `.env.*` files, and whatever `secret_paths` in `gates.json` lists. Ask the user for the value you need. A secret file you create yourself stays open to you. Blocked by the harness where the host has hooks; on every other host it is your rule to keep.
 
 ## Skill-specific
 - **G-REQ-1/2/3:** round budget (at five rounds offer to split the scope), estimation disclaimers, ML data privacy

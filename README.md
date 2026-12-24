@@ -18,6 +18,7 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 |---|---|---|---|
 | Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host <name>` | Only through `scripts/atk.py commit` / `push` |
 | Test-first order, protected paths | Hook | Hook, after the same install | Instructions only |
+| Key and password files (`~/.aws`, `~/.ssh`, `.env`) closed to the agent unless it created them | Hook | Hook, after the same install | Instructions only |
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
 | Tests and lint at commit time | Re-run by the toolkit | Re-run by the toolkit | Re-run by the toolkit |
 | Language checks: tests found and scored, a test before new code, skipped or deleted tests caught | Hook and commit gate | Hook and commit gate | Only at `scripts/atk.py commit` |
@@ -191,6 +192,8 @@ agent-toolkit-setup --balanced                    # → default
 agent-toolkit-setup --guarded                     # → standard
 agent-toolkit-setup --lockdown                    # → safe
 ```
+
+Secret files: `"secret_protect": true` and `"secret_paths": ["~/.aws", "~/.ssh", ".env", ".env.*"]` are the defaults; the agent opens such a file only if it created it ([details](docs/configuration.md#secret-files)).
 
 Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles_exclude"`. Full guide: [docs/configuration.md](docs/configuration.md).
 

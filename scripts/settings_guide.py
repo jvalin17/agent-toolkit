@@ -24,6 +24,8 @@ END = "<!-- /settings -->"
 
 def _row(one: Setting) -> str:
     default = f"not set: {one.unset}" if one.default is None else f"`{json.dumps(one.default)}`"
+    if one.group == "Protection" and one.default is True:
+        default = f"**{default}**"  # leave these on
     choices = f" One of: {', '.join(f'`{choice}`' for choice in one.choices)}." if one.choices else ""
     return f"| `{one.key}` | {default} | {one.what}{choices} |"
 

@@ -97,14 +97,14 @@ def _toolkit_project_marker(project_dir: Path) -> Optional[str]:
 # Keys where an environment override may only STRENGTHEN enforcement. A repo's
 # .claude/settings.json "env" block or a shell rc can set AGENT_TOOLKIT_* for
 # every future session; those must not be able to switch protection off.
-STRENGTHEN_ONLY_BOOLS = {"gate_protect", "report_protect"}
+STRENGTHEN_ONLY_BOOLS = {"gate_protect", "report_protect", "secret_protect"}
 STRENGTHEN_ONLY_MIN_INTS = {"eval_threshold"}
 SKILL_ENFORCE_RANK = {"off": 0, "remind": 1, "block": 2}
 
 
 def _coerce_env(env_val: str, default):
     if isinstance(default, bool):
-        return env_val.lower() in ("true", "1", "yes")
+        return env_val.lower() in ("true", "1", "yes", "on")
     if isinstance(default, int):
         try:
             return int(env_val)

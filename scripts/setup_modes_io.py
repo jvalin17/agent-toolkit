@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from setup_modes_data import PRESETS, QUESTIONS, SETTINGS
+from setup_modes_data import DEFAULT_SECRET_PATHS, PRESETS, QUESTIONS, SETTINGS
 from toolkit_settings import GROUPS, SETTINGS as ALL_SETTINGS
 
 COMMAND_FLAGS = {"test_command": "--test-command", "lint_command": "--lint-command"}
@@ -93,6 +93,8 @@ def build_full_config(settings: dict) -> dict:
         "model": settings.get("model", "auto"),
         "gate_protect": settings.get("gate_protect", True),
         "report_protect": settings.get("report_protect", True),
+        "secret_protect": settings.get("secret_protect", True),
+        "secret_paths": list(settings.get("secret_paths", DEFAULT_SECRET_PATHS)),
     }
 
 

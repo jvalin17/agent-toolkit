@@ -44,6 +44,8 @@ SETTINGS: Tuple[Setting, ...] = (
     Setting("migration_check_command", "Commands", None, "A command that tries your database migrations; it must succeed before a commit of a `/pilot-assist` run.", "no command is run", kept=True, asked=False),
     Setting("gate_protect", "Protection", True, "The agent cannot write `.gates/` or change `gates.json` (G-GATE-1, G-CONFIG-1)."),
     Setting("report_protect", "Protection", True, "The agent cannot write `reports/` by hand (G-REPORT-1)."),
+    Setting("secret_protect", "Protection", True, "The agent cannot open key and password files it did not create (G-SECRET-1)."),
+    Setting("secret_paths", "Protection", ["~/.aws", "~/.ssh", ".env", ".env.*"], "The files `secret_protect` covers. See Secret files below.", kept=True, asked=False),
     Setting("gate_mode", "Teams and CI", "legacy", "`legacy`: pass flags on this machine. `signed`: signed tokens that CI can check.", choices=("legacy", "signed"), kept=True, asked=False),
     Setting("profile", "Teams and CI", None, "With signed gates: which skills a commit and a push need (`minimal`, `standard`, `strict`, `paranoid`).", "decided by the mode", kept=True, asked=False),
     Setting("profiles", "Teams and CI", None, "With signed gates: your own profiles, by name.", "the four built-in ones", kept=True, asked=False),

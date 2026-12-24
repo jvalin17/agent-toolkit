@@ -526,10 +526,10 @@ HOOKEOF
         echo "  [skip] anti-deferral hook (already installed)"
     fi
 
-    # Add session-monitor hook (PreToolUse on Bash|Write|Edit|Skill + UserPromptSubmit)
+    # Add session-monitor hook (PreToolUse + UserPromptSubmit)
     if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | contains("session_monitor"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
         jq --arg cmd "$monitor_cmd" '
-            .hooks.PreToolUse += [{"matcher": "Bash|Write|Edit|Skill", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Session monitor..."}]}]
+            .hooks.PreToolUse += [{"matcher": "Bash|Write|Edit|Read|Skill|mcp__agent-toolkit__stamp_skill", "hooks": [{"type": "command", "command": $cmd, "timeout": 5, "statusMessage": "Session monitor..."}]}]
         ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
         # Also add to UserPromptSubmit for exchange counting
         jq --arg cmd "$monitor_cmd" '
@@ -539,6 +539,8 @@ HOOKEOF
         echo "  [installed] session monitor hook (tracks exchanges, enforces time/context limits)"
     else
         echo "  [skip] session monitor hook (already installed)"
+        # An earlier version registered it for fewer tools: reads never reached it.
+        python3 "$SCRIPT_DIR/scripts/install_check.py" matcher --settings "$SETTINGS_FILE"
     fi
 
     # Add session-monitor PostToolUse hook (byte tracking)

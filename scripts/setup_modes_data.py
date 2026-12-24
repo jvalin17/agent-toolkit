@@ -17,10 +17,13 @@ from toolkit_settings import setting  # noqa: E402
 
 LABELS = {
     "mode": "Enforcement mode", "skill_routing": "Skill routing", "eval_threshold": "Eval threshold", "continue": "Continue mode",
-    "max_session_minutes": "Time limit", "gate_protect": "Gate protection", "report_protect": "Report protection", "model": "Model",
+    "max_session_minutes": "Time limit", "gate_protect": "Gate protection", "report_protect": "Report protection", "secret_protect": "Secret protection", "model": "Model",
 }
 # The settings a preset decides. Their meaning and defaults are in hooks/toolkit_settings.py.
-SETTINGS = [{"key": key, "label": label, "options": list(setting(key).choices) or None} for key, label in LABELS.items()]
+SETTINGS = [{"key": key, "label": label, "type": "bool" if isinstance(setting(key).default, bool) else "choice", "options": list(setting(key).choices) or (["off", "on"] if isinstance(setting(key).default, bool) else None)} for key, label in LABELS.items()]
+
+# The list a new gates.json starts with (the same list hooks/secret_paths.py falls back to).
+DEFAULT_SECRET_PATHS = ["~/.aws", "~/.ssh", ".env", ".env.*"]
 
 PRESETS = {
     "quick": {
@@ -32,6 +35,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": False,
         "report_protect": True,
+        "secret_protect": True,
     },
     "balanced": {
         "mode": "default",
@@ -42,6 +46,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": True,
         "report_protect": True,
+        "secret_protect": True,
     },
     "guarded": {
         "mode": "standard",
@@ -52,6 +57,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": True,
         "report_protect": True,
+        "secret_protect": True,
     },
     "lockdown": {
         "mode": "safe",
@@ -62,6 +68,7 @@ PRESETS = {
         "model": "auto",
         "gate_protect": True,
         "report_protect": True,
+        "secret_protect": True,
     },
 }
 

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from auto_handoff import trigger_auto_handoff
+import secret_paths
 from path_protection import (
     check_gates_blocked,
     check_protected_paths,
@@ -463,6 +464,7 @@ def handle_post_tool_use(
     _write_pilot_assist_handoff(tool_name)
     cancelled = _invalidate_precommit_on_edit(tool_name, file_path, Path.cwd())
     _track_bash_errors(state, tool_name, tool_result)
+    secret_paths.after_tool(tool_name, file_path, command, secret_paths.project_root(Path.cwd()), cwd=Path.cwd())
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
     return state, "\n\n".join(text for text in (edit_warning, send_back, cancelled) if text) or None
@@ -562,6 +564,12 @@ def handle_pre_tool_use(
     )
     if blocked:
         return state, block_msg, True
+
+    secret_msg = secret_paths.before_tool(  # G-SECRET-1
+        tool_name, file_path, command, secret_paths.project_root(Path.cwd()), cwd=Path.cwd(),
+    )
+    if secret_msg:
+        return state, secret_msg, True
 
     # Damage radius warning (non-blocking, injected as context)
     blast_warning = ""

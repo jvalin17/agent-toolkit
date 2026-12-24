@@ -9,5 +9,7 @@
   "model": "auto",
   "gate_protect": true,
   "report_protect": true,
+  "secret_protect": true,
+  "secret_paths": ["~/.aws", "~/.ssh", ".env", ".env.*"],
   "canary": "Hey"
 }
