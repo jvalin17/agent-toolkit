@@ -125,7 +125,16 @@ def cmd_summary(project_dir: Path, args) -> int:
 
     written, message = feature_log.add_entry(project_dir, args.change, args.requirement, args.stage)
     print(message if written else f"pilot-assist: {message}")
+    if written and _a_slab_is_done(project_dir, args.stage):
+        print('Learning is on. Now run `atk.py pilot-assist learn explain --item "<slab name>"` and follow the prompt it ends with.', file=sys.stderr)
     return 0 if written else 1
+
+
+def _a_slab_is_done(project_dir: Path, stage: str) -> bool:
+    import pilot_assist_learning as learning
+    from pilot_assist_decisions import _stage
+
+    return _stage(project_dir, stage) == "implementation" and learning.is_on(project_dir)
 
 
 def cmd_review(project_dir: Path) -> int:
@@ -175,7 +184,11 @@ def cmd_learn(project_dir: Path, what: str, args) -> int:
         found = learning.stale(project_dir)
         print("\n".join(found) if found else "pilot-assist: every note still matches the code.")
         return 0
-    print(learning.explain(project_dir, args.item), end="")
+    if what == "idea":
+        found, message = learning.idea(project_dir, args.name, args.text, args.replace)
+        print(message)
+        return 0 if found else 1
+    print(learning.explain(project_dir, args.item) + learning.after_slab(project_dir), end="")
     return 0
 
 
@@ -194,7 +207,7 @@ def cmd_feature_log(project_dir: Path, args) -> int:
 SECOND_WORDS = {
     "exam": ("check", "status", "clear"),
     "slabs": ("plan", "start", "finish", "merge", "return"),
-    "learn": ("note", "explain", "stale"),
+    "learn": ("note", "explain", "idea", "stale"),
 }
 
 
@@ -297,17 +310,20 @@ def main(argv=None) -> int:
              "`summary` logs one line for a finished step or slab; `feature-log` prints the log as Markdown; "
              "`review` matches requirements, plan and tests; `roles` says which role agents to spawn; "
              "`slabs plan|start|finish|merge|return` runs cheap slabs side by side; "
-             "`learn note|explain|stale` is learning mode; "
+             "`learn note|explain|idea|stale` is learning mode; "
              "`cleanup` lists the .md files an optional clean-up would delete, `cleanup --yes` deletes them",
     )
     p_run.add_argument("action", choices=("status", "stop", "exam", "decide", "summary", "feature-log", "review", "roles", "slabs", "learn", "cleanup"))
     p_run.add_argument("--yes", action="store_true", help="cleanup: delete what the list shows (only after the user said yes)")
-    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "finish", "merge", "return", "note", "explain", "stale"))
+    p_run.add_argument("exam_action", nargs="?", default="", choices=("", "check", "status", "clear", "plan", "start", "finish", "merge", "return", "note", "explain", "idea", "stale"))
     p_run.add_argument("--file", default="", help="learn note: the file the method is in")
     p_run.add_argument("--method", default="", help="learn note: the method, class or function")
     p_run.add_argument("--item", default="", help="learn note, learn explain: the plan item (slab) it belongs to")
     p_run.add_argument("--why", default="", help="learn note: one or two plain sentences")
     p_run.add_argument("--concept", default="", help="learn note: an idea the reader may not know, named and explained in a line")
+    p_run.add_argument("--name", default="", help="learn idea: the thing explained; alone, prints what was saved about it")
+    p_run.add_argument("--text", default="", help="learn idea: one or two sentences, kept for the whole project")
+    p_run.add_argument("--replace", action="store_true", help="learn idea: save it again because the old text is no longer true")
     p_run.add_argument("--slab", default="", help="slabs start, finish, return: the slab's name")
     p_run.add_argument("--decision", default="", help="decide: what was decided")
     p_run.add_argument("--reason", default="", help="decide: why")

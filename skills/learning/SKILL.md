@@ -37,7 +37,11 @@ The script refuses a note for a name that is not in the file, for a word of the 
 
 ## After each slab (and each set of architecture decisions)
 
-Run `python3 <toolkit>/scripts/atk.py pilot-assist learn explain --item "<slab name>"` and show the user what it prints. For each method it gives the file and line, what it is for, what goes in, the new idea, and the tests that cover it, with the plan's reason for the slab on top. Then stop: the user asks questions or says go on. This pause stays although a `/pilot-assist` run otherwise works alone; a lesson nobody can stop teaches nobody. When the session said that nobody is there to answer, do not wait: write the notes and put the explanations in the final report.
+Run `python3 <toolkit>/scripts/atk.py pilot-assist learn explain --item "<slab name>"`. It prints the facts, read by a script (for each method the file and line, what it is for, what goes in, the new idea and the tests that cover it, with the plan's reason for the slab on top), and under them the prompt in `after-slab.md`. Follow that prompt and show the user the result, not the raw facts. `pilot-assist summary` reminds you after each slab; after a merged wave, do it once for each slab brought in.
+
+**A thing is explained once per project.** What Postgres is gets told in the first slab that uses it and saved with `learn idea --name "Postgres" --text "..."`; later slabs only name it. When the user asks again, `learn idea --name "Postgres"` prints the saved text: show that instead of writing it anew.
+
+Then stop: the user asks questions or says go on. This pause stays although a `/pilot-assist` run otherwise works alone; a lesson nobody can stop teaches nobody. When the session said that nobody is there to answer, do not wait: write the notes and put the explanations in the final report.
 
 Answer questions from the notes, the plan and the lines the explanation points to. Never quote the source of an exam.
 

@@ -497,7 +497,7 @@ class TestWorktreesAndMerging:
 
 class TestTheSecondWord:
     @pytest.mark.parametrize("words, allowed", [
-        (["learn", "check"], "note, explain, stale"),
+        (["learn", "check"], "note, explain, idea, stale"),
         (["exam", "merge"], "check, status, clear"),
         (["slabs", "note"], "plan, start, finish, merge, return"),
         (["review", "merge"], "no second word"),

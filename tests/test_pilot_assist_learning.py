@@ -401,3 +401,112 @@ class TestWhatCountsAsANewMethod:
         _git(project, "commit", "-q", "-am", "first")
 
         assert len(learning.stale(project)) == 1 and learning.stale(project)[0].startswith("cart/pair.py:1 first was changed in ")
+
+
+POSTGRES = "Postgres is the database: it keeps the refunds in tables, so they are still there after a restart."
+
+
+def _learn(project, *args):
+    return atk.main(["--project", str(project), "pilot-assist", "learn", *args])
+
+
+class TestAThingIsExplainedOnce:
+    """The user, 2026-12-24: what Postgres is, is not told again after every slab; what was written is used again."""
+
+    def test_it_is_kept_and_read_back_without_a_model(self, project, capsys):
+        assert _learn(project, "idea", "--name", "Postgres", "--text", POSTGRES) == 0
+        capsys.readouterr()
+
+        assert _learn(project, "idea", "--name", "postgres") == 0
+        assert capsys.readouterr().out.strip() == f"Postgres: {POSTGRES}"
+
+    def test_a_second_explanation_is_not_written(self, project, capsys):
+        _learn(project, "idea", "--name", "Postgres", "--text", POSTGRES)
+        capsys.readouterr()
+
+        assert _learn(project, "idea", "--name", " POSTGRES ", "--text", "Postgres is a server for tables and more words.") == 0
+
+        out = capsys.readouterr().out
+        assert "already explained" in out and POSTGRES in out
+        assert learning.read_ideas(project) == {"Postgres": POSTGRES}
+
+    def test_a_wrong_or_old_one_can_be_replaced(self, project):
+        _learn(project, "idea", "--name", "Postgres", "--text", POSTGRES)
+
+        assert _learn(project, "idea", "--name", "postgres", "--text", "Postgres now runs as a managed service.", "--replace") == 0
+
+        assert learning.read_ideas(project) == {"postgres": "Postgres now runs as a managed service."}
+
+    def test_it_is_still_known_in_a_later_run(self, project):
+        _learn(project, "idea", "--name", "Postgres", "--text", POSTGRES)
+        start_run(project, "add a refund page", "prompt")
+
+        assert "Postgres" in learning.read_ideas(project)
+
+    @pytest.mark.parametrize("args", [(), ("--text", POSTGRES), ("--name", "Redis"), ("--name", "Redis", "--text", "a cache")])
+    def test_what_cannot_be_kept_or_found_says_so(self, project, args, capsys):
+        assert _learn(project, "idea", *args) == 1
+        assert capsys.readouterr().out.startswith("pilot-assist: ")
+
+    def test_it_is_no_note_about_a_method(self, project):
+        _learn(project, "idea", "--name", "Postgres", "--text", POSTGRES)
+
+        assert learning.read_notes(project) == [] and learning.stale(project) == []
+
+
+class TestThePromptAfterASlab:
+    def test_it_comes_with_the_facts_and_names_what_is_known(self, project, capsys):
+        _note(project)
+        _learn(project, "idea", "--name", "Postgres", "--text", POSTGRES)
+        capsys.readouterr()
+
+        assert _learn(project, "explain", "--item", "round totals") == 0
+
+        out = capsys.readouterr().out
+        assert "### `round_total` — cart/total.py:4" in out and learning.PROMPT_FILE.read_text().strip() in out
+        assert "Already explained, do not explain again: Postgres" in out
+        assert POSTGRES not in out  # its text would cost tokens after every slab
+
+    def test_with_nothing_explained_yet_it_says_none(self, project, capsys):
+        _note(project)
+        _learn(project, "explain", "--item", "round totals")
+
+        assert "Already explained, do not explain again: nothing yet" in capsys.readouterr().out
+
+    def test_with_learning_off_there_is_no_prompt(self, project, capsys):
+        _note(project)
+        start_run(project, "refunds", "prompt")
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_learning": False}))
+
+        _learn(project, "explain")
+
+        assert learning.PROMPT_FILE.read_text().strip() not in capsys.readouterr().out
+
+    @pytest.mark.parametrize("setting, told", [(True, True), (False, False)])
+    def test_the_line_for_a_finished_slab_calls_it(self, project, capsys, monkeypatch, setting, told):
+        import pilot_assist_feature_log as feature_log
+
+        monkeypatch.setattr(feature_log, "add_entry", lambda *_args: (True, "logged"))
+        monkeypatch.setattr(learning, "is_on", lambda _project: setting)
+
+        assert atk.main(["--project", str(project), "pilot-assist", "summary", "--requirement", "REQ-1", "--change", "Totals are rounded once."]) == 0
+
+        seen = capsys.readouterr()
+        assert seen.out.strip() == "logged"  # the line the user is shown stays one line
+        assert ("learn explain --item" in seen.err) is told
+
+    def test_a_step_that_is_no_slab_does_not_call_it(self, project, capsys, monkeypatch):
+        import pilot_assist_feature_log as feature_log
+
+        monkeypatch.setattr(feature_log, "add_entry", lambda *_args: (True, "logged"))
+
+        atk.main(["--project", str(project), "pilot-assist", "summary", "--stage", "verify", "--change", "The app was run."])
+
+        assert "learn explain" not in capsys.readouterr().err
+
+    def test_the_prompt_is_short_and_asks_for_what_the_user_wanted(self):
+        text = learning.PROMPT_FILE.read_text()
+
+        assert len(text.split()) <= 260  # it is read after every slab
+        for wanted in ("connect", "setting", "syntax", "Check it yourself", "learn idea", "never its value", "exam"):
+            assert wanted in text, wanted

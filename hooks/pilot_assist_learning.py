@@ -20,6 +20,10 @@ they can become documentation. Each stores the commit it was written on;
 ``stale`` reports notes whose method is gone or was changed since, for
 /explore. It only reports.
 
+A thing the reader may not know (Postgres, a connection pool) is explained
+once per project: the text is kept in the same file (``learn idea``), later
+slabs only name it, and it is read back with no model.
+
 Learning is on. The user switches it off for a run with ``learning=off`` in
 what they type, and for a project with ``"pilot_assist_learning": false`` in
 gates.json; ``learning=on`` in what they type wins over the project's setting.
@@ -41,6 +45,7 @@ import pilot_assist_record as work_record
 CONFIG_SWITCH = "pilot_assist_learning"
 CONFIG_NOTES = "pilot_assist_notes"
 DEFAULT_NOTES = "docs/feature-notes.jsonl"
+PROMPT_FILE = Path(__file__).resolve().parent.parent / "skills" / "learning" / "after-slab.md"
 PLAN_RELATIVE = Path(".scratch") / "execution-plan.json"
 MAX_TEXT_CHARS = 400
 MAX_TESTS = 6
@@ -190,6 +195,67 @@ def _parameters(line: str, method: str) -> str:
     return ", ".join(names) if names else "nothing"
 
 
+def _append(path: Path, entry: dict) -> str:
+    """Add one line to the notes file. Returns what went wrong, or ""."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        return str(exc)
+    return ""
+
+
+def _entries(project_dir: Path) -> List[dict]:
+    path, _why = notes_path(project_dir)
+    if path is None or not path.is_file():
+        return []
+    found = []
+    for line in path.read_bytes().decode("utf-8", errors="replace").split("\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            found.append(entry)
+    return found
+
+
+def read_ideas(project_dir: Path) -> Dict[str, str]:
+    """What was explained once in this project: name to text. A later entry for the same name replaces the earlier one."""
+    ideas: Dict[str, Tuple[str, str]] = {}
+    for entry in _entries(project_dir):
+        name, text = entry.get("idea"), entry.get("text")
+        if isinstance(name, str) and isinstance(text, str):
+            ideas[name.lower()] = (_clean(name), _clean(text))
+    return dict(ideas.values())
+
+
+def idea(project_dir: Path, name: str, text: str = "", replace: bool = False) -> Tuple[bool, str]:
+    """Without a text: what was saved about this thing. With one: save it, unless it was explained before."""
+    name, text = _clean(name), _clean(text)
+    if not name:
+        return False, "pilot-assist: give --name, the thing that is explained"
+    known = {one.lower(): (one, said) for one, said in read_ideas(project_dir).items()}.get(name.lower())
+    if not text:
+        return (True, f"{known[0]}: {known[1]}") if known else (False, f'pilot-assist: "{name}" was not explained yet')
+    if known and not replace:
+        return True, f"pilot-assist: already explained, nothing saved (--replace saves it again). {known[0]}: {known[1]}"
+    if len(text.split()) < 4:
+        return False, "pilot-assist: nothing saved: explain it in a sentence (--text), at least four words"
+    path, problem = notes_path(project_dir)
+    problem = problem if path is None else _append(path, {"date": time.strftime("%Y-%m-%d", time.localtime()), "idea": name, "text": text})
+    return (False, f"pilot-assist: nothing saved: {problem}") if problem else (True, f"pilot-assist: saved: {name}")
+
+
+def after_slab(project_dir: Path) -> str:
+    """The prompt that turns the facts of a slab into the explanation, with the names of what the user was already told. "" with learning off."""
+    if not is_on(project_dir):
+        return ""
+    known = ", ".join(sorted(read_ideas(project_dir), key=str.lower)) or "nothing yet"
+    return f"\n---\n\n{PROMPT_FILE.read_text(encoding='utf-8').strip()}\n\nAlready explained, do not explain again: {known}\n"
+
+
 def add_note(project_dir: Path, relative: str, method: str, item: str, why: str, concept: str = "") -> Tuple[bool, str]:
     """Record why one method is there. Returns (written, what to tell the caller)."""
     project_dir = Path(project_dir)
@@ -216,27 +282,17 @@ def add_note(project_dir: Path, relative: str, method: str, item: str, why: str,
         "file": relative, "method": method, "item": item, "why": why, "concept": concept, "commit": _head(project_dir),
         "pending": _pending(project_dir, relative, line),
     }
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
-    except OSError as exc:
-        return False, f"no note written: {exc}"
+    problem = _append(path, entry)
+    if problem:
+        return False, f"no note written: {problem}"
     work_record.record(project_dir, "note", file=relative, method=method)
     return True, f"noted: {relative}:{line} {method}"
 
 
 def read_notes(project_dir: Path) -> List[dict]:
-    path, _why = notes_path(project_dir)
-    if path is None or not path.is_file():
-        return []
     notes: Dict[Tuple[str, str], dict] = {}
-    for line in path.read_bytes().decode("utf-8", errors="replace").split("\n"):
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and isinstance(entry.get("file"), str) and isinstance(entry.get("method"), str):
+    for entry in _entries(project_dir):
+        if isinstance(entry.get("file"), str) and isinstance(entry.get("method"), str):
             notes[(entry["file"], entry["method"])] = entry  # a later note for the same method replaces the earlier one
     return list(notes.values())
 
