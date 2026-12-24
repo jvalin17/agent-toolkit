@@ -581,6 +581,28 @@ def approve_current_state(
     return record_baseline(project_dir, toolkit_dir=toolkit_dir, home=home)
 
 
+def accept_settings(project_dir: Path, before: dict, after: dict) -> None:
+    """The user changed settings in the chat during a run: only the keys they changed get a new starting value.
+
+    Anything else that differs in gates.json is still reported. Called by the prompt hook, which alone sees what the user types.
+    """
+    body, problem = read_baseline(project_dir)
+    if problem or not body:
+        return
+    was = body.get("policy", {}).get("gates.json")
+    if was is not None and not isinstance(was, dict):
+        return
+    policy = dict(was or {})
+    for key in {*before, *after}:
+        if key != "mode" and before.get(key) != after.get(key):  # the mode has its own check: raising it is fine
+            policy.pop(key, None)
+            if key in after:
+                policy[key] = after[key]
+    body["policy"]["gates.json"] = policy
+    _write(project_dir, body)
+    record_seen_file(project_dir, str(Path(project_dir) / "gates.json"))
+
+
 def ensure_baseline(project_dir: Path) -> None:
     """Record the starting point the first time a hook sees an active run."""
     from pilot_door import run_is_going

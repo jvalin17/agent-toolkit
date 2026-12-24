@@ -215,8 +215,8 @@ def expectations(config: dict) -> list:
     says.append(f"A session stops after {minutes} minutes and leaves a handoff." if minutes else "A session has no time limit.")
     says.append("The checks stop shortcuts and slips. They do not prove that the code is right: read what matters to you.")
     if config.get("gate_protect", True):
-        says.append("The agent is not allowed to change these settings on its own. To change them, run agent-toolkit-setup again.")
-    says.append("A session that is open now keeps its old limits and protection until it is started again.")
+        says.append("The agent is not allowed to change these settings on its own. You change them by typing /toolkit_settings.")
+    says.append("Most changes count at once, also in an open session; /toolkit_settings says when one waits for the next. A protection that is switched off stays on until the session is started again.")
     return says
 
 

@@ -208,11 +208,12 @@ EXAM_USER_COMMAND = re.compile(
 )
 # The answer to the start questions is a line the user types (hooks/setup_in_chat.py): no command may type it.
 SETUP_ANSWER_REF = re.compile(
-    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|(?:import\s+|\bfrom\s+)setup_in_chat\b|setup_in_chat\.(?:answer|handle)", re.IGNORECASE
+    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|(?:import\s+|\bfrom\s+)setup_in_chat\b|setup_in_chat\.(?:answer|handle)"
+    r"|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S|(?:import\s+|\bfrom\s+)settings_in_chat\b", re.IGNORECASE
 )
 SETUP_ANSWER_MESSAGE = (
-    "G-CONFIG-1: only the user may answer the start questions, by typing the line in the chat. "
-    "What to do: show them the questions and wait for what they type."
+    "G-CONFIG-1: only the user may answer the start questions or change a setting, by typing the line in the chat. "
+    "What to do: tell them what to type and wait."
 )
 EXAM_USER_MESSAGE = (
     "Only the user may end a pilot-assist run. "

@@ -23,6 +23,8 @@ Demo: `scripts/demo-modes.sh`
 
 ## Every setting
 
+To see or change a setting while you work, type `/toolkit_settings` in the chat (`/toolkit_settings pilot_assist off`). It counts at once, also during a `/pilot-assist` run. It never loosens a check: use `/agent-toolkit-mode` or `agent-toolkit-setup` for that. In a tool whose hooks do not see what you type (Cursor in one-shot mode, Grok), use `agent-toolkit-setup`.
+
 A setting that is not in `gates.json` has the default shown here. The names in `mode` are explained in the [README](../README.md#configuration).
 
 <!-- settings: made by scripts/settings_guide.py from hooks/toolkit_settings.py -->

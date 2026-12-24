@@ -582,6 +582,20 @@ def parse_input(raw_input: str) -> dict:
     return read_hook_event(raw_input)
 
 
+def _take_new_settings(state: SessionState) -> None:
+    """Settings the user changed while the session is open. A limit counts at once; a protection can only go on."""
+    from gate_hook import load_gate_config
+
+    config = load_gate_config(Path.cwd())
+    for key in ("max_session_minutes", "compact_at_minutes"):
+        value = config.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            setattr(state, key, value)
+    for key in ("gate_protect", "report_protect"):
+        if config.get(key) is True:
+            setattr(state, key, True)
+
+
 def main() -> int:
     """Read event from stdin, dispatch to handler, output JSON response."""
     from hook_io import parse_hook_stdin, make_block_json, make_context_json
@@ -603,6 +617,7 @@ def main() -> int:
     command = canonical.get("command") or ""
 
     state = load_state(state_file)
+    _take_new_settings(state)
 
     response = ""
     blocked = False

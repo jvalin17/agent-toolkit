@@ -245,7 +245,7 @@ def where_it_was(state: dict) -> str:
 # Steps in which editing source code is the planned work.
 CODE_STEPS = frozenset({"implementation", "debug_tool"})
 # Skills that run inside other steps or at any time, and are never a step out of order.
-NOT_A_STEP = frozenset({"pilot-assist", "agent-toolkit-mode", "status"})
+NOT_A_STEP = frozenset({"pilot-assist", "agent-toolkit-mode", "toolkit_settings", "status"})
 NOT_SOURCE_SUFFIXES = (".md", ".txt", ".json", ".yml", ".yaml", ".toml", ".lock", ".ini", ".cfg")
 NOT_SOURCE_FOLDERS = frozenset({".scratch", ".session", ".gates", "reports", "requirements", "architecture", "docs"})
 

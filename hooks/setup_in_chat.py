@@ -38,7 +38,7 @@ def _show_command() -> str:
     return f'python3 "{TOOLKIT / "scripts" / "setup_modes.py"}" --questions'
 
 
-def _show_them() -> str:
+def show_the_questions() -> str:
     return (
         f"Run `{_show_command()}` and show the user what it prints, word for word: it says what the toolkit does and what "
         "each answer means. They answer by typing one line that begins with `toolkit setup`. Only they can answer: do not "
@@ -82,7 +82,7 @@ def offer(project_dir: Path) -> str:
     _note_offers(project_dir, offered + 1)
     return (
         "THE TOOLKIT IS NOT SET UP YET in this project: the user has not been told what it does here, nor chosen how it works. "
-        f"Before their first task, offer it. {_show_them()} If they would rather start working, go on with the task and tell "
+        f"Before their first task, offer it. {show_the_questions()} If they would rather start working, go on with the task and tell "
         "them that `toolkit setup later` stops this question."
     )
 
@@ -90,6 +90,7 @@ def offer(project_dir: Path) -> str:
 def answer(project_dir: Path, typed: str) -> str:
     """Save the answers the user typed. Returns what the agent tells them."""
     from mode_resolver import switched_off_by
+    from settings_in_chat import accept
     from setup_modes_io import UnreadableConfig, answer_all, expectations, load_config_strictly, write_config
 
     project_dir = Path(project_dir)
@@ -110,7 +111,7 @@ def answer(project_dir: Path, typed: str) -> str:
         if numbers:
             raise ValueError(f"there are {len(numbers)} numbers too many")
     except ValueError as problem:
-        return f"TOOLKIT SETUP: {problem}. Nothing was changed. Tell the user, and: {_show_them()}"
+        return f"TOOLKIT SETUP: {problem}. Nothing was changed. Tell the user, and: {show_the_questions()}"
 
     chosen_before = had.get(ANSWERED) or had.get("mode", "default") != "default"
     lost = switched_off_by(config["mode"], project_dir)
@@ -120,10 +121,11 @@ def answer(project_dir: Path, typed: str) -> str:
             "and that cannot be done from the chat. Tell the user: to do it, run `agent-toolkit-setup` in a terminal."
         )
     write_config(config, project_dir)
+    accept(project_dir, had, config)
     says = "\n".join(f"- {sentence}" for sentence in expectations(config))
     return (
         "TOOLKIT SETUP: saved in gates.json, from what the user typed. Tell them it is saved and show this, word for word:\n\n"
-        f"What to expect:\n{says}\n\nTo choose again, type `toolkit setup` and new answers."
+        f"What to expect:\n{says}\n\nTo change one setting later, type `/toolkit_settings`. To answer all the questions again, type `toolkit setup`."
     )
 
 
@@ -134,7 +136,7 @@ def handle(project_dir: Path, prompt: str) -> str:
         return ""
     typed = (match.group(1) or "").strip()
     if not typed:
-        return f"TOOLKIT SETUP: the user asks for the start questions. {_show_them()}"
+        return f"TOOLKIT SETUP: the user asks for the start questions. {show_the_questions()}"
     if typed.lower() == "later":
         _note_offers(Path(project_dir), MAX_OFFERS)
         return "TOOLKIT SETUP: the user will do it later. Say in one line that `toolkit setup` brings the questions back, and go on."

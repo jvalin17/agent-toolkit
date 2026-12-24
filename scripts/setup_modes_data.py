@@ -116,7 +116,7 @@ QUESTIONS = (
 OPENING = (
     ("What it is", "Working rules for your AI coding tool, and small scripts (hooks) that run while the agent works. They see what you type, "
                    "what the agent edits and what it runs, and they can refuse an edit, a command, a commit or a push."),
-    ("What is in it", "17 skills (from requirements to review), checks before a commit and a push, checklists for 19 expert roles, limits on long "
+    ("What is in it", "18 skills (from requirements to review), checks before a commit and a push, checklists for 19 expert roles, limits on long "
                       "sessions, and pilot-assist, which runs all of it for one task. You choose below how much of it you want."),
     ("What it reads", "Your prompts, the project's files and git history, the settings of your AI tool, and, in Claude Code, the log it keeps of the session."),
     ("What it writes in your project", "gates.json (these answers), .session/, .gates/ and .gate/ (its records), reports/, .scratch/ and HANDOFF.md. "

@@ -2,7 +2,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **17 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed. The gates read code in Python, JavaScript and TypeScript, Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and Databricks notebooks.
+Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **18 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed. The gates read code in Python, JavaScript and TypeScript, Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and Databricks notebooks.
 
 Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI client (Aider and others use `hosts/default.json`). Detection loads `hosts/<id>.json`; skills are short stubs with modules pulled on demand.
 
@@ -101,7 +101,7 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 
 Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md). In each they find the tests, score them, require a test before new code, and catch skipped or deleted tests. With no `test_command` in `gates.json`, the gate runs the project's own tool (`cargo test`, `go test ./...`, `mvn -q test`, `gradle test`, and so on). The checks match patterns in text; they do not parse the code. C, C++, C#, Ruby, PHP, Elixir, R and the query languages Cypher, CQL, KQL, SPARQL, GraphQL and Prisma count as source files, with no rules that read inside them. Where tests go and how to run them in each language: [shared/languages.md](shared/languages.md).
 
-### Skills (17)
+### Skills (18)
 
 | Skill | Role |
 |-------|------|
@@ -118,6 +118,7 @@ Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro)
 | `/precommit` | Commit gate |
 | `/assess` | Architecture fitness (the architecture depth of `/reviewer`) |
 | `/agent-toolkit-mode` | Switch enforcement mode mid-session |
+| `/toolkit_settings` | See the settings, or change one mid-session: `/toolkit_settings pilot_assist off` |
 | `/setup` | Install/deploy scaffolding |
 | `/status` | Dashboard |
 | `/verify` | Output quality check, user judges usefulness (the evidence step of `/precommit`) |
@@ -131,7 +132,7 @@ Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro)
 | `build_plan` | Orchestration plan (+ host, pull_policy) |
 | `plan_to_text` | Plan as injectable context |
 | `get_role_context` | Detect roles + context |
-| `list_roles` / `list_skills` / `list_agents` | Catalogs (19 / 17 / 9) |
+| `list_roles` / `list_skills` / `list_agents` | Catalogs (19 / 18 / 9) |
 | `build_research_plan` | Cheap fetch + expensive synthesize |
 | `resolve_host` | Host detect + `hosts/*.json` |
 | `get_bootstrap` | Short host bootstrap text |

@@ -456,9 +456,10 @@ def run_route_to_skill(
         return 0, ""
 
     if "toolkit" in prompt[:40].lower():
-        from setup_in_chat import handle
+        import settings_in_chat
+        import setup_in_chat
 
-        about_setup = handle(project_dir, prompt)
+        about_setup = settings_in_chat.handle(project_dir, prompt) or setup_in_chat.handle(project_dir, prompt)
         if about_setup:
             return 0, make_hook_response(about_setup)
 

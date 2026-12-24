@@ -20,5 +20,6 @@
 | verify | Verify changes work |
 | updater | Toolkit health |
 | agent-toolkit-mode | Switch gates.json mode |
+| toolkit_settings | Typed by the user: shows the settings or changes one |
 
 Pull: `get_skill("<name>")` then modules listed in the stub.
