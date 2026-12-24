@@ -281,6 +281,37 @@ THINKING_ROOM_TOKENS = 12_000
 LLM_SECONDS = 600
 
 
+API = "https://api.anthropic.com/v1"
+LIST_SECONDS = 15
+_newest: Optional[Dict[str, str]] = None  # family to id, asked for once per run
+
+
+def _headers(api_key: str) -> Dict[str, str]:
+    return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+
+
+def _newest_models(api_key: str) -> Dict[str, str]:
+    """The newest active model of each family, from the provider's own list. {} when it cannot be read."""
+    global _newest
+    if _newest is None:
+        _newest = {}
+        try:
+            answer = httpx.get(f"{API}/models", params={"limit": 1000}, headers=_headers(api_key), timeout=LIST_SECONDS)
+            if answer.status_code == 200:
+                active = [one for one in answer.json()["data"] if one.get("line") and one.get("lifecycle", "active") == "active"]
+                _newest = {one["line"]: one["id"] for one in sorted(active, key=lambda one: str(one.get("created_at")))}
+        except Exception as exc:  # noqa: BLE001 — without the list the table still names a model
+            sys.stderr.write(f"learn: the list of models could not be read ({type(exc).__name__}); using roles/models.json\n")
+    return _newest
+
+
+def _current_model_id(model: str, api_key: str) -> str:
+    """A tier or a family name becomes its newest model; a full id stays what it is."""
+    family = model_tiers.name(model) if model in model_tiers.TIERS else model
+    listed = _newest_models(api_key) if family in model_tiers.known_names() else {}
+    return listed.get(family) or model_tiers.model_id(model)
+
+
 def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
     """Call Anthropic Messages API via httpx. No SDK dependency.
 
@@ -298,15 +329,11 @@ def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
     if httpx is None:
         raise ImportError("httpx is required: pip install httpx")
 
-    model_id = model_tiers.model_id(model)
+    model_id = _current_model_id(model, api_key)
 
     response = httpx.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
+        f"{API}/messages",
+        headers={**_headers(api_key), "content-type": "application/json"},
         json={
             "model": model_id,
             "max_tokens": max_tokens + THINKING_ROOM_TOKENS,

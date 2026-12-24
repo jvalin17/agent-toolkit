@@ -33,11 +33,11 @@ The name must be a real skill (`skills/<name>/SKILL.md`); path separators and `.
 
 ## What pilot-assist enforces on each tool
 
-Tried on 2026-12-24 in the real **Codex** 0.180.0, **Gemini** CLI 0.74.1 and **Grok** Build 1.0.116, one prompt at a time, with a scripted model in place of a real one: a commit without its gates, a forged pass flag, `rm gate*.json` and source before its test were refused; ordinary commands went through; edits were recorded and `/pilot-assist` opened a run. **Cursor** and **Windsurf** (Devin) need a login and were not tried: there the hook files follow the documentation. After installing, ask the agent to commit without `/precommit`: it must be refused.
+Tried on 2026-12-24 in the real **Codex** 0.180.0, **Gemini** CLI 0.74.1 and **Grok** Build 1.0.116, one prompt at a time, with a scripted model in place of a real one: a commit without its gates, a forged pass flag, `rm gate*.json` and source before its test were refused; ordinary commands went through; edits were recorded and `/pilot-assist` opened a run. The same was tried in the real **Cursor** CLI 2026.12.23 with its own model, with the same result. **Windsurf** (Devin) was not tried: there the hook file follows the documentation. After installing, ask the agent to commit without `/precommit`: it must be refused.
 
 **Trust the hooks first.** Until you do, Codex and Grok skip them without a word and the commit goes through. The installer prints the step for your tool (`do_this_first`).
 
-**Starting a run.** `/pilot-assist <task>` works where the skill is installed. In Codex type `$pilot-assist <task>`. Where the tool says it does not know the command, type `pilot-assist: <task>`.
+**Starting a run.** `/pilot-assist <task>` works where the skill is installed. In Codex type `$pilot-assist <task>`. Where the tool says it does not know the command, type `pilot-assist: <task>`. In Cursor's one-shot mode (`cursor-agent -p`) no hook is shown the prompt: the run is opened when its plan is written, and a typed `learning=off` is not seen, so set `"pilot_assist_learning": false` there.
 
 | | Claude Code | Cursor | Codex | Grok | Windsurf (Devin Desktop) | Gemini |
 |---|---|---|---|---|---|---|

@@ -21,7 +21,7 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
 | Tests and lint at commit time | Re-run by the toolkit | Re-run by the toolkit | Re-run by the toolkit |
 
-The hooks were tried in the real Codex, Gemini and Grok with a scripted model; for Cursor and Windsurf they follow the documentation and were not tried ([what each one enforces](docs/other-llms.md#what-pilot-assist-enforces-on-each-tool)).
+The hooks were tried in the real Codex, Gemini, Grok and Cursor; for Windsurf they follow the documentation and were not tried ([what each one enforces](docs/other-llms.md#what-pilot-assist-enforces-on-each-tool)).
 
 Two limits. Five of the precommit checks are the agent's own report (instructions addressed, rule violations, README valid, tests meaningful, app verified): the toolkit checks that the report is complete and consistent, not that it is true. And the hooks read command text, so an agent that sets out to get round them can; they stop drift and shortcuts. The backstop against that is signed gates with the key held in CI ([gate-unlock.md](shared/gate-unlock.md)).
 
@@ -191,7 +191,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 | Feature | Command / doc |
 |---------|----------------|
-| Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
+| Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` with your own `ANTHROPIC_API_KEY`; it uses the newest model of each family (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
 | Bootstrap knowledge | `bash roles/bootstrap.sh` · `bash roles/bootstrap-books.sh` |
 | Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` |
 | Auto-continue | `agent-toolkit-continue "…"` · [architecture/auto-continuation.md](architecture/auto-continuation.md) |
