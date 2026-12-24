@@ -227,6 +227,12 @@ PILOT_ASSIST_HINT = (
     "and keeps you in it. Prefer it over driving the skills by hand."
 )
 
+PILOT_ASSIST_OFF = (
+    "PILOT-ASSIST IS OFF: it is switched off for this project, by the user (`\"pilot_assist\": false` in gates.json), so no run "
+    "was started. Do not follow the pilot-assist skill. What to do: say so in one line, offer to do the task step by step "
+    "with the other skills, and say that `agent-toolkit-setup` switches it on again."
+)
+
 # All known role names (must match directory names under roles/)
 KNOWN_ROLES = [
     "frontend", "backend", "dba", "security", "qa", "architect",
@@ -466,7 +472,7 @@ def _start_pilot_assist_run(prompt: str, project_dir: Path) -> None:
 def _about_the_run(prompt: str, project_dir: Path) -> str:
     """For `/pilot-assist`: where the run stands when the command came alone, and that nobody is there when so."""
     try:
-        from pilot_assist_record import invoked_task
+        from pilot_assist_record import STOP_WORDS, invoked_task, is_switched_off, run_is_open
         from pilot_assist_state import (
             ACTIVE_STATUSES, NOBODY_THERE, checked_state, nobody_is_there, resume_context, sends_agent_back, where_it_was,
         )
@@ -474,6 +480,8 @@ def _about_the_run(prompt: str, project_dir: Path) -> str:
         task = invoked_task(prompt)
         if task is None:
             return ""
+        if is_switched_off(project_dir) and not run_is_open(project_dir):
+            return "" if task.lower() in STOP_WORDS else PILOT_ASSIST_OFF
         told = [NOBODY_THERE] if nobody_is_there() else []
         state = checked_state(project_dir) if not task else None
         if state and state.get("status") in ACTIVE_STATUSES:
@@ -555,7 +563,7 @@ def run_route_to_skill(
     _track_skill_routed(project_dir, intent)
 
     context = SKILL_CONTEXTS[intent]
-    if intent in PILOT_ASSIST_INTENTS and not in_pilot_assist:
+    if intent in PILOT_ASSIST_INTENTS and not in_pilot_assist and config.get("pilot_assist") is not False:
         context = PILOT_ASSIST_HINT + "\n\n" + context
     if resume:
         context = resume + "\n\n" + context

@@ -99,6 +99,7 @@ How a `/pilot-assist` run teaches, logs and cleans up.
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
+| `pilot_assist` | `true` | `/pilot-assist <task>` builds a whole feature, from requirements to commit. `false`: no run is started here and none is suggested. |
 | `pilot_assist_learning` | `true` | After each slab, explains what was built and waits for you. `learning=off` with a task switches it off for that run. |
 | `pilot_assist_notes` | `"docs/feature-notes.jsonl"` | Where the learning notes and explanations are kept. |
 | `pilot_assist_feature_log` | `"docs/feature-log.jsonl"` | Where one line for each finished step is kept. `false`: no log. |
@@ -120,7 +121,7 @@ Checks made at precommit and review of a `/pilot-assist` run. `false` switches o
 | `test_check_seconds` | `300` | How long the test check may take, in seconds. |
 | `pilot_assist_app_check` | `true` | Starts the app and asks its new endpoints for an answer. |
 | `pilot_assist_ui_gate` | `true` | For every new button, link or form control it is written down what it does and what it must not do. |
-| `pilot_assist_exam` | `true` | The optional exam: tests the building agent does not see. You are asked in each run. |
+| `pilot_assist_exam` | `true` | The optional exam: tests the building agent does not see. You are asked in each run; `false`: never. |
 | `exam_author_model` | not set: the strongest one your tool has | The model that writes the exam. |
 | `exam_timeout_seconds` | `300` | How long the exam may take, in seconds. |
 | `exam_python` | not set: the project's `.venv` | The Python that runs the exam. |

@@ -35,7 +35,7 @@ On the hosts below Claude Code the hooks see edits, test runs and commits once `
 
 ## Step 0 — Continue or start
 
-State file (your plan): `.scratch/pilot-assist/state.json`. Look at it first:
+**Switched off?** With `"pilot_assist": false` in `gates.json` the user wants no such run here: say so in one line, offer the other skills, and stop. A run that is already open is finished first. State file (your plan): `.scratch/pilot-assist/state.json`. Look at it first:
 
 - **An unfinished plan is there** (`status` `running` or `paused`) and the user gave no task, or the same one: read it and `run_function("pilot_assist_status")`, tell the user in one or two lines what is done and what comes next, and carry on from the first step that is not `done` or `skipped`. Ask nothing that was already answered.
 - **An unfinished plan is there and the user gave another task:** ask in one line whether to finish the first one or start the new one. **No unfinished plan and no task:** ask what to build. If a `HANDOFF.md` names a goal, offer that.
@@ -115,7 +115,7 @@ At precommit, once your tests pass, a script breaks lines you added on purpose, 
 
 The exam is optional and is one part of testing: end-to-end tests of whole workflows, never unit tests. Your own unit tests in `/implementation` are separate and always required.
 
-For a `build` task, once the requirement list is written and before any code, ask the user: **"Do you want an exam on this work?"** Say in one line what it is (at each precommit a separate agent writes new end-to-end tests of whole workflows; you do not see them; precommit runs them once and they are not kept).
+With `"pilot_assist_exam": false` in `gates.json` do not ask and leave the exam out. Otherwise, for a `build` task, once the requirement list is written and before any code, ask the user: **"Do you want an exam on this work?"** Say in one line what it is (at each precommit a separate agent writes new end-to-end tests of whole workflows; you do not see them; precommit runs them once and they are not kept).
 
 - **No:** write `{"wanted": false}` to `.scratch/pilot-assist/exam-choice.json` and go on.
 - **Yes:** propose the workflows worth examining, from the requirements: each one a path a user takes through the app from start to finish (for a shop: "add an item, pay, see the order in the order list"), named in plain words, with the requirement IDs it exercises. One per feature flow, not one per requirement. **The exam covers the whole app, not only the new work.** Since no exam is kept, propose a workflow for the new work and for every feature the app already has, from their requirements documents, the README or how the app is used today; leave a workflow's `requirements` list empty when it has no requirement IDs. Adding division to a calculator: one workflow for division, and one each for adding, subtracting and multiplying. Let the user add, drop or change them, then write their pick and go on to the code:

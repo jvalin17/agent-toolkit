@@ -237,6 +237,13 @@ def _begin_new_record(project_dir: Path) -> None:
         pass
 
 
+def is_switched_off(project_dir: Path) -> bool:
+    """True when the user wants no pilot-assist in this project: `"pilot_assist": false` in gates.json."""
+    from gate_hook import load_gate_config
+
+    return (load_gate_config(Path(project_dir)) or {}).get("pilot_assist") is False
+
+
 def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool:
     """Open a run, or note that /pilot-assist was invoked again while one is open.
 
@@ -244,11 +251,15 @@ def start_run(project_dir: Path, task: str = "", source: str = "prompt") -> bool
     stamp from a tool without a Skill hook, or the agent's own plan. Only the
     user's prompt can replace an open run with a new one: the agent invoking
     the skill again must not be a way to empty the requirement list.
+    With pilot-assist switched off for the project no new run is opened; one
+    that is going keeps its checks until it ends.
     Returns True when the record was written.
     """
     try:
         task = _clip(task)
         run = _read_run(project_dir)
+        if is_switched_off(project_dir) and not (run and run.get("status") == STATUS_OPEN):
+            return False
         if run and run.get("status") == STATUS_OPEN and run_is_open(project_dir):
             if not task or task == run.get("task"):
                 return True

@@ -17,10 +17,11 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 from typing import Optional
 
-from setup_modes_data import MODE_NAMES, PRESETS, QUESTIONS, SETTINGS
+from setup_modes_data import MODE_NAMES, OPENING, PRESETS, QUESTIONS, SETTINGS
 from setup_modes_io import (
     apply_overrides,
     apply_preset,
@@ -49,10 +50,13 @@ __all__ = [
 ]
 
 
-def ask_case(question: dict, number: int) -> dict:
+def ask_case(question: dict, number: str) -> dict:
     """Ask one start question until the answer is one of its cases. Returns the settings that case stands for."""
     cases, recommended = question["cases"], question["recommended"]
-    print(f"\n{number}. {question['ask']}\n")
+    if question.get("part"):
+        print(f"\n--- {question['part']} ---")
+    print(f"\n{number}. {question['ask']}")
+    print(f"   {question['about']}\n" if question.get("about") else "")
     for i, (name, good_for, notice, _settings) in enumerate(cases, 1):
         print(f"  {i}) {name}{'  (recommended)' if i == recommended else ''}")
         print(f"     Good for: {good_for}")
@@ -95,10 +99,16 @@ def interactive_wizard(project_dir: Path) -> Optional[dict]:
     except UnreadableConfig as error:
         print(str(error))
         return None
-    print("\n=== Agent Toolkit: how should it work in this project? ===")
-    print(f"\n{len(QUESTIONS)} questions. Enter takes the recommended answer. Nothing is saved until you say yes.")
-    for number, question in enumerate(QUESTIONS, 1):
+    print("\n=== Agent Toolkit: what it does, before you choose ===\n")
+    for title, told in OPENING:
+        print(textwrap.fill(f"{title}: {told}", width=100, initial_indent="  ", subsequent_indent="    ") + "\n")
+    print("=== How should it work in this project? ===")
+    print("\nA few questions. Enter takes the recommended answer. Nothing is saved until you say yes.")
+    waiting = [(str(number), question) for number, question in enumerate(QUESTIONS, 1)]
+    while waiting:
+        number, question = waiting.pop(0)
         answer = ask_case(question, number)
+        waiting = [(f"{number}.{part}", more) for part, more in enumerate(answer.pop("then", ()), 1)] + waiting
         preset = answer.pop("preset", None)
         if preset:
             config = with_preset(preset, config)

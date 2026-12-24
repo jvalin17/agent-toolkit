@@ -184,10 +184,20 @@ def expectations(config: dict) -> list:
         says.append("A push is refused until /reviewer passes with no serious finding.")
     if not signed and not mode.commit_requires and not mode.push_requires:
         says.append("Nothing stops a commit or a push, except during a /pilot-assist run.")
-    if config.get("pilot_assist_learning", True) is not False:
-        says.append("/pilot-assist explains what it built and waits for you after each slab.")
+    if config.get("skill_routing", True):
+        says.append("The skill that fits what you type is picked for you.")
     else:
-        says.append("/pilot-assist builds without stopping to explain.")
+        says.append("You choose the skill yourself, by typing its name.")
+    if config.get("pilot_assist") is False:
+        says.append("/pilot-assist is off. You use the skills one at a time.")
+    else:
+        says.append("/pilot-assist asks its questions first. Once you approve its plan it works on and commits without asking; it asks before a push.")
+        if config.get("pilot_assist_learning", True) is not False:
+            says.append("/pilot-assist explains what it built and waits for you after each slab.")
+        else:
+            says.append("/pilot-assist builds without stopping to explain.")
+        if config.get("pilot_assist_exam", True) is not False:
+            says.append("Each /pilot-assist run that builds something asks whether you want an exam.")
     minutes = config.get("max_session_minutes", 200)
     says.append(f"A session stops after {minutes} minutes and leaves a handoff." if minutes else "A session has no time limit.")
     says.append("The checks stop shortcuts and slips. They do not prove that the code is right: read what matters to you.")
