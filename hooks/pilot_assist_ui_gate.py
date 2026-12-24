@@ -142,7 +142,12 @@ def endpoints_added(project_dir: Path) -> Dict[str, int]:
     found: Dict[str, int] = {}
     for relative, lines in sorted(code_check.added_lines(Path(project_dir)).items()):
         if code_check._is_source(relative):
-            count = sum(1 for text in lines.values() if ENDPOINT.search(text) and not code_check.COMMENT_LINE.match(text))
+            hash_remarks = relative.endswith(code_check.HASH_COMMENTS)
+            count = sum(
+                1 for text in lines.values()
+                if ENDPOINT.search(text) and not code_check.COMMENT_LINE.match(text)
+                and not (hash_remarks and code_check.HASH_COMMENT_LINE.match(text))
+            )
             if count:
                 found[relative] = count
     return found

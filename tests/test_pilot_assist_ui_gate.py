@@ -215,6 +215,76 @@ class TestTheUiGate:
         assert ui_gate.checked_at_precommit(project) == ([], [])
 
 
+class TestWhatABreakageMustNotGetPast:
+    """Each of these passed with the code broken on purpose in the third review."""
+
+    def test_a_crash_in_the_gate_blocks_and_is_not_read_as_no_control(self, project, monkeypatch):
+        (project / "candidates.html").write_text(PAGE)
+        monkeypatch.setattr(ui_gate, "controls_added", lambda project_dir: 1 / 0)
+
+        blocking, notes = ui_gate.checked_at_precommit(project)
+
+        assert notes == [] and len(blocking) == 1 and blocking[0].startswith("The UI gate could not be done (ZeroDivisionError")
+
+    @pytest.mark.parametrize("source", [
+        '<input name="email">\n', "<select name=\"plan\"></select>\n", "<textarea name=\"note\"></textarea>\n",
+        '<form action="/pay"></form>\n', '<div role="button">Pay</div>\n',
+    ])
+    def test_each_kind_of_control_is_counted_on_its_own(self, project, source):
+        (project / "page.html").write_text(source)
+
+        assert ui_gate.controls_added(project) == {"page.html": 1}
+
+    @pytest.mark.parametrize("tag", ["Button", "Link", "IconButton", "MenuItem"])
+    def test_each_component_is_counted_on_its_own(self, project, tag):
+        (project / "Page.tsx").write_text(f"export const P = () => <{tag}>Go</{tag}>;\n")
+
+        assert ui_gate.controls_added(project) == {"Page.tsx": 1}
+
+    def test_an_empty_table_and_a_table_in_a_test_file_do_not_pass(self, project):
+        (project / "candidates.html").write_text(PAGE)
+        (project / "tests").mkdir()
+        (project / "tests" / "page.test.tsx").write_text("render(<Button onClick={go}>Go</Button>);\n")
+        _table(project)
+
+        blocking, _notes = ui_gate.checked_at_precommit(project)
+
+        assert blocking[0].startswith("ui elements not described: 2 buttons, links or form controls were added — candidates.html (2)")
+        assert 'must be an object with a list "elements" that holds a row for each control' in blocking[0]
+
+    def test_a_requirement_taken_off_the_list_cannot_be_named(self, project):
+        from pilot_assist_requirements import sync
+
+        (project / "candidates.html").write_text("<button id=\"score\">Score</button>\n")
+        requirements_file = project / ".scratch" / "pilot-assist" / "requirements.json"
+        requirements_file.write_text(json.dumps({"feature": "scoring", "requirements": [
+            {"id": "REQ-1", "text": "The score button recomputes the ATS score of a candidate"},
+            {"id": "REQ-2", "text": "A candidate can be archived"},
+        ]}))
+        sync(project)
+        requirements_file.write_text(json.dumps({"feature": "scoring", "requirements": [
+            {"id": "REQ-1", "text": "The score button recomputes the ATS score of a candidate"},
+        ]}))
+        sync(project)
+        _table(project, dict(ROW, requirement="REQ-2"))
+
+        assert ui_gate.checked_at_precommit(project)[0] == [
+            "ui elements: row 1 (Score button) names REQ-2, which is not on the requirement list"
+        ]
+
+    @pytest.mark.parametrize("setting", ["false", 0, None, ""])
+    def test_only_false_switches_the_gate_off(self, project, setting):
+        (project / "candidates.html").write_text(PAGE)
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_ui_gate": setting}))
+
+        assert ui_gate.checked_at_precommit(project)[0] != []
+
+    def test_an_endpoint_in_a_remark_is_no_endpoint(self, project):
+        (project / "api.py").write_text("# @app.get('/old')\ndef old():\n    return {}\n")
+
+        assert ui_gate.endpoints_added(project) == {}
+
+
 class TestInfrastructureBasics:
     @pytest.mark.parametrize("path, line, finding", [
         ("billing/client.py", '    reply = requests.post("http://payments.shopcorp.com/charge", json=charge)', "traffic over plain http"),

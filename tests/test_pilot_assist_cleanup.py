@@ -213,6 +213,34 @@ class TestDeleting:
         assert capsys.readouterr().out == "Nothing to delete: the project has no .md file besides what is kept.\n"
 
 
+class TestWhatABreakageMustNotGetPast:
+    def test_a_folder_that_is_a_link_is_not_walked_into(self, project, tmp_path):
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (outside / "diary.md").write_text("# Mine\n")
+        (project / "linked").symlink_to(outside, target_is_directory=True)
+
+        assert not [name for name in cleanup.plan(project)["delete"] if name.startswith("linked/")]
+        cleanup.show(project)
+        cleanup.delete(project)
+        assert (outside / "diary.md").is_file()
+
+    def test_a_file_that_could_not_be_deleted_is_said_and_the_step_is_not_called_done(self, project, monkeypatch):
+        cleanup.show(project)
+        real = Path.unlink
+
+        def unlink(path, *args, **more):
+            if path.name == "guide.md":
+                raise PermissionError("read-only")
+            return real(path, *args, **more)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+
+        done, message = cleanup.delete(project)
+
+        assert done is False and "could not delete: docs/guide.md (read-only)" in message and message.startswith("4 .md files deleted")
+
+
 class TestTheSkillSaysIt:
     def test_it_is_optional_shown_first_and_never_the_agents_own_call(self):
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()

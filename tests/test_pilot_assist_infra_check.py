@@ -504,3 +504,72 @@ class TestTestRunnersOfOtherProjects:
         result = attest.detect_and_run_tests(tmp_path, {})
 
         assert ran == [["go", "test", "./..."]] and result.passed is False
+
+
+class TestWhatABreakageMustNotGetPast:
+    """Each of these passed with the code broken on purpose in the third review."""
+
+    def test_a_crash_in_the_migration_check_blocks_and_is_not_read_as_no_finding(self, project, monkeypatch):
+        (project / "db" / "migrations").mkdir(parents=True)
+        (project / "db" / "migrations" / "002_drop.sql").write_text("DROP TABLE refunds;\n")
+        monkeypatch.setattr(infra, "destructive", lambda *args: 1 / 0)
+
+        blocking, notes = infra.migration_reasons(project)
+
+        assert notes == [] and len(blocking) == 1
+        assert blocking[0].startswith("The migration check could not be done (ZeroDivisionError")
+
+    def test_the_notes_of_the_migration_check_and_the_ui_gate_reach_the_precommit_report(self, project, tmp_path, monkeypatch):
+        monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
+        (project / "db" / "migrations").mkdir(parents=True)
+        (project / "db" / "migrations" / "001_refunds.sql").write_text(MIGRATION)
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_ui_gate": False}))
+
+        _blocking, notes = fc._pilot_assist_reasons(project, True, True)
+
+        assert any(note.startswith("MIGRATIONS (non-blocking): applied to an empty SQLite database") for note in notes)
+        assert any(note.startswith("UI GATE (non-blocking): switched off") for note in notes)
+
+    @pytest.mark.parametrize("line, flawed", [
+        ("        allowPrivilegeEscalation: true", True), ("        allowPrivilegeEscalation: false", False),
+        ("      run: curl -sSL https://get.example.org/install.sh | bash", True),
+    ])
+    def test_yaml_flaws_one_by_one(self, line, flawed):
+        assert bool(_found("deploy/api.yaml", "spec:\n" + line + "\n")) is flawed
+
+    def test_user_root_is_no_user_and_a_digest_is_a_fixed_version(self):
+        assert [message for _n, message in _found("Dockerfile", "FROM python:3.12-slim\nUSER root\n")] == [
+            "the container runs as root: the file has no USER line"]
+        assert _found("Dockerfile", "FROM python@sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0\nUSER app\n") == []
+
+    def test_a_terraform_block_is_read_from_the_whole_file_when_one_line_was_added(self):
+        lines = 'resource "aws_security_group" "db" {\n  ingress {\n    from_port = 5432\n    to_port = 5432\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n'.splitlines()
+
+        assert [number for _name, number, _message in infra.findings("infra/network.tf", lines, {5: lines[4]})] == [5]
+        assert infra.findings("infra/network.tf", [], {5: lines[4]}) == []
+
+    def test_only_true_allows_a_destructive_migration(self, project):
+        (project / "db" / "migrations").mkdir(parents=True)
+        (project / "db" / "migrations" / "002_drop.sql").write_text("DROP TABLE refunds;\n")
+        (project / "gates.json").write_text(json.dumps({"pilot_assist_destructive_migrations": "yes"}))
+
+        assert len(infra.migration_reasons(project)[0]) == 1
+
+    def test_the_wrapper_comes_before_the_program_and_every_runner_has_its_entry(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+        for marker, wrapper, command in (("build.gradle", "gradlew", ["./gradlew", "test", "--quiet"]), ("pom.xml", "mvnw", ["./mvnw", "-q", "test"])):
+            folder = tmp_path / wrapper
+            folder.mkdir()
+            (folder / marker).write_text("")
+            (folder / wrapper).write_text("#!/bin/sh\n")
+            assert attest._other_test_command(folder) == command
+        for marker, command in ((".rspec", ["bundle", "exec", "rspec"]), ("shop.sln", ["dotnet", "test", "--nologo"]), ("shop.fsproj", ["dotnet", "test", "--nologo"])):
+            folder = tmp_path / marker.replace(".", "_")
+            folder.mkdir()
+            (folder / marker).write_text("")
+            assert attest._other_test_command(folder) == command
+        php = tmp_path / "php"
+        (php / "vendor" / "bin").mkdir(parents=True)
+        (php / "phpunit.xml").write_text("")
+        (php / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
+        assert attest._other_test_command(php) == ["vendor/bin/phpunit"]
