@@ -103,8 +103,25 @@ def _stop_cleanly(signum, frame):  # noqa: ARG001 — the signature a signal han
     raise SystemExit(143)
 
 
+ON_WINDOWS = os.name == "nt"
+
+
 def _end(process: subprocess.Popen) -> None:
     """Stop the command and everything it started (a test may have started the app)."""
+    if ON_WINDOWS:
+        # Windows has no process groups to signal: taskkill /T ends the command and its children.
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+        return
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (OSError, AttributeError):

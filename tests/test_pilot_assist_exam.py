@@ -1138,3 +1138,38 @@ class TestSecondReviewOfTheFixes:
     ])
     def test_an_option_of_the_test_itself_is_not_taken_for_code(self, run):
         assert exam._command_problem(run, {"test_refunds.py": b""}) == ""
+
+
+class TestEndingAnExamOnWindows:
+    def test_the_command_and_everything_it_started_are_ended_with_taskkill(self, monkeypatch):
+        calls = []
+
+        class Started:
+            pid = 4242
+
+            def kill(self):
+                calls.append("kill")
+
+        monkeypatch.setattr(runner, "ON_WINDOWS", True)
+        monkeypatch.setattr(runner.subprocess, "run", lambda command, **more: calls.append(command))
+
+        runner._end(Started())
+
+        assert calls == [["taskkill", "/F", "/T", "/PID", "4242"], "kill"]
+
+    def test_elsewhere_the_whole_process_group_is_ended_and_taskkill_is_not_used(self, monkeypatch):
+        calls = []
+
+        class Started:
+            pid = 4242
+
+            def kill(self):
+                calls.append("kill")
+
+        monkeypatch.setattr(runner, "ON_WINDOWS", False)
+        monkeypatch.setattr(runner.os, "killpg", lambda pid, sig: calls.append(("killpg", pid)))
+        monkeypatch.setattr(runner.subprocess, "run", lambda command, **more: calls.append(command))
+
+        runner._end(Started())
+
+        assert calls == [("killpg", 4242)]
