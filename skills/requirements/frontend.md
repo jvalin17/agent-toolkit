@@ -1,7 +1,7 @@
 # UI/UX Requirements
 Keywords: screens, flows, design, wireframes, accessibility, responsive, components, UI, UX
 
-Triggered when user selected "A visual interface" in Q5. Ask every batch as quiz cards (SKILL.md, Phase 1); the options in brackets below are the answers to offer.
+Triggered when user selected "A visual interface" in Q5. Ask the user directly for all batches.
 
 **Rules from real usage:**
 - File input = always multi-modal (drag-drop + file picker + paste). Never file path strings.
