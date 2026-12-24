@@ -15,6 +15,14 @@ from typing import Any
 from gate.reports import skill_results_from_reports
 
 
+# How the detail of a "tests" result starts when no test was run. Such a result does not block, and it is not a pass either.
+NOT_RUN = re.compile(r"no test runner detected|skipped inside pytest|\S+ is not installed — tests skipped")
+
+
+def not_run(detail: str) -> bool:
+    return bool(NOT_RUN.match(str(detail)))
+
+
 @dataclass
 class CheckResult:
     name: str
@@ -100,12 +108,13 @@ def run_command(cmd: list[str], cwd: Path, timeout: int = 600) -> CheckResult:
             cwd=cwd,
             capture_output=True,
             text=True,
+            errors="replace",  # a tool may print in any encoding
             timeout=timeout,
         )
         ok = proc.returncode == 0
         detail = (proc.stderr or proc.stdout or "").strip()[:500]
         return CheckResult(name=" ".join(cmd), passed=ok, detail=detail)
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except (subprocess.TimeoutExpired, OSError) as exc:  # not found, not executable, not a program
         return CheckResult(name=" ".join(cmd), passed=False, detail=str(exc))
 
 
@@ -130,31 +139,55 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
     if (cwd / "pytest.ini").exists() or (cwd / "pyproject.toml").exists() or list(cwd.glob("**/test_*.py")):
         if (cwd / "pyproject.toml").exists() or (cwd / "requirements.txt").exists():
             return run_command([sys.executable, "-m", "pytest", "-q"], cwd)
-    if (cwd / "package.json").exists():
+    if (cwd / "package.json").exists() and _has_npm_test_script(cwd):
         return run_command(["npm", "test", "--if-present"], cwd)
+    # A package.json with no test script (a build step beside a PHP, Ruby or Go project) must not hide the project's tests.
     by_project_file = _test_command_for(cwd)
     if by_project_file:
         tool = by_project_file[0]
-        if not tool.startswith("./") and shutil.which(tool) is None:
+        if not _is_installed(cwd, tool):
             return CheckResult(name="tests", passed=True, detail=(
                 f"{tool} is not installed — tests skipped; set test_command in gates.json to make them count"))
         return run_command(by_project_file, cwd)
     return CheckResult(name="tests", passed=True, detail="no test runner detected — skipped")
 
 
+def _has_npm_test_script(cwd: Path) -> bool:
+    """True when package.json names a test script, and when it cannot be read (npm is then asked, as before)."""
+    try:
+        scripts = json.loads((cwd / "package.json").read_text(encoding="utf-8")).get("scripts")
+        script = str(scripts.get("test") or "").strip() if isinstance(scripts, dict) else ""
+        return bool(script) and "no test specified" not in script  # what `npm init` writes is no test script
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 def _can_run(wrapper: Path) -> bool:
     return wrapper.is_file() and os.access(wrapper, os.X_OK)
 
 
+# Kinds of project with one usual command: (files that mark the project, the command).
+OTHER_TEST_RUNNERS = (
+    (("*.sln", "*.csproj", "*.fsproj"), ["dotnet", "test", "--nologo"]),
+    (("mix.exs",), ["mix", "test"]),
+    ((".rspec",), ["bundle", "exec", "rspec"]),
+    (("phpunit.xml", "phpunit.xml.dist"), ["vendor/bin/phpunit"]),
+)
+
+
+def _is_installed(cwd: Path, program: str) -> bool:
+    return (cwd / program).is_file() if "/" in program else shutil.which(program) is not None
+
+
 def _test_command_for(cwd: Path) -> list[str] | None:
-    """The test command of a Rust, Go, JVM, Swift or Dart project, from the file that marks it."""
+    """The test command of a project that is not Python or npm, from the file that marks it."""
     if (cwd / "Cargo.toml").exists():
         return ["cargo", "test"]
     if (cwd / "go.mod").exists():
         return ["go", "test", "./..."]
     if (cwd / "pom.xml").exists():
         return ["./mvnw" if _can_run(cwd / "mvnw") else "mvn", "-q", "test"]
-    if (cwd / "build.gradle.kts").exists() or (cwd / "build.gradle").exists():
+    if (cwd / "build.gradle.kts").exists() or (cwd / "build.gradle").exists() or (cwd / "gradlew").exists():
         return ["./gradlew" if _can_run(cwd / "gradlew") else "gradle", "test"]
     if (cwd / "build.sbt").exists():
         return ["sbt", "test"]
@@ -167,6 +200,9 @@ def _test_command_for(cwd: Path) -> list[str] | None:
         except (OSError, UnicodeDecodeError):
             flutter = False
         return ["flutter" if flutter else "dart", "test"]
+    for markers, command in OTHER_TEST_RUNNERS:
+        if any(next(cwd.glob(marker), None) for marker in markers):
+            return list(command)
     return None
 
 
@@ -176,7 +212,8 @@ def detect_and_run_lint(cwd: Path, config: dict) -> CheckResult:
         return _run_repo_command(custom, cwd, "lint_command")
 
     if (cwd / "pyproject.toml").exists() or (cwd / "ruff.toml").exists():
-        return run_command([sys.executable, "-m", "ruff", "check", "."], cwd)
+        # .agent-toolkit/ holds the toolkit's own files, which install.sh puts into the project.
+        return run_command([sys.executable, "-m", "ruff", "check", ".", "--extend-exclude", ".agent-toolkit"], cwd)
     if (cwd / "package.json").exists():
         return run_command(["npm", "run", "lint", "--if-present"], cwd)
     if (cwd / "go.mod").exists() and shutil.which("go") is not None:

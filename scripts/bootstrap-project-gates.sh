@@ -1,11 +1,17 @@
 #!/bin/bash
 # bootstrap-project-gates.sh — Gate layout for the current git project (legacy default).
 # Called automatically from install.sh. Idempotent. No GitHub secret required.
+#
+#   bootstrap-project-gates.sh [toolkit] [project] [--only-if-set-up]
+#
+# --only-if-set-up: a project that does not use the toolkit yet is left as it is, and one that does keeps its
+# gates.json as it is (this runs by itself; a setting that is not in the file has its default anyway).
 
 set -e
 
 TOOLKIT_DIR="${1:-}"
 PROJECT_ROOT="${2:-}"
+ONLY_IF_SET_UP="${3:-}"
 
 if [ -z "$TOOLKIT_DIR" ]; then
   TOOLKIT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,6 +27,14 @@ if [ -z "$PROJECT_ROOT" ]; then
 fi
 
 PROJECT_ROOT="$(cd "$PROJECT_ROOT" && pwd)"
+
+# The same signs as gate_hook._toolkit_project_marker, plus gates.json itself.
+if [ "$ONLY_IF_SET_UP" = "--only-if-set-up" ] && [ ! -f "$PROJECT_ROOT/gates.json" ] && [ ! -d "$PROJECT_ROOT/.agent-toolkit" ] \
+    && ! git -C "$PROJECT_ROOT" cat-file -e HEAD:gates.json 2>/dev/null; then
+  echo "  [skip] project gates — this project is not set up; type \`toolkit setup\` in the chat, or run agent-toolkit-setup"
+  exit 0
+fi
+
 TOOLKIT_VERSION="$(git -C "$TOOLKIT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 
 echo ""
@@ -56,6 +70,8 @@ echo "  [installed] .agent-toolkit/config.json"
 if [ ! -f "$PROJECT_ROOT/gates.json" ]; then
   cp "$TOOLKIT_DIR/templates/gates.json" "$PROJECT_ROOT/gates.json"
   echo "  [installed] gates.json (from template: legacy, block, minimal — set gate_mode signed if needed)"
+elif [ "$ONLY_IF_SET_UP" = "--only-if-set-up" ]; then
+  echo "  [skip] gates.json (yours, left as it is)"
 else
   # Add new top-level keys from template without overwriting user values
   if command -v jq >/dev/null 2>&1; then

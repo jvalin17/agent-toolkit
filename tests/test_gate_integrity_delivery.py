@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 import finalize_checks as fc  # noqa: E402
 import finalize_report as fr  # noqa: E402
 import session_monitor  # noqa: E402
-from autopilot_state import state_path  # noqa: E402
+from pilot_assist_state import state_path  # noqa: E402
 from gate.attest import CheckResult  # noqa: E402
 from gate.flags import write_flag  # noqa: E402
 from gate_cleanup import run_gate_cleanup  # noqa: E402

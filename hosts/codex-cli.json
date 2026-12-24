@@ -1,13 +1,18 @@
 {
   "id": "codex-cli",
-  "rules_targets": ["AGENTS.md"],
+  "rules_targets": [
+    "AGENTS.md"
+  ],
   "skills_path": null,
   "hooks": "structural",
   "hooks_config": {
-    "path": ".codex/config.toml",
+    "path": ".codex/hooks.json",
     "format": "codex"
   },
-  "pull": ["mcp", "cli"],
+  "pull": [
+    "mcp",
+    "cli"
+  ],
   "stamp_mode": "cli_stamp",
   "bootstrap": {
     "inject": [

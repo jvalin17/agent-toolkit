@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
 
+import pilot_door  # noqa: E402
 from toolkit_names import CODE_CHANGE_SKILLS, GATED_SKILLS, bare_skill_name  # noqa: E402
 
 
@@ -91,6 +92,15 @@ def _track_skill_state(project_dir: Path, skill: str) -> None:
         pass
 
 
+def _tell_pilot_assist(project_dir: Path, skill: str, tool_input: object) -> str:
+    """A skill ran. Returns the text that sends the agent back to its step, or ""."""
+    try:
+        return pilot_door.skill_ran(project_dir, skill, tool_input)
+    except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the hook
+        sys.stderr.write(f"skill_passed: could not write the pilot-assist record: {exc}\n")
+        return ""
+
+
 def run_skill_passed(
     stdin_input: str,
     project_dir: Path,
@@ -112,6 +122,21 @@ def run_skill_passed(
 
     # Write tamper-proof stamp for every skill invocation
     _write_stamp(project_dir, skill)
+    send_back = _tell_pilot_assist(project_dir, skill, tool_input)
+    code, output = _after_skill(project_dir, skill, agent)
+    if not send_back:
+        return code, output
+    said = ""
+    if output:
+        try:
+            said = json.loads(output).get("hookSpecificOutput", {}).get("additionalContext", "") or ""
+        except (ValueError, AttributeError):
+            said = ""
+    return code, make_hook_response((said + "\n\n" if said else "") + send_back, agent=agent)
+
+
+def _after_skill(project_dir: Path, skill: str, agent: str) -> Tuple[int, str]:
+    """What the hook does for every skill run: stale precommit cleared, gate status reported."""
 
     # Code-change skills invalidate prior precommit — changes are coming,
     # so any previous precommit pass is stale.
@@ -164,7 +189,9 @@ def run_skill_passed(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_skill_passed(stdin_input, project_dir)
     if output:
         print(output)

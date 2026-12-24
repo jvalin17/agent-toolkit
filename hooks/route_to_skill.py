@@ -30,6 +30,7 @@ from typing import List, Optional, Tuple
 # Ensure sibling modules are importable regardless of CWD
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import pilot_door  # noqa: E402
 from gate_hook import get_config_value, load_gate_config
 
 # Intent patterns — order matters (first match wins).
@@ -218,15 +219,8 @@ SKILL_CONTEXTS = {
 }
 
 
-# Code-changing intents get a one-line pointer to /autopilot, which runs every
+# Code-changing intents get a one-line pointer to /pilot-assist, which runs every
 # required toolkit skill in order so nothing is skipped and nothing is redone.
-AUTOPILOT_INTENTS = frozenset({"build", "debug_tool", "quick_fix", "refactor"})
-AUTOPILOT_HINT = (
-    "AUTOPILOT: `/autopilot <task>` runs the whole toolkit pipeline for this "
-    "(plan → TDD → verify → precommit → commit, push behind a fresh precommit) "
-    "and keeps you in it. Prefer it over driving the skills by hand."
-)
-
 # All known role names (must match directory names under roles/)
 KNOWN_ROLES = [
     "frontend", "backend", "dba", "security", "qa", "architect",
@@ -454,10 +448,6 @@ def run_route_to_skill(
     project_dir: Path,
 ) -> Tuple[int, str]:
     """Detect intent and inject skill routing. Returns (exit_code, output)."""
-    config = load_gate_config(project_dir)
-    if not get_config_value(config, "skill_routing", True):
-        return 0, ""
-
     from hook_io import read_hook_event
 
     prompt = read_hook_event(stdin_input).get("prompt", "")
@@ -465,16 +455,30 @@ def run_route_to_skill(
     if not prompt:
         return 0, ""
 
+    if "toolkit" in prompt[:40].lower():
+        import settings_in_chat
+        import setup_in_chat
+
+        about_setup = settings_in_chat.handle(project_dir, prompt) or setup_in_chat.handle(project_dir, prompt)
+        if about_setup:
+            return 0, make_hook_response(about_setup)
+
+    # Before the routing switch: the record starts whether or not routing is on.
+    told = pilot_door.on_prompt(prompt, project_dir)
+    if told:
+        return 0, make_hook_response(told)
+
+    config = load_gate_config(project_dir)
+    if not get_config_value(config, "skill_routing", True):
+        return 0, ""
+
     # If user is already invoking a skill, don't interfere
     if prompt.lstrip().startswith("/"):
         return 0, ""
 
-    # A running /autopilot pipeline outranks intent routing: put the agent
+    # A running /pilot-assist pipeline outranks intent routing: put the agent
     # back on its current step before anything else.
-    from autopilot_state import read_state, resume_context, ACTIVE_STATUSES
-
-    autopilot = read_state(project_dir)
-    resume = resume_context(autopilot) if autopilot and autopilot.get("status") in ACTIVE_STATUSES else ""
+    resume = pilot_door.resume(project_dir)
 
     # Check for direct role invocation first: "use security role", "as DBA check"
     invoked_role = detect_role_invocation(prompt)
@@ -497,7 +501,7 @@ def run_route_to_skill(
     # prompt until it is fixed: not every host runs the session-start hook.
     from mode_resolver import mode_problem
 
-    in_autopilot = bool(resume)
+    in_a_run = bool(resume)
     problem = mode_problem(config)
     if problem:
         resume = problem + " Tell the user." + ("\n\n" + resume if resume else "")
@@ -510,8 +514,9 @@ def run_route_to_skill(
     _track_skill_routed(project_dir, intent)
 
     context = SKILL_CONTEXTS[intent]
-    if intent in AUTOPILOT_INTENTS and not in_autopilot:
-        context = AUTOPILOT_HINT + "\n\n" + context
+    hint = "" if in_a_run else pilot_door.hint(intent, config)
+    if hint:
+        context = hint + "\n\n" + context
     if resume:
         context = resume + "\n\n" + context
 
@@ -537,7 +542,9 @@ def run_route_to_skill(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_route_to_skill(stdin_input, project_dir)
     if output:
         print(output)

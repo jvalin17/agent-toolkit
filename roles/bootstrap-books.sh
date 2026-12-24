@@ -119,7 +119,7 @@ OUTPUT:
 [What the books say to avoid — with the correct approach]
 '''
 
-synth_model = os.environ.get('LEARN_SYNTH_MODEL', 'fable')
+synth_model = os.environ.get('LEARN_SYNTH_MODEL', 'highest')
 result = call_llm(prompt, max_tokens=3000, model=synth_model)
 
 output = book_dir / '_books_synthesis.md'

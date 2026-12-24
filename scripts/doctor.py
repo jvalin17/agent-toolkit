@@ -34,7 +34,7 @@ OK, NOTE, PROBLEM = "ok", "note", "problem"
 LABELS = {OK: "ok", NOTE: "note", PROBLEM: "PROBLEM"}
 # A folder in the project that says a host is used there.
 PROJECT_FOLDERS = {
-    ".cursor": "cursor", ".codex": "codex-cli", ".grok": "grok-build", ".windsurf": "windsurf", ".gemini": "gemini",
+    ".cursor": "cursor", ".codex": "codex-cli", ".grok": "grok-build", ".windsurf": "windsurf", ".devin": "windsurf", ".gemini": "gemini",
 }
 ANOTHER_COPY = re.compile(r"(\S*/agent-toolkit[^/\s]*)/(?:hooks/|update\.sh)")
 
@@ -200,7 +200,9 @@ def check_hosts(project_dir: Path, toolkit: Path) -> list:
         except OSError:
             findings.append(Finding(PROBLEM, f"{host}: hooks are not installed, so nothing is enforced", install))
             continue
-        if str(toolkit) in content:
+        if str(toolkit) in content and "host_hook.py" not in content:
+            findings.append(Finding(PROBLEM, f"{host}: the hooks file is from an earlier version, in a form {host} does not read", install))
+        elif str(toolkit) in content:
             findings.append(Finding(OK, f"{host}: hooks installed; commit and push are blocked until the gates pass"))
         else:
             findings.append(Finding(PROBLEM, f"{host}: the hooks file does not point at this copy of the toolkit", install))

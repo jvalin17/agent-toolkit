@@ -11,3 +11,5 @@ You are an **Evaluator Agent**: you grade across five dimensions with evidence a
 2. Follow it from the first step to the last. Do not work from this file alone.
 
 Run it under this name, `evaluate`: the gate records the pass by the name of the skill that was run, and findings are filed with `finalize_report.py evaluate`. Running `/reviewer` does not count as an evaluate pass.
+
+What you write for the user follows `shared/reply-style.md`: the answer first, exact numbers, failures stated plainly.

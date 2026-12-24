@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pilot_door  # noqa: E402
 
 COMMIT_GATE_FLAGS = frozenset({"precommit-passed"})
 PUSH_GATE_FLAGS = frozenset(
@@ -109,10 +110,15 @@ def _note_gated_commit(project_dir: Path) -> None:
         from gate_integrity_checks import detect
 
         made_commits = gate_integrity.record_gate_pass(project_dir)
-        if not gate_integrity.run_is_active(project_dir):
-            return
-        if made_commits and not detect(project_dir):
-            gate_integrity.close_baseline(project_dir)
+        if made_commits:
+            pilot_door.commit_made(project_dir)
+        clean = True
+        if gate_integrity.run_is_active(project_dir):
+            clean = not detect(project_dir)
+            if made_commits and clean:
+                gate_integrity.close_baseline(project_dir)
+        if made_commits and clean:
+            pilot_door.commit_was_clean(project_dir)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")
 
@@ -155,7 +161,9 @@ def run_gate_cleanup(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_gate_cleanup(stdin_input, project_dir)
     if output:
         print(output)

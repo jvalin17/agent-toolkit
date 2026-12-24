@@ -38,7 +38,19 @@ You are an **Implementation Agent**. Short default path — pull modules for dep
 | Frontend UI | `frontend.md` (skill subfile) |
 | Language standards | `references/coding-standards-index.md` |
 | Not Python: where tests go, commands, Databricks, queries | `shared/languages.md` |
-| Auto mode | `shared/orchestrator.md` |
 | Guardrail detail | `shared/guardrails-quick.md` |
 
 Follow ORCHESTRATION PLAN in context if present (includes HOST + PULL POLICY).
+
+When the requirements have IDs (`REQ-1`), put the ID in each test that proves the requirement: a comment such as `# REQ-1` in the test's body or directly above the test, with no blank line between.
+
+## Think before you optimise, and while you build
+
+Not a checklist and not a gate: a tick in a box would pass and no thinking would have happened. For each slab, before calling it done, ask of the code you wrote and say in one line what you found:
+
+- **What stays alive?** Anything opened, subscribed, cached or started (files, connections, listeners, timers, threads) must have the place where it ends. If you cannot point at it, it leaks.
+- **Who else touches this?** If two requests, threads or tasks can reach the same value at once, decide which of them wins and make the code say so (a lock, a transaction, an immutable value).
+- **Is this computed again for nothing?** The same query in a loop, the same parse on every call, the same render for the same input. Compute once, or cache with a rule for when the cache is wrong.
+- **What happens at a thousand times the size?** Should, not must: a loop inside a loop over user data, a list searched where a map would do.
+
+Fix what matters for this feature now; write down the rest as a decision with its reason.

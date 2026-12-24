@@ -14,7 +14,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +21,8 @@ from pathlib import Path
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLKIT_ROOT / "hooks"))
 
-from autopilot_state import push_requires  # noqa: E402
+import pilot_door  # noqa: E402
+from pilot_door import push_requires  # noqa: E402
 from gate_hook import _verify_signed_gate, check_gate_flags, load_gate_config  # noqa: E402
 from mode_resolver import resolve_mode_from_config  # noqa: E402
 
@@ -81,7 +81,19 @@ def cmd_commit(project_dir: Path, message: str, extra: list) -> int:
         )
         return 1
     args = ["git", "commit", "-m", message] + extra
-    return subprocess.call(args, cwd=str(project_dir))
+    code = subprocess.call(args, cwd=str(project_dir))
+    if code == 0:
+        _note_commit_for_pilot_assist(project_dir)
+    return code
+
+
+def _note_commit_for_pilot_assist(project_dir: Path) -> None:
+    """On a tool with no hooks this command is where a commit is seen: record it, and end the run as a hook would."""
+    try:
+        pilot_door.commit_made(project_dir)
+        pilot_door.commit_was_clean(project_dir)
+    except Exception as exc:  # noqa: BLE001 — bookkeeping must not fail a commit that was made
+        print(f"atk: could not write the pilot-assist record: {exc}", file=sys.stderr)
 
 
 def cmd_push(project_dir: Path, extra: list) -> int:
@@ -120,6 +132,8 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     sub.add_parser("status")
 
+    pilot_door.add_command(sub)
+
     p_commit = sub.add_parser("commit")
     p_commit.add_argument("-m", "--message", required=True)
     p_commit.add_argument("extra", nargs="*", default=[])
@@ -137,6 +151,8 @@ def main(argv=None) -> int:
         return cmd_doctor(project)
     if args.cmd == "status":
         return cmd_status(project)
+    if args.cmd == "pilot-assist":
+        return pilot_door.run_command(project, args)
     if args.cmd == "commit":
         return cmd_commit(project, args.message, args.extra)
     if args.cmd == "push":

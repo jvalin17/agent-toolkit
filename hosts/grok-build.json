@@ -1,13 +1,18 @@
 {
   "id": "grok-build",
-  "rules_targets": ["AGENTS.md"],
+  "rules_targets": [
+    "AGENTS.md"
+  ],
   "skills_path": null,
   "hooks": "structural",
   "hooks_config": {
-    "path": ".grok/hooks.json",
-    "format": "claude"
+    "path": ".grok/hooks/agent-toolkit.json",
+    "format": "grok"
   },
-  "pull": ["mcp", "cli"],
+  "pull": [
+    "mcp",
+    "cli"
+  ],
   "stamp_mode": "cli_stamp",
   "bootstrap": {
     "inject": [

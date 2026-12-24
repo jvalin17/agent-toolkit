@@ -62,7 +62,7 @@ def _parse_frontmatter_field(content, field):
     return ""
 
 
-@tool("select_agent", "Select the best model for a task type (haiku/sonnet/opus)", {
+@tool("select_agent", "Select the best model for a task type (the tiers are in roles/models.json)", {
     "type": "object",
     "properties": {
         "task_type": {"type": "string", "description": "Task type: fetch, file_search, code_generation, architecture_decision, etc."},
@@ -261,7 +261,7 @@ def tool_get_role(params):
     return {"name": params["name"], "depth": depth, "text": text}
 
 
-@tool("run_function", "Run an allowlisted gate function (check_tdd_order, gate_status)", {
+@tool("run_function", "Run an allowlisted gate function (check_tdd_order, gate_status, pilot_assist_status)", {
     "type": "object",
     "properties": {
         "name": {"type": "string"},

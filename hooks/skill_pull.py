@@ -17,6 +17,7 @@ FUNCTIONS_DIR = TOOLKIT_ROOT / "functions"
 FUNCTION_REGISTRY = {
     "check_tdd_order": "check_tdd_order",
     "gate_status": "gate_status",
+    "pilot_assist_status": "pilot_assist_status",
 }
 
 
@@ -156,4 +157,22 @@ def stamp_skill(
         "source": "cli",
     }
     stamp_path.write_text(json.dumps(stamp_data), encoding="utf-8")
+    _record_for_pilot_assist(project_dir, name.rsplit(":", 1)[-1])
     return {"ok": True, "path": str(stamp_path)}
+
+
+def _record_for_pilot_assist(project_dir: Path, skill: str) -> None:
+    """On a tool with no Skill hook, the stamp call is where a skill run is seen."""
+    try:
+        import os
+
+        if os.environ.get("AGENT_TOOLKIT_DEV") == "1":
+            from dev_mode import is_on
+
+            if is_on(__file__, cwd=str(project_dir)):
+                return  # developer mode: nothing is recorded in the toolkit's own repository
+        import pilot_door
+
+        pilot_door.skill_stamped(project_dir, skill)
+    except Exception:  # noqa: BLE001 — bookkeeping must not fail the stamp
+        pass

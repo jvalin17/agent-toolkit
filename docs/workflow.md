@@ -4,7 +4,7 @@ How to build, commit, and push with Agent Toolkit gates.
 
 ## Default build pipeline
 
-When you ask to build a feature, the orchestrator typically chains:
+When you ask to build a feature, `/pilot-assist` chains:
 
 1. `/requirements` → specs
 2. `/architecture` → design + tradeoffs
@@ -16,18 +16,18 @@ When you ask to build a feature, the orchestrator typically chains:
 8. `/precommit` → plan compliance + finalize
 9. On failure → `/debug_tool` (hypothesis-driven)
 
-Roles inject foundational (SOLID, DDD, OWASP, …) and practical (85+ repos) knowledge. Details: [orchestrator](../shared/orchestrator.md).
+Roles inject foundational (SOLID, DDD, OWASP, …) and practical (85+ repos) knowledge.
 
 ## Pick a starting skill
 
 | Situation | Start with |
 |-----------|------------|
-| Any task, no skill juggling | `/autopilot <task>` — runs the skills below in order; add `auto` for hands-off |
+| Any task, no skill juggling | `/pilot-assist <task>` — asks its questions at the start, then runs the skills below in order up to the commit. `/pilot-assist` alone continues an unfinished run |
 | New project | `/requirements` → `/architecture` → `/implementation` |
 | Existing repo | `/explore .` → `/implementation` |
 | Bug | "fix …" or `/debug_tool` |
 | Before release | `/reviewer` → `/evaluate` |
-| Hands-off pipeline | `/requirements auto my-app` — see [orchestrator](../shared/orchestrator.md) |
+| A long task, over several sessions | `agent-toolkit-continue "<task>"` |
 
 ## Commit (default: minimal profile)
 
@@ -49,9 +49,9 @@ Step 4 re-runs tests/lint, writes `reports/precommit/…`, and sets `.gates/prec
 - Claim "ready" without running real checks
 - Commit without precommit passing
 
-## Push (standard / guarded profile)
+## Push (signed gates, standard profile)
 
-`profile: "standard"` (or `agent-toolkit-setup --guarded`) requires `/evaluate` before push (score ≥ `eval_threshold`, default 95).
+With the default gates a push needs nothing beyond what its commits needed, except in `safe` mode (`agent-toolkit-setup --lockdown`), which needs `/reviewer`. **Signed** gates (`agent-toolkit-setup --gate-mode signed --profile standard`) need `/evaluate` before a push (score ≥ `eval_threshold`, default 95).
 
 ```
 1. /precommit → finalize → commit
@@ -59,14 +59,14 @@ Step 4 re-runs tests/lint, writes `reports/precommit/…`, and sets `.gates/prec
 3. git push
 ```
 
-`gate_cleanup.py` clears **precommit** on commit; evaluate/reviewer/assess flags stay valid until push.
+An edit after a green precommit cancels the pass (`session_monitor.py`; notes such as `.md` files do not), so run `/precommit` again. `gate_cleanup.py` clears **precommit** on commit; evaluate/reviewer/assess flags stay valid until push.
 
-## Push (strict / lockdown)
+## Push (signed gates, stricter profiles)
 
 | Profile | Push requires |
 |---------|---------------|
 | **strict** | evaluate + **reviewer** |
-| **paranoid** (lockdown) | evaluate + reviewer + **assess** |
+| **paranoid** | evaluate + reviewer + **assess** |
 
 Same finalize pattern for each gated skill:
 

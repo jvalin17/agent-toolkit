@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Auto-continuation wrapper — manages Claude Code session lifecycle.
+"""Continuation wrapper — runs /pilot-assist across as many Claude Code sessions as the goal needs.
 
 Outer loop that launches Claude Code sessions in headless mode (claude -p),
 detects when context is exhausted (via HANDOFF.md), and relaunches fresh
@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -27,6 +28,13 @@ from typing import Optional
 # Add hooks/ to path for gate imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "hooks"))
 from gate_hook import get_config_value, load_gate_config  # noqa: E402
+
+
+NO_GOAL = "(continued from HANDOFF.md)"
+# What in .session/ belongs to the run and not to one session: the hooks' record of the run, the gate check's
+# starting point and what it saw, and the plans a precommit accepted. Without them the next session's gates know nothing.
+OF_THE_RUN = ("pilot-assist", "gate-*", "plans-accepted.json", ".gitignore")
+STATE_RELATIVE = Path(".scratch") / "pilot-assist" / "state.json"
 
 
 class AutoContinue:
@@ -49,6 +57,7 @@ class AutoContinue:
         self.handoff_file = project_dir / "HANDOFF.md"
         self.history_log = project_dir / "handoff-history.log"
         self.session_count = 0
+        self.started_at = time.time()
         # Model: CLI arg > gates.json > "auto"
         config = load_gate_config(project_dir)
         self.model = model or get_config_value(config, "model", "auto")
@@ -60,8 +69,14 @@ class AutoContinue:
             print("No goal provided. Exiting.")
             return 1
 
+        if self.dry_run:  # show the command and touch nothing in the project
+            self.session_count = 1
+            self._launch_session(self._build_prompt())
+            return 0
+
         self._seed_handoff()
 
+        failed_in_a_row = 0
         max_sessions = int(os.environ.get("AGENT_TOOLKIT_MAX_SESSIONS", "20"))
         while True:
             self.session_count += 1
@@ -85,6 +100,16 @@ class AutoContinue:
                     f"\nGoal reached in {self.session_count} session(s)."
                 )
                 return 0
+
+            # A session that ends with an error did no work; two in a row will not get better on their own.
+            failed_in_a_row = failed_in_a_row + 1 if exit_code != 0 else 0
+            if failed_in_a_row >= 2:
+                print(
+                    f"\n2 sessions in a row ended with an error (exit code {exit_code}). Stopping: "
+                    "run the command by hand to see what it says."
+                )
+                self._log_history("FAILED")
+                return 1
 
             # Not complete — log handoff and continue
             self._log_history("HANDOFF")
@@ -118,7 +143,7 @@ class AutoContinue:
                 if not extracted.startswith("(no goal"):
                     return extracted
             # HANDOFF.md exists but no real goal — continue anyway
-            return "(continued from HANDOFF.md)"
+            return NO_GOAL
 
         # Interactive prompt — handle headless mode
         try:
@@ -128,54 +153,45 @@ class AutoContinue:
 
     def _build_prompt(self) -> str:
         """Build the prompt for the Claude session."""
-        if self.session_count == 1:
-            return (
-                f"Read HANDOFF.md. The goal is: {self.goal}. Begin working."
-            )
+        if self.session_count == 1 and self.goal != NO_GOAL:
+            return f"/pilot-assist {self.goal}"
+        # The run's own record says what is done; /pilot-assist resumes from it.
         return (
-            "Read HANDOFF.md and continue from where the previous "
-            "session left off."
+            "/pilot-assist resume: read HANDOFF.md if it is there, run "
+            'run_function("pilot_assist_status"), and carry on '
+            "from where the previous session left off."
         )
 
     def _launch_session(self, prompt: str) -> int:
         """Launch a Claude Code session. Returns process exit code.
 
-        Headless mode: `claude -p` (non-interactive, JSON output).
-        Interactive mode: `claude --resume` or `claude` with initial prompt,
-        runs in the same terminal with full user interaction.
+        Headless mode: `claude -p <prompt>` (non-interactive, JSON output).
+        Interactive mode: `claude [options] <prompt>`, in the same terminal
+        with full user interaction. The prompt is the last word: claude has
+        no option that takes it.
         """
+        options: list = []
+        if self.model and self.model != "auto":
+            options.extend(["--model", self.model])
+        if self.max_budget:
+            options.extend(["--max-budget-usd", str(self.max_budget)])
         if self.headless:
-            cmd = [
-                "claude", "-p", prompt,
-                "--output-format", "json",
-            ]
+            cmd = ["claude", "-p", prompt, "--output-format", "json"]
             # Only skip permissions if explicitly opted in via env var
             if os.environ.get("AGENT_TOOLKIT_SKIP_PERMISSIONS") == "1":
                 cmd.append("--dangerously-skip-permissions")
+            cmd.extend(options)
         else:
-            # Interactive: launch claude normally, let user interact
-            # First session uses --init-prompt, continuations use --resume
-            cmd = ["claude", "--init-prompt", prompt]
-
-        if self.model and self.model != "auto":
-            cmd.extend(["--model", self.model])
-
-        if self.max_budget:
-            cmd.extend(["--max-budget-usd", str(self.max_budget)])
+            cmd = ["claude", *options, prompt]
 
         # Tell hooks we're running under the wrapper so messages are accurate
         env = {**os.environ, "AGENT_TOOLKIT_CONTINUE": "true"}
 
+        if self.headless:
+            env["AGENT_TOOLKIT_UNATTENDED"] = "1"  # the hooks tell the session that nobody can answer
+
         if self.dry_run:
             print(f"[dry-run] Would execute: {' '.join(cmd)}")
-            # Signal completion so the loop stops after one iteration
-            if self.handoff_file.is_file():
-                content = self.handoff_file.read_text(encoding="utf-8")
-                if "## COMPLETE" not in content:
-                    self.handoff_file.write_text(
-                        content + "\n## COMPLETE\n\nDry run — no session executed.\n",
-                        encoding="utf-8",
-                    )
             return 0
 
         result = subprocess.run(cmd, cwd=self.project_dir, env=env)
@@ -184,9 +200,16 @@ class AutoContinue:
     def _is_complete(self) -> bool:
         """Check if the goal is complete.
 
-        Complete if: HANDOFF.md doesn't exist (agent cleaned up)
+        Complete if: the run's plan was marked complete since this wrapper started,
+        or HANDOFF.md doesn't exist (agent cleaned up)
         or contains ## COMPLETE as a standalone section header (not inside goal text).
         """
+        plan = self.project_dir / STATE_RELATIVE
+        try:
+            if plan.stat().st_mtime >= self.started_at - 1 and json.loads(plan.read_text(encoding="utf-8")).get("status") == "complete":
+                return True
+        except (OSError, ValueError, AttributeError):
+            pass
         if not self.handoff_file.is_file():
             return True
         content = self.handoff_file.read_text(encoding="utf-8")
@@ -203,16 +226,30 @@ class AutoContinue:
 
         self.handoff_file.write_text(
             f"# HANDOFF\n\n"
-            f"## Goal\n\n{self.goal}\n\n"
+            f"## Goal\n\n{self._one_line(self.goal)}\n\n"
             f"## Status\n\nSession 1 — starting.\n",
             encoding="utf-8",
         )
 
+    @staticmethod
+    def _one_line(text: Optional[str]) -> str:
+        """A goal as one line: a heading inside it must not read as a section of HANDOFF.md."""
+        return " ".join(str(text or "").split())
+
     def _clean_session_dir(self) -> None:
-        """Remove .session/ directory for a fresh context window."""
+        """Clear what .session/ holds of the last session, for a fresh context window. What belongs to the run stays."""
         session_dir = self.project_dir / ".session"
-        if session_dir.exists():
-            shutil.rmtree(session_dir)
+        if not session_dir.is_dir():
+            return
+        for entry in session_dir.iterdir():
+            if any(entry.match(name) for name in OF_THE_RUN):
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        if not any(session_dir.iterdir()):
+            session_dir.rmdir()
 
     def _detect_exit_reason(self) -> str:
         """Determine why session ended."""
@@ -235,7 +272,7 @@ class AutoContinue:
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         line = (
             f"[{timestamp}] Session {self.session_count} | {event} | "
-            f"Goal: {self.goal}\n"
+            f"Goal: {self._one_line(self.goal)}\n"
         )
         with open(self.history_log, "a", encoding="utf-8") as log_file:
             log_file.write(line)

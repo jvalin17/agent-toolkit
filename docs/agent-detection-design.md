@@ -47,16 +47,17 @@ Once detected, use `config_generator.py` to produce the right format:
 | Tool | Config location | Format |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` | JSON (hooks key) |
-| Cursor | `.cursor/hooks.json` | JSON (camelCase events) |
-| Codex CLI | `.codex/config.toml` | TOML (hooks section) |
-| Grok Build | `.grok/hooks.json` | JSON (same as Claude Code) |
-| Windsurf | `.windsurf/hooks.json` | JSON (agent_action_name events) |
+| Cursor | `.cursor/hooks.json` | JSON (`version: 1`, flat entries, camelCase events) |
+| Codex CLI | `.codex/hooks.json` | JSON (groups with `hooks`) |
+| Grok Build | `.grok/hooks/agent-toolkit.json` | JSON (groups with `hooks`) |
+| Windsurf (Devin Desktop) | `.devin/hooks.v1.json` | JSON (the file is the hooks object) |
+| Gemini CLI | `.gemini/settings.json` | JSON (`hooks` key; times in milliseconds) |
 
 ## Hook Compatibility
 
 All tools use the same pattern: script receives JSON on stdin, returns JSON on stdout. The differences are:
 
-1. **Event names** — mostly PascalCase, Cursor uses camelCase, Windsurf uses `pre_run_command` style
+1. **Event names** — mostly PascalCase, Cursor uses camelCase, Gemini has its own (`BeforeTool`); `hooks/host_hook.py` translates them
 2. **Stdin schema** — different field names for the same concepts
 3. **Blocking mechanism** — exit code 2 = deny (universal), some tools also accept JSON `deny` responses
 

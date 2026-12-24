@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 import atk
 import doctor
 from doctor import OK, NOTE, PROBLEM
+from install_host_hooks import install_host_hooks
 
 
 def _texts(findings, level=None):
@@ -197,7 +198,7 @@ class TestHostsInTheProject:
 
     def test_cursor_with_hooks_from_this_copy_is_enforced(self, tmp_path):
         (tmp_path / ".cursor").mkdir()
-        (tmp_path / ".cursor" / "hooks.json").write_text(json.dumps({"command": f"python3 {ROOT}/hooks/gate_hook.py"}))
+        (tmp_path / ".cursor" / "hooks.json").write_text(json.dumps({"command": f"python3 {ROOT}/hooks/host_hook.py --host cursor"}))
 
         [finding] = doctor.check_hosts(tmp_path, ROOT)
 
@@ -211,9 +212,19 @@ class TestHostsInTheProject:
 
         assert (finding.level, finding.text) == (PROBLEM, "cursor: the hooks file does not point at this copy of the toolkit")
 
-    @pytest.mark.parametrize("folder, host", [(".windsurf", "windsurf"), (".gemini", "gemini")])
-    def test_a_host_without_hooks_is_told_commits_go_through_atk(self, tmp_path, folder, host):
-        (tmp_path / folder).mkdir()
+    def test_a_hooks_file_from_an_earlier_version_enforces_nothing(self, tmp_path):
+        (tmp_path / ".cursor").mkdir()
+        (tmp_path / ".cursor" / "hooks.json").write_text(json.dumps({"command": f"python3 {ROOT}/hooks/gate_hook.py"}))
+
+        [finding] = doctor.check_hosts(tmp_path, ROOT)
+
+        assert finding.level == PROBLEM and "from an earlier version" in finding.text
+        assert finding.fix == f"{ROOT}/install.sh --host cursor --project {tmp_path}"
+
+    def test_a_host_without_hooks_is_told_commits_go_through_atk(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(doctor, "load_host_config", lambda _host: {"hooks": "cli_only"})
+        host = "windsurf"
+        (tmp_path / ".windsurf").mkdir()
 
         [finding] = doctor.check_hosts(tmp_path, ROOT)
 
@@ -368,7 +379,7 @@ class TestTheReport:
 
 class TestTheCommand:
     def test_atk_doctor_reports_on_the_project_it_is_given(self, tmp_path, claude_home, capsys, monkeypatch):
-        (tmp_path / ".windsurf").mkdir()
+        install_host_hooks("windsurf", tmp_path, toolkit_root=ROOT)
         (tmp_path / "gates.json").write_text(json.dumps({"mode": "default"}))
         monkeypatch.setattr(doctor.Path, "home", classmethod(lambda cls: tmp_path / "nobody"))
 
@@ -376,7 +387,7 @@ class TestTheCommand:
 
         out = capsys.readouterr().out
         assert code == 0
-        assert "windsurf: no hooks on this host" in out and "Mode: default" in out
+        assert "windsurf: hooks installed" in out and "Mode: default" in out
         assert "commit: blocked until these pass: precommit" in out
         assert out.rstrip().endswith("No problems found.")
 

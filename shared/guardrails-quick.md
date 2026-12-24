@@ -18,6 +18,9 @@ One-line summaries. Read full `guardrails.md` only when a guardrail triggers or 
 - **G13:** Personal data and user preferences must be encrypted at rest. Never store plaintext passwords, tokens, or personal information in database or files.
 - **G14:** Project rules override toolkit defaults. If a project's CLAUDE.md, AGENTS.md, or DECISIONS.md specifies a convention that contradicts a skill's default, the project wins. The toolkit provides sensible defaults — not mandates.
 
+## Writing to the user
+- **G-REPLY-1:** Anything written for the user to read follows `shared/reply-style.md`: lead with the answer, exact numbers, failures stated plainly, one read. Wording guidance only; no hook checks it.
+
 ## Commit & Push
 - **G-PUSH-1:** Never run `git commit` or `git push` without `/precommit` passing first. No exceptions for "small changes" or "just docs." This is non-negotiable.
 
@@ -31,9 +34,6 @@ One-line summaries. Read full `guardrails.md` only when a guardrail triggers or 
 ## Session Integrity
 - **G-SESSION-1:** Never read, write, edit, or delete files in `.session/` directory. Session state is managed exclusively by hooks. Any attempt is blocked by the harness.
 - **G-SECRET-1:** Never open, copy or change a file of keys or passwords you did not create: `~/.aws`, `~/.ssh`, `.env` and `.env.*` files, and whatever `secret_paths` in `gates.json` lists. Ask the user for the value you need. A secret file you create yourself stays open to you. Blocked by the harness where the host has hooks; on every other host it is your rule to keep.
-
-## Auto Mode
-- **G-AUTO-1:** Every change must cite its evidence source (requirement ID, test result, code grep, research output). Never change code based on assumption. If evidence is missing, stop and ask.
 
 ## Skill-specific
 - **G-REQ-1/2/3:** round budget (at five rounds offer to split the scope), estimation disclaimers, ML data privacy

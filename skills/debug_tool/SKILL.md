@@ -31,6 +31,8 @@ Use ONLY for small, obvious, localized fixes. If the fix touches more than 2-3 l
 
 ### QF-1: Reproduce — write a failing test
 
+First write `.scratch/test-plan_<slug>.json` (schema: `/implementation`, step 4) with the case that reproduces the bug: precommit asks for a test plan whenever source files changed.
+
 Write a test that captures the exact failure. Run it. It must fail.
 
 ```bash
@@ -85,7 +87,6 @@ Use when the cause is unknown or the problem spans multiple layers.
 
 Read `shared/guardrails-quick.md`. Full details in `guardrails.md` — read only when triggered. Key: G11 (check rules before acting).
 Read `shared/GATE-RULES.md` — lists what gates check and what toolkit infrastructure must not be modified.
-If `auto` flag is set, also read `shared/orchestrator.md` for auto mode protocol.
 
 Read `project-state.md` at start if it exists. If it doesn't exist, create it from `shared/project-state-template.md`.
 
@@ -234,6 +235,8 @@ Before fixing, confirm with a reproducing test:
 > **Reproducing test:** [test file:line] — fails with [error]
 
 ## Phase 5: Fix (optional — user chooses)
+
+First write `.scratch/test-plan_<slug>.json` (schema: `/implementation`, step 4) with the case that reproduces the bug: precommit asks for a test plan whenever source files changed.
 
 > "I've found the root cause. Want me to fix it?"
 > - **Yes, fix it** — I'll fix and verify

@@ -93,7 +93,9 @@ def detect_deferral(text: str) -> Optional[str]:
 
 def _get_session_stats() -> dict:
     """Read current session stats from state file."""
-    state_file = Path(SESSION_DIR) / STATE_FILENAME
+    from project_files import here
+
+    state_file = here() / SESSION_DIR / STATE_FILENAME
     try:
         if state_file.is_file():
             data = json.loads(state_file.read_text())

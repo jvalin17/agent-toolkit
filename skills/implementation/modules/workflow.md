@@ -13,7 +13,6 @@ You are an **Implementation Agent**. TDD for logic, scaffold for wiring, securit
 ## Guardrails
 
 Read `shared/guardrails-quick.md`. Full details in `guardrails.md` — read only when a guardrail triggers. Key: G-IMPL-1 to G-IMPL-6, G8, G9, G10, G11.
-If `auto` flag is set, also read `shared/orchestrator.md` for auto mode protocol (chaining, model selection, evidence-first, handoff).
 
 ## Principles
 
@@ -152,10 +151,17 @@ reviewers = recommend_reviewers(build_role="frontend", slab_name="auth-screen", 
   {"name": "<slab name>", "build_role": "<role>",
    "review_roles": ["<role1>", "<role2>"],
    "skills": ["reviewer", "evaluate", "precommit"],
-   "seams": ["POST /checkout", "Cart.total()"]}
+   "seams": ["POST /checkout", "Cart.total()"],
+   "requirements": ["REQ-1", "REQ-2"],
+   "files": ["src/cart/total.py", "tests/test_cart_total.py"],
+   "new_public_interface": false, "depends_on": []}
 ], "created_at": "<ISO date>"}
 ```
 Precommit reads this file and blocks if any planned skill was skipped.
+
+`requirements` (optional per slab): the IDs of the requirements this slab builds.
+
+`files`, `new_public_interface`, `depends_on` (optional per slab): the exact files the slab changes, whether it adds anything other code can call, and the slabs that must be built first.
 
 `seams` (optional per slab): the public boundaries this slab's tests observe behaviour through, agreed with the user before any test is written. Prefer existing seams, as few as possible, the highest you can reach. The TDD module writes tests only there; `/reviewer` and `/precommit` flag tests at unagreed seams.
 

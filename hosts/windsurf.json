@@ -1,13 +1,19 @@
 {
   "id": "windsurf",
-  "rules_targets": ["AGENTS.md"],
+  "rules_targets": [
+    "AGENTS.md"
+  ],
   "skills_path": null,
-  "hooks": "cli_only",
+  "hooks": "structural",
   "hooks_config": {
-    "path": ".windsurf/hooks.json",
-    "format": "windsurf"
+    "path": ".devin/hooks.v1.json",
+    "format": "devin"
   },
-  "pull": ["mcp", "cli", "read_file"],
+  "pull": [
+    "mcp",
+    "cli",
+    "read_file"
+  ],
   "stamp_mode": "cli_stamp",
   "bootstrap": {
     "inject": [

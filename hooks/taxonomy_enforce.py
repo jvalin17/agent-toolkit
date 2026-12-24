@@ -35,6 +35,8 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "roles"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import model_tiers  # noqa: E402
+
 # Task keywords → expected tier
 # Be precise: "review" alone is ambiguous, so we match on specific phrases
 CHEAP_KEYWORDS = [
@@ -55,13 +57,6 @@ EXPENSIVE_KEYWORDS = [
     "cross-role", "final review", "precommit review",
     "review as", "review code for quality",
 ]
-
-MODEL_TIERS = {
-    "haiku": "cheap",
-    "sonnet": "mid",
-    "opus": "expensive",
-    "fable": "expensive",
-}
 
 
 def detect_task_tier(description: str) -> str:
@@ -86,36 +81,28 @@ def check_model_match(model: str, expected_tier: str) -> dict:
     """
     # No model specified — always block
     if not model:
-        tier_suggestions = {
-            "cheap": "haiku",
-            "mid": "sonnet",
-            "expensive": "opus",
-        }
-        suggested = tier_suggestions.get(expected_tier, "sonnet")
+        suggested = model_tiers.name(expected_tier)
         return {
             "block": True,
             "reason": f"Agent call missing model parameter. What to do: make the call again with model=\"{suggested}\".",
         }
 
-    model_lower = model.lower()
-    actual_tier = "mid"  # default
-    for model_name, tier in MODEL_TIERS.items():
-        if model_name in model_lower:
-            actual_tier = tier
-            break
+    actual_tier = model_tiers.tier_of(model) or "mid"  # a model that is not in the table is not judged
+    if actual_tier == "highest":
+        actual_tier = "expensive"
 
     # Expensive model on clearly cheap task = waste
     if actual_tier == "expensive" and expected_tier == "cheap":
         return {
             "block": True,
-            "reason": f"Expensive model ({model}) used for a cheap task (file search/lint). What to do: make the call again with model=\"haiku\".",
+            "reason": f"Expensive model ({model}) used for a cheap task (file search/lint). What to do: make the call again with model=\"{model_tiers.name('cheap')}\".",
         }
 
     # Cheap model on clearly expensive task = risk
     if actual_tier == "cheap" and expected_tier == "expensive":
         return {
             "block": True,
-            "reason": f"Cheap model ({model}) used for deep reasoning task (architecture/security). What to do: make the call again with model=\"opus\" or \"fable\".",
+            "reason": f"Cheap model ({model}) used for deep reasoning task (architecture/security). What to do: make the call again with model=\"{model_tiers.name('expensive')}\" or \"{model_tiers.name('highest')}\".",
         }
 
     return {"block": False}
@@ -174,6 +161,12 @@ def main() -> int:
 
     tool_name = event.get("tool_name", "")
     if tool_name != "Agent":
+        return 0
+
+    from gate_hook import is_set_up
+    from project_files import here
+
+    if not is_set_up(here()):
         return 0
 
     tool_input = event.get("tool_input", {})

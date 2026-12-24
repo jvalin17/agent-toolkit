@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Setup wizard for agent-toolkit modes.
 
-Interactive wizard or CLI one-liners to configure gates.json.
-Offers named presets (quick/balanced/guarded/lockdown) as starting
-points, with full customization of every setting.
+With no option it asks a few questions, explains each case, says what to
+expect and saves the answers in gates.json. Presets and single settings can
+also be given as options, with no questions.
 
 Usage:
-    python3 scripts/setup_modes.py                    # interactive wizard
+    python3 scripts/setup_modes.py                    # the start questions
     python3 scripts/setup_modes.py --quick             # preset, no questions
-    python3 scripts/setup_modes.py --tdd off --model sonnet  # individual flags
+    python3 scripts/setup_modes.py --tdd off --model NAME  # individual flags
     python3 scripts/setup_modes.py --status            # show current config
 """
 
@@ -17,15 +17,19 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import textwrap
+import time
 from pathlib import Path
 from typing import Optional
 
-from setup_modes_data import MODE_NAMES, PRESET_DESCRIPTIONS, PRESETS, SETTINGS
+from setup_modes_data import MODE_NAMES, OPENING, PRESETS, QUESTIONS, SETTINGS
 from setup_modes_io import (
+    answer_all,
     apply_overrides,
     apply_preset,
-    build_full_config,
+    expectations,
     format_value,
+    load_config_strictly,
     refused_commands,
     set_legacy_gate_mode,
     UnreadableConfig,
@@ -33,6 +37,7 @@ from setup_modes_io import (
     show_status,
     write_config,
 )
+from toolkit_settings import SETTINGS as ALL_SETTINGS, Setting
 
 # Re-export for tests
 __all__ = [
@@ -46,91 +51,104 @@ __all__ = [
 ]
 
 
-def prompt_choice(setting: dict, current_value) -> object:
-    """Prompt user for a single setting. Returns new value or current."""
-    key = setting["key"]
-    label = setting["label"]
-    description = setting["description"]
-    example = setting["example"]
-    stype = setting["type"]
-    current_display = format_value(key, current_value)
+def show_opening() -> None:
+    print("\n=== Agent Toolkit: what it does, before you choose ===\n")
+    for title, told in OPENING:
+        print(textwrap.fill(f"{title}: {told}", width=100, initial_indent="  ", subsequent_indent="    ") + "\n")
+    print("=== How should it work in this project? ===")
 
-    print(f"\n  {label} [{current_display}]")
-    print(f"    What: {description}")
-    print(f"    Example: {example}")
 
-    if stype == "bool":
-        raw = input(f"    on/off [{current_display}]: ").strip().lower()
-        if not raw:
-            return current_value
-        return raw in ("on", "true", "1", "yes")
-    if stype == "choice":
-        options = ", ".join(setting["options"])
-        raw = input(f"    {options} [{current_display}]: ").strip().lower()
-        if not raw:
-            return current_value
-        if raw in setting["options"]:
-            return raw
-        print(f"    Invalid choice. Keeping: {current_display}")
-        return current_value
-    if stype == "int":
-        display_hint = "0=none" if key == "max_session_minutes" else ""
-        raw = input(f"    Enter number {display_hint} [{current_display}]: ").strip()
-        if not raw:
-            return current_value
-        if raw.lower() == "none":
-            return 0
-        try:
+def show_question(question: dict, number: str) -> None:
+    if question.get("part"):
+        print(f"\n--- {question['part']} ---")
+    print(f"\n{number}. {question['ask']}")
+    print(f"   {question['about']}\n" if question.get("about") else "")
+    for i, (name, good_for, notice, _settings) in enumerate(question["cases"], 1):
+        print(f"  {i}) {name}{'  (recommended)' if i == question['recommended'] else ''}")
+        print(f"     Good for: {good_for}")
+        print(f"     What you will notice: {notice}\n")
+
+
+def show_questions() -> None:
+    """Everything the user needs to answer in the chat. Changes nothing."""
+    show_opening()
+    recommended = []
+
+    def show(question: dict, number: str) -> int:
+        show_question(question, number)
+        recommended.append(str(question["recommended"]))
+        return question["recommended"]
+
+    answer_all(show, {})
+    top = len(QUESTIONS)
+    print("--- How to answer ---\n")
+    print("Type one of these in the chat:\n")
+    print("  toolkit setup recommended")
+    print(f"  toolkit setup {' '.join(recommended)}      (your number for each question, in order)")
+    print("  toolkit setup later")
+    print(f"\nIf your answer to question {top} is No, stop there: {top} numbers. Nothing is saved until you type it.")
+
+
+def ask_case(question: dict, number: str) -> int:
+    """Ask one start question until the answer is one of its cases. Returns the number of the case."""
+    count, recommended = len(question["cases"]), question["recommended"]
+    show_question(question, number)
+    while True:
+        raw = input(f"Your choice [{recommended}]: ").strip() or str(recommended)
+        if raw in [str(i) for i in range(1, count + 1)]:
             return int(raw)
-        except ValueError:
-            print(f"    Not a number. Keeping: {current_display}")
-            return current_value
-    if stype == "str":
-        raw = input(f"    [{current_display}]: ").strip()
-        return raw if raw else current_value
-    return current_value
+        print(f"Type a number from 1 to {count}, or press Enter for {recommended}.")
+
+
+def ask_setting(one: Setting, config: dict) -> None:
+    """Ask for one setting. Enter leaves it alone, so an untouched setting keeps following the toolkit's default."""
+    now = format_value(one.key, config[one.key]) if one.key in config else one.unset.replace("`", "") or format_value(one.key, one.default)
+    takes = "on/off" if isinstance(one.default, bool) else ", ".join(one.choices) or ("a number" if isinstance(one.default, int) else "text")
+    print(f"\n  {one.key}: {one.what}")
+    raw = input(f"    {takes} [{now}]: ").strip()
+    if not raw:
+        return
+    value: object = raw
+    if isinstance(one.default, bool):
+        value = {"on": True, "yes": True, "true": True, "off": False, "no": False, "false": False}.get(raw.lower())
+    elif one.choices:
+        value = raw.lower() if raw.lower() in one.choices else None
+    elif isinstance(one.default, int):
+        value = int(raw) if raw.isdigit() else None
+    if value is None:
+        print(f"    That is not one of: {takes}. Left as it was: {now}")
+        return
+    for _key, reason in refused_commands({one.key: value}):
+        print(f"    {one.key} not set: {reason}")
+        return
+    config[one.key] = value
 
 
 def interactive_wizard(project_dir: Path) -> Optional[dict]:
-    """Run the full interactive wizard. Returns config or None if cancelled."""
-    print("\n=== Agent Toolkit Setup ===\n")
-    print("Pick a starting point (you can customize after):\n")
-
-    for i, (name, desc) in enumerate(PRESET_DESCRIPTIONS.items(), 1):
-        print(f"  {i}. {name:<10} — {desc}\n")
-    print(f"  5. {'custom':<10} — Set every option yourself\n")
-
-    raw = input("Choice [1-5]: ").strip()
-    choice_map = {"1": "quick", "2": "balanced", "3": "guarded", "4": "lockdown"}
-
-    if raw in choice_map:
-        preset_name = choice_map[raw]
-        config = dict(PRESETS[preset_name])
-        print(f"\n--- You picked: {preset_name} ---\n")
-    elif raw == "5":
-        config = dict(PRESETS["balanced"])
-        print("\n--- Custom mode (starting from balanced defaults) ---\n")
-    else:
-        print("Invalid choice.")
+    """The start questions: each case explained, then what to expect. Returns the settings, or None when nothing was written."""
+    try:
+        config = load_config_strictly(project_dir)
+    except UnreadableConfig as error:
+        print(str(error))
         return None
+    show_opening()
+    print("\nA few questions. Enter takes the recommended answer. Nothing is saved until you say yes.")
+    config = answer_all(ask_case, config)
 
-    print("Customize? Each setting is explained. Press Enter to keep default.\n")
+    if input("\nGo through every other setting as well? Most projects never need to. [y/N]: ").strip().lower() in ("y", "yes"):
+        for one in ALL_SETTINGS:
+            if one.asked:
+                ask_setting(one, config)
 
-    for setting in SETTINGS:
-        key = setting["key"]
-        current = config.get(key)
-        config[key] = prompt_choice(setting, current)
-
-    full_config = build_full_config(config)
-    show_confirmation(full_config)
-
-    confirm = input("Write to gates.json? [yes / no]: ").strip().lower()
-    if confirm in ("yes", "y"):
-        write_config(full_config, project_dir)
-        print(f"\nWritten to {project_dir / 'gates.json'}")
-        return full_config
-    print("Cancelled. No changes made.")
-    return None
+    print("\n--- What to expect ---\n")
+    for sentence in expectations(config):
+        print(f"  - {sentence}")
+    if input("\nSave this for the project? [yes/no]: ").strip().lower() not in ("yes", "y"):
+        print("Nothing was changed.")
+        return None
+    write_config(config, project_dir)
+    print(f"\nSaved in {project_dir / 'gates.json'}. Every setting: agent-toolkit-setup --status")
+    return config
 
 
 def parse_args(argv=None):
@@ -146,8 +164,8 @@ def parse_args(argv=None):
             "  agent-toolkit-setup --guarded           # production mode\n"
             "  agent-toolkit-setup --lockdown          # full review mode\n"
             "  agent-toolkit-setup --tdd off           # toggle single setting\n"
-            "  agent-toolkit-setup --model sonnet      # set model\n"
-            "  agent-toolkit-setup --auto on --continue on  # autonomous + restart\n"
+            "  agent-toolkit-setup --model NAME      # set model\n"
+            "  agent-toolkit-setup --continue on            # restart when context runs out\n"
             "  agent-toolkit-setup --report-protect off  # allow agent report writes (not recommended)\n"
             "  agent-toolkit-setup --lint-command \"ruff check .\"  # command the lint gate runs\n"
             "  agent-toolkit-setup --gate-mode signed  # signed gates (teams, CI)\n"
@@ -159,15 +177,14 @@ def parse_args(argv=None):
     presets = parser.add_mutually_exclusive_group()
     presets.add_argument("--quick", action="store_true", help="Prototype mode — minimal guardrails")
     presets.add_argument("--balanced", action="store_true", help="Daily dev — TDD + routing + commit gate")
-    presets.add_argument("--guarded", action="store_true", help="Production — eval on push, time-limited")
+    presets.add_argument("--guarded", action="store_true", help="Production — a test plan before the code, spot checks")
     presets.add_argument("--lockdown", action="store_true", help="Full review — strict mode, all gates")
 
     parser.add_argument("--mode", choices=list(MODE_NAMES), default=None, help="Enforcement mode")
     parser.add_argument("--skill-routing", choices=["on", "off"], default=None, help="Auto skill routing")
-    parser.add_argument("--auto", choices=["on", "off"], default=None, help="Auto mode (unattended)")
     parser.add_argument("--continue-mode", choices=["on", "off"], default=None, help="Auto-restart sessions")
     parser.add_argument("--time-limit", type=int, default=None, help="Session time limit in minutes (0=none)")
-    parser.add_argument("--model", type=str, default=None, help="LLM model (auto/claude-opus/gpt-4o/...)")
+    parser.add_argument("--model", type=str, default=None, help="LLM model: auto, or any name your tool accepts")
     parser.add_argument("--eval-threshold", type=int, default=None, help="Minimum eval score (0-100)")
     parser.add_argument("--gate-protect", choices=["on", "off"], default=None, help="Block agent from writing gate files directly")
     parser.add_argument("--report-protect", choices=["on", "off"], default=None, help="Block agent from writing reports/ directly")
@@ -182,6 +199,7 @@ def parse_args(argv=None):
     parser.add_argument("--upload-github-secret", action="store_true",
                         help="With --gate-mode signed: share the signing key with GitHub Actions")
 
+    parser.add_argument("--questions", action="store_true", help="Print the start questions for the chat; changes nothing")
     parser.add_argument("--status", action="store_true", help="Show current configuration")
     parser.add_argument("--project-dir", type=str, default=".", help="Project directory")
 
@@ -195,8 +213,6 @@ def args_to_overrides(args) -> dict:
         overrides["mode"] = args.mode
     if args.skill_routing is not None:
         overrides["skill_routing"] = args.skill_routing == "on"
-    if args.auto is not None:
-        overrides["auto"] = args.auto == "on"
     if args.continue_mode is not None:
         overrides["continue"] = args.continue_mode == "on"
     if args.time_limit is not None:
@@ -245,6 +261,9 @@ def main(argv=None) -> int:
     if args.status:
         show_status(project_dir)
         return 0
+    if args.questions:
+        show_questions()
+        return 0
 
     if (args.profile or args.upload_github_secret) and args.gate_mode != "signed":
         print("--profile and --upload-github-secret go with --gate-mode signed", file=sys.stderr)
@@ -266,9 +285,8 @@ def main(argv=None) -> int:
     for preset_name in ("quick", "balanced", "guarded", "lockdown"):
         if getattr(args, preset_name, False):
             overrides = args_to_overrides(args)
-            config = apply_preset(preset_name, project_dir)
-            if overrides:
-                config = apply_overrides(overrides, project_dir)
+            apply_preset(preset_name, project_dir)
+            config = apply_overrides({**overrides, "setup_answered": time.strftime("%Y-%m-%d")}, project_dir)
             print(f"Applied preset: {preset_name}")
             show_confirmation(config)
             if config.get("gate_mode") == "signed":
@@ -283,8 +301,11 @@ def main(argv=None) -> int:
         show_confirmation(config)
         return 0
 
-    interactive_wizard(project_dir)
-    return 0
+    try:
+        return 0 if interactive_wizard(project_dir) else 1
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped. Nothing was changed.")
+        return 1
 
 
 if __name__ == "__main__":

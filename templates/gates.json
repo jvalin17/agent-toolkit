@@ -4,7 +4,6 @@
   "eval_threshold": 95,
   "compact_at_minutes": 70,
   "max_session_minutes": 200,
-  "auto": false,
   "continue": true,
   "skill_routing": true,
   "model": "auto",

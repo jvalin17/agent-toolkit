@@ -408,6 +408,79 @@ class TestCallLLM:
         import learn
         self._mock = MagicMock()
         monkeypatch.setattr(learn, "httpx", self._mock)
+        monkeypatch.setattr(learn, "_newest", None, raising=False)
+
+    def _listed(self, *models):
+        """What GET /v1/models answers: the newest first, with the family in `line`."""
+        self._mock.get.return_value = MagicMock(status_code=200, json=lambda: {
+            "data": [{"id": id_, "line": line, "lifecycle": state, "created_at": made} for id_, line, state, made in models]})
+        self._mock.post.return_value = MagicMock(status_code=200, json=lambda: {"content": [{"type": "text", "text": "ok"}]})
+
+    def _sent(self):
+        return self._mock.post.call_args[1]["json"]["model"]
+
+    def test_the_newest_model_of_the_family_is_asked(self, monkeypatch):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-next-sonnet", "sonnet", "active", "2027-03-01T00:00:00Z"), ("claude-opus-9", "opus", "active", "2027-04-01T00:00:00Z"),
+                     ("claude-sonnet-5-6", "sonnet", "active", "2026-10-01T00:00:00Z"))
+
+        learn.call_llm("Summarise the handbook", model="mid")
+
+        assert self._sent() == "claude-next-sonnet"
+
+    def test_a_model_with_no_date_does_not_count_as_the_newest(self, monkeypatch):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-sonnet-undated", "sonnet", "active", None), ("claude-sonnet-5-6", "sonnet", "active", "2026-10-01T00:00:00Z"))
+
+        learn.call_llm("Summarise the handbook", model="mid")
+
+        assert self._sent() == "claude-sonnet-5-6"
+
+    def test_a_model_on_its_way_out_is_not_chosen(self, monkeypatch):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-opus-x", "opus", "deprecated", "2027-04-01T00:00:00Z"), ("claude-opus-7", "opus", "active", "2027-01-01T00:00:00Z"))
+
+        learn.call_llm("Summarise the handbook", model="opus")
+
+        assert self._sent() == "claude-opus-7"
+
+    def test_the_list_is_asked_for_once(self, monkeypatch):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-opus-7", "opus", "active", "2027-01-01T00:00:00Z"))
+
+        for _ in range(3):
+            learn.call_llm("Summarise the handbook", model="opus")
+
+        assert self._mock.get.call_count == 1
+
+    @pytest.mark.parametrize("answer", ["no line", "error", "no connection", "not a list"])
+    def test_without_a_list_the_table_decides(self, monkeypatch, answer):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-opus-7", None, "active", "2027-01-01T00:00:00Z"))
+        if answer == "error":
+            self._mock.get.return_value = MagicMock(status_code=500)
+        elif answer == "no connection":
+            self._mock.get.side_effect = OSError("no route to host")
+        elif answer == "not a list":
+            self._mock.get.return_value = MagicMock(status_code=200, json=lambda: {"data": "?"})
+
+        learn.call_llm("Summarise the handbook", model="opus")
+
+        assert self._sent() == "claude-opus-5-6"
+
+    def test_a_full_id_is_used_as_it_is(self, monkeypatch):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._listed(("claude-sonnet-7", "sonnet", "active", "2027-01-01T00:00:00Z"))
+
+        learn.call_llm("Summarise the handbook", model="claude-sonnet-5")
+
+        assert self._sent() == "claude-sonnet-5" and not self._mock.get.called
 
     def test_calls_anthropic_api(self, monkeypatch):
         import learn
@@ -424,7 +497,7 @@ class TestCallLLM:
 
         assert "Middleware chain" in result
         call_json = self._mock.post.call_args[1]["json"]
-        assert call_json["model"] == "claude-sonnet-4-6"
+        assert call_json["model"] == "claude-sonnet-5-6"
         assert call_json["messages"][0]["content"] == "test prompt"
 
     def test_opus_model_mapping(self, monkeypatch):
@@ -441,7 +514,7 @@ class TestCallLLM:
         learn.call_llm("test", model="opus")
 
         call_json = self._mock.post.call_args[1]["json"]
-        assert call_json["model"] == "claude-opus-4-6"
+        assert call_json["model"] == "claude-opus-5-6"
 
     def test_raises_without_api_key(self, monkeypatch):
         from learn import call_llm
@@ -473,10 +546,31 @@ class TestCallLLM:
         }
         self._mock.post.return_value = mock_response
 
-        learn.call_llm("test", model="claude-sonnet-4-6")
+        learn.call_llm("test", model="claude-sonnet-5")
 
         call_json = self._mock.post.call_args[1]["json"]
-        assert call_json["model"] == "claude-sonnet-4-6"
+        assert call_json["model"] == "claude-sonnet-5"
+
+    def test_thinking_does_not_eat_the_room_for_the_answer(self, monkeypatch):
+        """The current models think first, and what they think counts toward max_tokens."""
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._mock.post.return_value = MagicMock(status_code=200, json=lambda: {
+            "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "## Patterns"}]})
+
+        assert learn.call_llm("Summarise the handbook", max_tokens=3000) == "## Patterns"
+
+        assert self._mock.post.call_args[1]["json"]["max_tokens"] == 3000 + learn.THINKING_ROOM_TOKENS
+
+    @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
+    def test_an_answer_that_is_not_whole_is_an_error(self, monkeypatch, stop_reason):
+        import learn
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        self._mock.post.return_value = MagicMock(status_code=200, json=lambda: {
+            "stop_reason": stop_reason, "content": [{"type": "text", "text": "## Patt"}]})
+
+        with pytest.raises(RuntimeError, match=stop_reason):
+            learn.call_llm("Summarise the handbook")
 
 
 class TestSlug:

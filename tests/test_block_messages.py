@@ -60,7 +60,7 @@ MESSAGE_CONSTANTS = {
 }
 # Where finalize collects its blocking reasons.
 REASON_FILES = (
-    "finalize_precommit.py", "finalize_checks.py", "finalize_report.py", "compliance.py",
+    "finalize_precommit.py", "finalize_checks.py", "finalize_plans.py", "finalize_report.py", "compliance.py",
 )
 REASON_LISTS = {"reasons", "issues"}
 NOT_BLOCKING = "(non-blocking"
@@ -120,7 +120,7 @@ def _finalize_reasons() -> list:
             if isinstance(node, ast.Call) and _call_name(node) == "append" and node.args:
                 if getattr(node.func.value, "id", "") in REASON_LISTS:
                     found += [(f"{name}:{node.lineno}", text) for text in _texts(node.args[0])]
-            elif isinstance(node, ast.Return) and isinstance(node.value, ast.List) and name == "finalize_checks.py":
+            elif isinstance(node, ast.Return) and isinstance(node.value, ast.List) and name in ("finalize_checks.py", "finalize_plans.py"):
                 found += [(f"{name}:{node.lineno}", text) for element in node.value.elts for text in _texts(element)]
     # A text that starts with a placeholder only wraps another reason, which is collected itself.
     return [
@@ -239,7 +239,7 @@ class TestTheFiveMessagesThatSentTheAgentNowhere:
         assert len(reasons) == 1
         assert "was deleted" not in reasons[0] and "bypasses" not in reasons[0]
         told = next_steps.with_next_step(reasons[0])
-        assert "already passed" in told and "commit" in told
+        assert "write .scratch/execution-plan.json again" in told  # after a pass it is not asked for: test_pilot_assist_joins.py
         assert ".scratch/execution-plan.json" in told
 
     def test_a_skill_that_was_only_started_is_not_called_failed(self, tmp_path):

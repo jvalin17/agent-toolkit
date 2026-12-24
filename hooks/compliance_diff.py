@@ -238,6 +238,19 @@ def _has_test(name: str, language: Optional[Language], test_names: List[str], te
     return any(used.search(line) for line in test_lines if not line.lstrip().startswith(COMMENT_STARTS))
 
 
+def _functions_taken_out(diff_text: str) -> Dict[str, set]:
+    """The functions whose line the diff removes, by file. One that is also added was changed, not written new."""
+    current_file, language, gone = None, None, {}
+    for line in diff_text.split("\n"):
+        if line.startswith("diff --git"):
+            match = DIFF_FILE.search(line)
+            current_file = match.group(1) if match else None
+            language = language_for(current_file) if current_file else None
+        elif current_file and line.startswith("-") and not line.startswith("--- "):
+            gone.setdefault(current_file, set()).update(_names_on_line(language, line[1:]))
+    return gone
+
+
 def check_diff_for_untested_functions(diff_text: str) -> List[str]:
     """Scan a unified diff for new functions/methods without corresponding tests.
 
@@ -278,8 +291,11 @@ def check_diff_for_untested_functions(diff_text: str) -> List[str]:
         source_functions.setdefault(filepath, []).append((names[0], language))
 
     warnings = []
+    had = _functions_taken_out(diff_text)
     for filepath, functions in source_functions.items():
         for name, language in functions:
+            if name in had.get(filepath, ()):  # its line was changed: not a new function
+                continue
             if not _has_test(name, language, test_names, test_lines):
                 warnings.append(f"{filepath}: new function '{name}' has no corresponding test")
     return warnings

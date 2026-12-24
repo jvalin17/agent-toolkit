@@ -42,6 +42,7 @@ PYTHON_HOOKS = {
         "hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": "implementation"},
     },
     "hooks/route_to_skill.py": {"hook_event_name": "UserPromptSubmit", "prompt": "fix the broken invoice total"},
+    "hooks/host_hook.py": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "cat ~/.agent-toolkit/flag.key"}},
     "hooks/canary_check.py": {"hook_event_name": "Stop"},
     "hooks/deferral_detect.py": {"hook_event_name": "Stop"},
     SESSION_START_HOOK: {"hook_event_name": "SessionStart", "source": "startup"},
@@ -848,7 +849,7 @@ class TestHooksStepAside:
         assert not (toolkit / ".session").exists()
 
     def test_no_gate_integrity_starting_record_is_written(self, toolkit, tmp_path):
-        state = toolkit / ".scratch" / "autopilot" / "state.json"
+        state = toolkit / ".scratch" / "pilot-assist" / "state.json"
         state.parent.mkdir(parents=True)
         state.write_text(json.dumps({
             "status": "running", "task": "Add invoice totals",

@@ -39,7 +39,7 @@ git commit / git push
 | **Guardrails** | Rules in `shared/guardrails.md` (G-* groups) | Referenced by skills; some backed by hooks |
 | **Hooks** | Python/bash in `hooks/` | Claude Code PreToolUse / SessionStart — subprocess, not optional |
 
-On **Cursor, Codex, Gemini CLI, Windsurf, Aider**: skills and guardrails ship via `AGENTS.md` in your project. Hooks do not run — the agent follows rules by prompt, not by structural block.
+On **Cursor, Codex, Grok, Windsurf and Gemini CLI**: skills and guardrails ship via `AGENTS.md`, and `install.sh --host <tool>` adds hooks ([what each tool enforces](other-llms.md#what-pilot-assist-enforces-on-each-tool)). On any other tool (Aider) hooks do not run — the agent follows rules by prompt, not by structural block.
 
 ## Gated skills and finalize
 

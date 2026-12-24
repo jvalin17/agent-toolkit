@@ -34,7 +34,8 @@ from typing import Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gate_hook import get_config_value, load_gate_config
+import pilot_door
+from gate_hook import get_config_value, is_set_up, load_gate_config
 from mode_resolver import resolve_mode_from_config
 from toolkit_names import CODE_CHANGE_SKILLS, PRE_CODE_SKILLS
 
@@ -106,10 +107,11 @@ SKILL_REMINDER = (
     "- When done with this slab, update project-state.md"
 )
 
+PILOT_ASSIST_LINE = "- Any task → run /pilot-assist <task> (runs every required toolkit skill in order)\n"
 NO_SKILL_MESSAGE = (
     "SKILL REQUIRED: You are editing code without following a skill workflow. "
     "Before making code changes:\n"
-    "- Any task → run /autopilot <task> (runs every required toolkit skill in order)\n"
+    + PILOT_ASSIST_LINE +
     "- New feature → run /requirements then /implementation\n"
     "- Bug fix → run /debug_tool\n"
     "- Refactor → run /implementation in refactor mode\n"
@@ -135,7 +137,7 @@ def run_skill_enforce(
     mode = resolve_mode_from_config(config)
 
     # Minimal mode: no enforcement
-    if mode.name == "minimal":
+    if mode.name == "minimal" or not is_set_up(project_dir):
         return 0, ""
 
     from hook_io import parse_hook_stdin, make_block_json, make_context_json
@@ -166,15 +168,18 @@ def run_skill_enforce(
         return 0, make_context_json(SKILL_REMINDER, agent=agent)
 
     # No skill active — block or remind
+    message = NO_SKILL_MESSAGE if pilot_door.hint("build", config) else NO_SKILL_MESSAGE.replace(PILOT_ASSIST_LINE, "")
     if should_block:
-        return 0, make_block_json(NO_SKILL_MESSAGE, agent=agent)
+        return 0, make_block_json(message, agent=agent)
 
-    return 0, make_context_json(NO_SKILL_MESSAGE, agent=agent)
+    return 0, make_context_json(message, agent=agent)
 
 
 def main() -> int:
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_skill_enforce(stdin_input, project_dir)
     if output:
         print(output)

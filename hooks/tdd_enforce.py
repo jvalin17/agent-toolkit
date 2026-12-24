@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""tdd_enforce.py — TDD reminder or strict block before file edits.
+"""tdd_enforce.py — no source edit before its test.
 
-Runs as PreToolUse hook on Edit and Write tools.
-Default (`tdd_mode: remind`): injects TDD reminder context.
-Strict (`tdd_mode: strict`): blocks source edits until a test exists or
-a test file was edited in the last 5 tool calls (F2.5).
+Runs as PreToolUse hook on Edit and Write tools. In a mode with TDD it
+blocks a source edit until a test for the file exists or a test file was
+edited a moment ago (F2.5).
 """
 
 if __name__ == "__main__":  # developer mode: first, before any other import (dev_mode.py)
@@ -29,7 +28,7 @@ from typing import Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gate_hook import load_gate_config
+from gate_hook import is_set_up, load_gate_config
 from hook_io import context_json as make_hook_response  # noqa: F401
 from languages import has_inline_tests, has_test_file, is_test_path, read_code, suggested_test_file
 from mode_resolver import resolve_mode_from_config
@@ -182,7 +181,7 @@ def run_tdd_enforce(
 ) -> Tuple[int, str]:
     config = load_gate_config(project_dir)
     mode = resolve_mode_from_config(config)
-    if not mode.tdd:
+    if not mode.tdd or not is_set_up(project_dir):
         return 0, ""
 
     from hook_io import parse_hook_stdin
@@ -193,7 +192,9 @@ def run_tdd_enforce(
     if not file_path_str:
         return 0, ""
 
-    file_path = Path(file_path_str)
+    from project_files import seen_from_the_project
+
+    file_path = Path(seen_from_the_project(file_path_str, project_dir))
     filename = file_path.name
 
     if is_skipped_file(file_path, filename, project_dir):
@@ -218,7 +219,9 @@ def run_tdd_enforce(
 
 def main() -> int:
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_tdd_enforce(stdin_input, project_dir)
     if output:
         print(output)

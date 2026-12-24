@@ -5,6 +5,8 @@ Point every test at a throwaway key so the suite never touches, creates or
 depends on the developer's real key.
 """
 
+import site
+
 import pytest
 
 
@@ -20,3 +22,11 @@ def _no_developer_mode(monkeypatch):
     """A developer who launched with AGENT_TOOLKIT_DEV=1 gets the same results as anyone else:
     hooks the suite runs from this repo must do their work, not step aside."""
     monkeypatch.delenv("AGENT_TOOLKIT_DEV", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _a_home_of_its_own(tmp_path_factory, monkeypatch):
+    """The gate integrity check reads ~/.claude/settings.json: a suite that saw the developer's own failed
+    when another program wrote that file meanwhile. Packages installed for the user are still found."""
+    monkeypatch.setenv("PYTHONUSERBASE", site.getuserbase())
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))

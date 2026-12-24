@@ -2,7 +2,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **15 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed. The gates read code in Python, JavaScript and TypeScript, Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and Databricks notebooks.
+Plain-English requests → requirements, architecture, TDD implementation, review, and commit gates. **19 roles**, **18 skills**, and hooks that re-run the tests and lint themselves before a commit is allowed. The gates read code in Python, JavaScript and TypeScript, Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and Databricks notebooks.
 
 Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI client (Aider and others use `hosts/default.json`). Detection loads `hosts/<id>.json`; skills are short stubs with modules pulled on demand.
 
@@ -14,14 +14,16 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 
 ### What is enforced, and where
 
-| | Claude Code | Cursor, Codex, Grok | Gemini, Windsurf, others |
+| | Claude Code | Cursor, Codex, Grok, Windsurf, Gemini | Others |
 |---|---|---|---|
-| Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host cursor`, `codex-cli` or `grok-build` | Only through `scripts/atk.py commit` / `push` |
-| Test-first order, protected paths | Hook | Hook | Instructions only |
-| Key and password files (`~/.aws`, `~/.ssh`, `.env`) closed to the agent unless it created them | Hook | Hook | Instructions only |
+| Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host cursor`, `codex-cli`, `grok-build`, `windsurf` or `gemini` | Only through `scripts/atk.py commit` / `push` |
+| Test-first order, protected paths | Hook | Hook, after the same install | Instructions only |
+| Key and password files (`~/.aws`, `~/.ssh`, `.env`) closed to the agent unless it created them | Hook | Hook, after the same install | Instructions only |
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
 | Tests and lint at commit time | Re-run by the toolkit | Re-run by the toolkit | Re-run by the toolkit |
 | Language checks: tests found and scored, a test before new code, skipped or deleted tests caught | Hook and commit gate | Hook and commit gate | Only at `scripts/atk.py commit` |
+
+The hooks were tried in the real Codex, Gemini, Grok and Cursor; for Windsurf they follow the documentation and were not tried ([what each one enforces](docs/other-llms.md#what-pilot-assist-enforces-on-each-tool)).
 
 Two limits. Five of the precommit checks are the agent's own report (instructions addressed, rule violations, README valid, tests meaningful, app verified): the toolkit checks that the report is complete and consistent, not that it is true. And the hooks read command text, so an agent that sets out to get round them can; they stop drift and shortcuts. The backstop against that is signed gates with the key held in CI ([gate-unlock.md](shared/gate-unlock.md)).
 
@@ -53,26 +55,23 @@ claude plugin install agent-toolkit
 claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m toolkit_mcp
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
 
-# Cursor / Codex / Grok (structural hooks): --host cursor, codex-cli or grok-build.
+# Cursor / Codex / Grok / Windsurf / Gemini (hooks added to the project): --host cursor, codex-cli, grok-build, windsurf or gemini.
 # A name the installer does not know is refused, with the known names listed.
 ./install.sh --host cursor --project /path/to/your-app
 
-# Gemini / Windsurf (no hooks: commits are gated only through atk)
-./install.sh --host gemini --project /path/to/your-app
+# Any other tool (no hooks: commits are gated only through atk)
+./install.sh --host default --project /path/to/your-app
 python3 scripts/atk.py --project /path/to/your-app commit -m "message"
 
 # What is installed, what is enforced in a project, what to fix
 python3 scripts/atk.py --project /path/to/your-app doctor
-
-# Demos
-./demos/run_demos.sh   # see demos/README.md
 ```
 
-**Auto mode** (`gates.json`: `{ "auto": true }`):
+**End to end:** in Claude Code type `/pilot-assist <task>`. It asks its questions at the start, then works alone up to the commit and asks before a push. Stopped halfway? `HANDOFF.md` says where it stands, and `/pilot-assist` continues. For a long task, over as many sessions as it needs:
 
 ```bash
 agent-toolkit-continue "Build a price comparison feature"
-# requirements → … → precommit; resumes via HANDOFF.md (cap 20 sessions)
+# runs /pilot-assist: requirements → … → precommit → commit; resumes in a new session when context runs out (cap 20 sessions)
 ```
 
 ---
@@ -103,14 +102,16 @@ Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Fa
 
 Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md). In each they find the tests, score them, require a test before new code, and catch skipped or deleted tests. With no `test_command` in `gates.json`, the gate runs the project's own tool (`cargo test`, `go test ./...`, `mvn -q test`, `gradle test`, and so on). The checks match patterns in text; they do not parse the code. C, C++, C#, Ruby, PHP, Elixir, R and the query languages Cypher, CQL, KQL, SPARQL, GraphQL and Prisma count as source files, with no rules that read inside them. Where tests go and how to run them in each language: [shared/languages.md](shared/languages.md).
 
-### Skills (15)
+### Skills (18)
 
 | Skill | Role |
 |-------|------|
-| `/autopilot` | Whole pipeline for one task, stays in it until gates are green |
+| `/pilot-assist` | Whole pipeline for one task, stays in it until gates are green |
 | `/requirements` | Specs (front if missing): an interview in rounds, each question with a recommended answer |
 | `/architecture` | Design + tradeoffs |
 | `/explore` | Codebase map |
+| `/learning` | Learning mode of a pilot-assist build: explains each method that was built, where, why and which tests cover it; a script does the reading; on unless you type `learning=off` |
+| `/exam` | Optional end-to-end exam for a pilot-assist build, in any language: written new by a separate agent at each precommit, checked for rigging, run once, never kept |
 | `/implementation` | TDD build |
 | `/debug_tool` | Hypothesis debug on failure |
 | `/reviewer` | Review at four depths: quick, full, architecture, scored |
@@ -118,6 +119,7 @@ Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro)
 | `/precommit` | Commit gate |
 | `/assess` | Architecture fitness (the architecture depth of `/reviewer`) |
 | `/agent-toolkit-mode` | Switch enforcement mode mid-session |
+| `/toolkit_settings` | See the settings, or change one mid-session: `/toolkit_settings pilot_assist off` |
 | `/setup` | Install/deploy scaffolding |
 | `/status` | Dashboard |
 | `/verify` | Output quality check, user judges usefulness (the evidence step of `/precommit`) |
@@ -127,11 +129,11 @@ Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro)
 
 | Tool | Purpose |
 |------|---------|
-| `select_agent` | Model for task type (haiku/sonnet/opus) |
+| `select_agent` | Model for a task type; `roles/models.json` says which model each tier is |
 | `build_plan` | Orchestration plan (+ host, pull_policy) |
 | `plan_to_text` | Plan as injectable context |
 | `get_role_context` | Detect roles + context |
-| `list_roles` / `list_skills` / `list_agents` | Catalogs (19 / 15 / 9) |
+| `list_roles` / `list_skills` / `list_agents` | Catalogs (19 / 18 / 9) |
 | `build_research_plan` | Cheap fetch + expensive synthesize |
 | `resolve_host` | Host detect + `hosts/*.json` |
 | `get_bootstrap` | Short host bootstrap text |
@@ -187,6 +189,7 @@ Hooks block bypass. Agent text in `findings.json` is not trusted alone.
 /agent-toolkit-mode safe                          # mid-session
 # gates.json: { "mode": "safe" }                  # permanent
 AGENT_TOOLKIT_MODE=safe claude "Build auth"       # one session
+agent-toolkit-setup                               # a few questions, then what to expect
 agent-toolkit-setup --balanced                    # → default
 agent-toolkit-setup --guarded                     # → standard
 agent-toolkit-setup --lockdown                    # → safe
@@ -202,12 +205,12 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 | Feature | Command / doc |
 |---------|----------------|
-| Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
+| Learn from repo/URL | `python3 roles/learn.py --role backend --repo <url>` with your own `ANTHROPIC_API_KEY`; it uses the newest model of each family (public http(s) addresses only; local and private addresses are refused, on every redirect too) |
 | Bootstrap knowledge | `bash roles/bootstrap.sh` · `bash roles/bootstrap-books.sh` |
 | Filter / audit | `python3 roles/learn.py --filter --role all` · `python3 roles/audit.py` (`--roles`: tokens per role review; `--usage --everywhere`: tokens per project and skill counts, from Claude Code session logs) |
 | Auto-continue | `agent-toolkit-continue "…"` · [architecture/auto-continuation.md](architecture/auto-continuation.md) |
 | Signed gates | [shared/gate-unlock.md](shared/gate-unlock.md) |
-| Strict / orchestrator | [shared/strict-mode.md](shared/strict-mode.md) · [shared/orchestrator.md](shared/orchestrator.md) |
+| Strict mode | [shared/strict-mode.md](shared/strict-mode.md) |
 
 ---
 
@@ -222,7 +225,6 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 | [Library](docs/library.md) | `pip install`, `import agent_toolkit`, what is stable |
 | [Language support](docs/languages.md) | Which languages the gates read, what each check does, limits |
 | [Skills](docs/skills.md) | What each skill does |
-| [Demos](demos/README.md) | Sample apps |
 | [Configuration](docs/configuration.md) | `gates.json` |
 | [Roles](roles/ROLES-FINAL.md) | 19 roles |
 | [Role architecture](architecture/role-context-layer.md) | Detect / learn / evaluate |

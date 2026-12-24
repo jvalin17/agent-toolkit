@@ -10,7 +10,11 @@
     "path": ".cursor/hooks.json",
     "format": "cursor"
   },
-  "pull": ["mcp", "cli", "read_file"],
+  "pull": [
+    "mcp",
+    "cli",
+    "read_file"
+  ],
   "stamp_mode": "cli_stamp",
   "bootstrap": {
     "inject": [

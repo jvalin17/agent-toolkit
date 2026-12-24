@@ -44,17 +44,17 @@ The simplest correct solution that follows role guidance is the right one.
 
 ## Model Routing (MANDATORY — not advisory)
 
-When spawning Agent subagents, you MUST set the `model` parameter according to this taxonomy. This is not optional.
+When spawning Agent subagents, you MUST set the `model` parameter according to this taxonomy. This is not optional. `roles/models.json` says which model each tier is.
 
 | Task | Model | Why |
 |------|-------|-----|
-| File search, grep, lint, format, boilerplate | `haiku` | Mechanical — cheapest |
-| Study repos, code generation, bug fix, test writing, code review | `sonnet` | Implementation — workhorse |
-| Architecture decisions, security audit, complex debug, synthesis, cross-role evaluation, task decomposition, migration planning | `opus` or `fable` | Deep reasoning — worth the cost |
+| File search, grep, lint, format, boilerplate | cheapest | Mechanical — cheapest |
+| Study repos, code generation, bug fix, test writing, code review | middle | Implementation — workhorse |
+| Architecture decisions, security audit, complex debug, synthesis, cross-role evaluation, task decomposition, migration planning | highest | Deep reasoning — worth the cost |
 
 **Enforcement rules:**
-- NEVER use opus/fable for file search, linting, or formatting — that's waste
-- NEVER use haiku for architecture decisions or security audits — that's risk
+- NEVER use the highest tiers for file search, linting, or formatting — that's waste
+- NEVER use the cheapest tier for architecture decisions or security audits — that's risk
 - When the task is clearly cheap or expensive, set the `model` parameter
 - When the task is vague or general, any model is fine — don't overthink it
-- If unsure, default to sonnet
+- If unsure, default to the middle tier

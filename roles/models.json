@@ -1,0 +1,44 @@
+{
+  "about": "The one place that says which model a tier is. A tier has one name per provider; ids maps that name to what the provider's API is sent. learn.py asks Anthropic for the newest model of a family first and uses the id here only when it gets no answer.",
+  "tiers": {
+    "cheap": {
+      "anthropic": "haiku",
+      "gemini": "gemini-flash-lite",
+      "openai": "gpt-nano",
+      "ollama": "ollama-small"
+    },
+    "mid": {
+      "anthropic": "sonnet",
+      "gemini": "gemini-flash",
+      "openai": "gpt-4.1",
+      "ollama": "ollama-code"
+    },
+    "expensive": {
+      "anthropic": "opus"
+    },
+    "highest": {
+      "anthropic": "fable",
+      "gemini": "gemini-pro",
+      "openai": "o3",
+      "ollama": "ollama-medium"
+    }
+  },
+  "ids": {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-6",
+    "opus": "claude-opus-5-6",
+    "fable": "claude-fable-5-2",
+    "gemini-flash-lite": "gemini-2.5-flash-lite",
+    "gemini-flash": "gemini-2.5-flash",
+    "gemini-pro": "gemini-2.5-pro",
+    "gpt-nano": "gpt-4.1-nano",
+    "gpt-mini": "gpt-4.1-mini",
+    "gpt-4.1": "gpt-4.1",
+    "codex-mini": "codex-mini-latest",
+    "o3": "o3",
+    "o4-mini": "o4-mini",
+    "ollama-small": "llama3.1:8b-instruct-q5_K_M",
+    "ollama-code": "qwen3-coder-next",
+    "ollama-medium": "qwen3.6:27b"
+  }
+}

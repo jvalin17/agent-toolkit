@@ -101,7 +101,9 @@ def run_canary_check(stdin_input: str) -> Tuple[int, str]:
     if read_hook_event(stdin_input, default=None) is None:
         return 0, ""
 
-    config = load_gate_config(Path.cwd())
+    from project_files import here
+
+    config = load_gate_config(here())
     canary = get_config_value(config, "canary", "Hey")
     if not canary:
         return 0, ""

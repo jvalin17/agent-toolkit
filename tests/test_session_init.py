@@ -414,7 +414,6 @@ class TestLoadSessionConfig:
             "mode": "safe",
             "max_session_minutes": 30,
             "skill_routing": False,
-            "auto": True,
             "continue": True,
             "model": "gpt-4o",
         }
@@ -424,7 +423,6 @@ class TestLoadSessionConfig:
         assert config["mode"] == "safe"
         assert config["max_session_minutes"] == 30
         assert config["skill_routing"] is False
-        assert config["auto"] is True
         assert config["continue"] is True
         assert config["model"] == "gpt-4o"
 
@@ -746,6 +744,52 @@ class TestSessionStartCarriesTheSettingsWarnings:
         monkeypatch.setattr(session_init, "toolkit_root", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
 
         assert session_init.check_double_install() == []
+
+
+class TestAFileAKilledCheckLeftBroken:
+    """The test check breaks a line for a moment. Killed the hard way, it cannot put it back; the next session does."""
+
+    GOOD, BROKEN = b"def fee(total):\n    return total >= 50\n", b"def fee(total):\n    return total < 50\n"
+
+    def _start(self, project, monkeypatch, capsys):
+        import io
+
+        import session_init
+
+        monkeypatch.setattr(session_init, "get_project_dir", lambda: project)
+        monkeypatch.setattr(session_init, "get_settings_path", lambda: project / "settings.json")
+        monkeypatch.setattr(session_init, "run_toolkit_update", lambda: None)
+        monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+        assert session_init.main() == 0
+        return json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+
+    def _left_by(self, project, pid):
+        import pilot_assist_test_check as test_check
+
+        (project / "fees.py").write_bytes(self.BROKEN)
+        note = project / test_check.RESTORE_RELATIVE
+        test_check._write_note(note, "fees.py", self.GOOD, self.BROKEN)
+        note.write_text(json.dumps({**json.loads(note.read_text()), "pid": pid, "since": test_check._began(pid)}))
+
+    def test_it_is_put_back_and_said(self, tmp_path, monkeypatch, capsys):
+        import subprocess
+
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self._left_by(tmp_path, gone.pid)
+
+        said = self._start(tmp_path, monkeypatch, capsys)
+
+        assert (tmp_path / "fees.py").read_bytes() == self.GOOD
+        assert "put back as it was" in said
+
+    def test_a_check_that_is_still_working_in_another_session_is_not_disturbed(self, tmp_path, monkeypatch, capsys):
+        self._left_by(tmp_path, os.getppid())
+
+        said = self._start(tmp_path, monkeypatch, capsys)
+
+        assert (tmp_path / "fees.py").read_bytes() == self.BROKEN
+        assert "put back as it was" not in said
 
 
 class TestLongPriorityFilesAreFlagged:

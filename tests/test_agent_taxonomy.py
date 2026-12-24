@@ -110,3 +110,10 @@ class TestBuildResearchPlan:
         plan = build_research_plan("test", available=["sonnet"])
         assert plan["steps"][0]["model"] == "sonnet"
         assert plan["steps"][1]["model"] == "sonnet"
+
+
+def test_an_unknown_task_with_no_model_available_gets_the_middle_tier():
+    import model_tiers
+    from agent_taxonomy import select_agent
+
+    assert select_agent("water_the_plants", available=[])["model"] == model_tiers.name("mid")

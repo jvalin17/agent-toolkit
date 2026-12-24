@@ -317,6 +317,6 @@ class TestSessionMonitorMatcher:
         registered = json.loads((REPO / "hooks" / "hooks.json").read_text())
 
         assert 'install_check.py" matcher --settings "$SETTINGS_FILE"' in text
-        assert text.count(f'"matcher": "{install_check.MONITOR_MATCHER}"') == 2
+        assert text.count(f'"matcher": "{install_check.MONITOR_MATCHER}"') == 1  # one place, for a new settings file and for one that is there
         assert '"matcher": "Bash|Write|Edit|Skill"' not in text
         assert install_check.MONITOR_MATCHER in json.dumps(registered)

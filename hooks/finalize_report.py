@@ -35,6 +35,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import finalize_checks as checks  # noqa: E402
+import pilot_door  # noqa: E402
 from finalize_checks import (  # noqa: E402,F401 — re-exported for tests
     CheckResult,
     DEPTH_CHECK_MODES,
@@ -200,6 +201,7 @@ def finalize_reviewer(project_dir: Path, findings_path: Path) -> int:
     reasons.extend(checks._check_review_depth(
         checks._get_session_action_audit(), current_mode.name, reviewer_stamp=not stamp_issues,
     ))
+    reasons.extend(pilot_door.reviewer_reasons(project_dir))
     passed = passed and not stamp_issues and len(reasons) == 0
 
     report_id = uuid.uuid4().hex[:8]
@@ -228,6 +230,13 @@ def finalize_assess(project_dir: Path, findings_path: Path) -> int:
 # --- CLI ----------------------------------------------------------------------
 
 
+def project_of(findings_path: Path) -> Path:
+    """The project the findings are about: the folder the gate looks in, also when they were written in a subfolder."""
+    from project_files import project_home
+
+    return project_home(resolve_project_root(hint=findings_path))
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         fail("usage: finalize_report.py <skill> <findings.json>")
@@ -240,7 +249,7 @@ def main(argv: list[str]) -> int:
             f"Supported: {sorted(SUPPORTED_SKILLS)}"
         )
 
-    project_dir = resolve_project_root(hint=findings_path)
+    project_dir = project_of(findings_path)
     handlers = {
         "precommit": finalize_precommit,
         "evaluate": finalize_evaluate,

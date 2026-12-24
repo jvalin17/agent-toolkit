@@ -206,13 +206,16 @@ case "$DETECTED_AGENT" in
         SETTINGS_FILE=".cursor/hooks.json"
         ;;
     codex-cli)
-        SETTINGS_FILE=".codex/config.toml"
+        SETTINGS_FILE=".codex/hooks.json"
         ;;
     grok-build)
-        SETTINGS_FILE=".grok/hooks.json"
+        SETTINGS_FILE=".grok/hooks/agent-toolkit.json"
         ;;
     windsurf)
-        SETTINGS_FILE=".windsurf/hooks.json"
+        SETTINGS_FILE=".devin/hooks.v1.json"
+        ;;
+    gemini)
+        SETTINGS_FILE=".gemini/settings.json"
         ;;
 esac
 
@@ -222,19 +225,15 @@ echo "Setting up hooks..."
 
 HOOKS_SRC="$SCRIPT_DIR/hooks"
 
-# For non-Claude tools, use config_generator.py
+# Every other tool: one hook file in the project, added to what is there
 install_non_claude_hooks() {
     local tool="$1"
     local dest="$2"
-    local dest_dir
-    dest_dir="$(dirname "$dest")"
-    mkdir -p "$dest_dir"
 
-    python3 "$SCRIPT_DIR/scripts/config_generator.py" --tool "$tool" --output "$dest_dir" 2>/dev/null
-    if [ $? -eq 0 ]; then
+    if python3 "$SCRIPT_DIR/scripts/install_host_hooks.py" --host "$tool" --project . --toolkit "$SCRIPT_DIR"; then
         echo "  [installed] hooks for $tool → $dest"
     else
-        echo "  [error] failed to generate hooks for $tool"
+        echo "  [error] no hooks installed for $tool"
     fi
 }
 
@@ -255,111 +254,8 @@ install_hooks() {
     local canary_cmd="python3 $toolkit_path/hooks/canary_check.py"
 
     if [ ! -f "$SETTINGS_FILE" ]; then
-        cat > "$SETTINGS_FILE" << HOOKEOF
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$update_command",
-            "timeout": 10,
-            "statusMessage": "Checking for toolkit updates..."
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$gate_cmd",
-            "timeout": 5,
-            "statusMessage": "Checking quality gates..."
-          }
-        ]
-      },
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$tdd_cmd",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$doc_guard_cmd",
-            "timeout": 5,
-            "statusMessage": "Checking write path..."
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|Write|Edit|Read|Skill|mcp__agent-toolkit__stamp_skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$monitor_cmd",
-            "timeout": 5,
-            "statusMessage": "Session monitor..."
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$skill_passed_cmd",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$gate_cleanup_cmd",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$monitor_cmd",
-            "timeout": 5,
-            "statusMessage": "Session monitor (post-tool)..."
-          }
-        ]
-      }
-    ]
-  }
-}
-HOOKEOF
-        echo "  [installed] all hooks (created $SETTINGS_FILE)"
-
-        # Add UserPromptSubmit and SessionStart hooks
-        local tmp_file_fresh=$(mktemp)
-        jq --arg route "$route_cmd" --arg init "$session_init_cmd" --arg monitor "$monitor_cmd" --arg deferral "$deferral_cmd" --arg canary "$canary_cmd" '
-            .hooks.UserPromptSubmit = [{"matcher": "", "hooks": [{"type": "command", "command": $route, "timeout": 5}, {"type": "command", "command": $monitor, "timeout": 5}, {"type": "command", "command": $deferral, "timeout": 5}, {"type": "command", "command": $canary, "timeout": 5}]}] |
-            .hooks.SessionStart = [{"matcher": "startup", "hooks": [{"type": "command", "command": $init, "timeout": 5}]}, {"matcher": "compact", "hooks": [{"type": "command", "command": $init, "timeout": 5}, {"type": "command", "command": $monitor, "timeout": 5, "statusMessage": "Session monitor (compact)..."}]}]
-        ' "$SETTINGS_FILE" > "$tmp_file_fresh" && mv "$tmp_file_fresh" "$SETTINGS_FILE"
-        echo "  [installed] skill routing + session init + session monitor hooks"
-        return
+        echo '{"hooks": {}}' > "$SETTINGS_FILE"
+        echo "  [created] $SETTINGS_FILE"
     fi
 
     # Merge hooks into existing settings — remove old hooks, add new ones
@@ -649,7 +545,7 @@ HOOKEOF
 
 # Install hooks based on detected tool
 if [ "$DETECTED_AGENT" != "claude-code" ]; then
-    # Non-Claude tools: generate config with config_generator.py
+    # Every other tool: scripts/install_host_hooks.py
     if command -v python3 &> /dev/null; then
         install_non_claude_hooks "$DETECTED_AGENT" "$SETTINGS_FILE"
     else
@@ -664,7 +560,12 @@ fi
 
 # --- Project gates bootstrap (auto — same install, no extra step) ---
 if command -v python3 &> /dev/null; then
-    "$SCRIPT_DIR/scripts/bootstrap-project-gates.sh" "$SCRIPT_DIR"
+    if [ "$SYNC_ONLY" = "1" ]; then
+        # An automatic sync asks nobody, so it only refreshes projects that were set up.
+        "$SCRIPT_DIR/scripts/bootstrap-project-gates.sh" "$SCRIPT_DIR" "" --only-if-set-up
+    else
+        "$SCRIPT_DIR/scripts/bootstrap-project-gates.sh" "$SCRIPT_DIR"
+    fi
 else
     echo ""
     echo "  [skip] project gates bootstrap (python3 required)"
@@ -740,6 +641,10 @@ fi
 
 echo ""
 echo "Done. Installed: $installed, Skipped: $skipped, Cleaned: $cleaned"
+echo ""
+echo "Next: in your project, run agent-toolkit-setup. It asks a few questions and says what to expect."
+echo "Nothing is checked in a project before it is set up: no commit check, no \"test first\". Upgrading? Projects without a"
+echo "gates.json were checked before and are not now; type \`toolkit setup\` in the chat there to turn the checks on."
 echo ""
 echo "Skills available as slash commands:"
 for skill_dir in "$SKILLS_SRC"/*/; do

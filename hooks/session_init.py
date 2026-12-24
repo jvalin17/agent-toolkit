@@ -73,7 +73,6 @@ def load_session_config(project_dir: Path) -> dict:
         "compact_at_minutes": get_config_value(config, "compact_at_minutes", 70),
         "max_session_minutes": get_config_value(config, "max_session_minutes", 200),
         "skill_routing": get_config_value(config, "skill_routing", True),
-        "auto": get_config_value(config, "auto", False),
         "continue": get_config_value(config, "continue", False),
         "model": get_config_value(config, "model", "auto"),
         "gate_protect": get_config_value(config, "gate_protect", True),
@@ -200,8 +199,12 @@ def _extract_settings_commands(settings: dict) -> list[str]:
 def check_hook_integrity(
     project_dir: Path,
     settings_path: Optional[Path],
+    in_claude_code: bool = True,
 ) -> List[str]:
     """Check toolkit hooks exist and are registered in ~/.claude/settings.json.
+
+    Another host registers them in its own file, and a hook that runs there is
+    the proof: ``in_claude_code=False`` leaves Claude Code's settings out of it.
 
     Does NOT look for hooks under project_dir/hooks/ — that path is not used
     by the harness. Returns list of warning strings.
@@ -217,6 +220,9 @@ def check_hook_integrity(
             )
         elif not hook_name.endswith(".py") and not os.access(hook_path, os.X_OK):
             warnings.append(f"NOT EXECUTABLE: {hook_name}")
+
+    if not in_claude_code:
+        return warnings
 
     if settings_path and settings_path.is_file():
         try:
@@ -272,6 +278,20 @@ def detect_continuation(project_dir: Path) -> Tuple[bool, str, int]:
         session_number = int(number_match.group(1))
 
     return True, goal, session_number
+
+
+def continuation_message(project_dir: Path, continuation: dict) -> str:
+    """What a new session is told about the HANDOFF.md it finds."""
+    import pilot_door
+
+    goal = continuation.get("goal", "")
+    of_a_run = pilot_door.handoff_message(project_dir, goal)
+    if of_a_run:
+        return of_a_run
+    message = f"CONTINUATION SESSION: This is session {continuation.get('session_number', 0)} of an auto-continuation run."
+    if goal:
+        message += f"\nGOAL: {goal}"
+    return message + "\nRead HANDOFF.md FIRST and continue from where the previous session left off."
 
 
 def clear_stale_gates(project_dir: Path) -> List[str]:
@@ -403,14 +423,8 @@ def build_context(
 
     # Continuation context (prominent, before file list)
     if continuation:
-        session_num = continuation.get("session_number", 0)
-        goal_text = continuation.get("goal", "")
         parts.append("")
-        cont_msg = f"CONTINUATION SESSION: This is session {session_num} of an auto-continuation run."
-        if goal_text:
-            cont_msg += f"\nGOAL: {goal_text}"
-        cont_msg += "\nRead HANDOFF.md FIRST and continue from where the previous session left off."
-        parts.append(cont_msg)
+        parts.append(continuation_message(get_project_dir(), continuation))
 
     parts.append("")
     parts.append("SESSION START: Read project context before doing anything.")
@@ -476,8 +490,10 @@ G-SESSION-1: You must NEVER read, write, edit, or delete files in the .session/ 
 
 
 def get_project_dir() -> Path:
-    """Get the current working directory as project dir."""
-    return Path.cwd()
+    """The project the session works on, also when it starts in a subfolder."""
+    from project_files import here
+
+    return here()
 
 
 def get_settings_path() -> Optional[Path]:
@@ -527,7 +543,9 @@ def main() -> int:
     session_dir = project_dir / ".session"
 
     # 0. Pull + sync toolkit (session load)
-    run_toolkit_update()
+    in_claude_code = event.get("asked_by") != "host_hook"
+    if in_claude_code:  # the update links into ~/.claude, which is Claude Code's
+        run_toolkit_update()
 
     # 1. Load config from gates.json
     session_config = load_session_config(project_dir)
@@ -548,7 +566,7 @@ def main() -> int:
     gate_warnings = clear_stale_gates(project_dir)
 
     # 4. Hook integrity check
-    integrity_warnings = check_hook_integrity(project_dir, settings_path)
+    integrity_warnings = check_hook_integrity(project_dir, settings_path, in_claude_code)
     all_warnings = gate_warnings + integrity_warnings + session_warnings(project_dir)
 
     # 5. Scan project files
@@ -603,6 +621,21 @@ def main() -> int:
         role_context=role_context,
         canary=canary,
     )
+
+    try:
+        import pilot_door
+
+        context = "\n".join([*pilot_door.put_back_leftovers(project_dir), context])
+    except Exception as exc:  # noqa: BLE001 — said, and the session starts; the next precommit tries again
+        sys.stderr.write(f"A file a stopped check left changed could not be put back: {exc}\n")
+
+    if event.get("source") in (None, "", "startup", "clear"):  # not in the middle of a session that goes on
+        try:
+            from setup_in_chat import offer
+
+            context = "\n\n".join(part for part in (offer(project_dir), context) if part)
+        except Exception as exc:  # noqa: BLE001 — an offer must not stop the session from starting
+            sys.stderr.write(f"Setup offer skipped: {exc}\n")
 
     # 8. Output JSON
     output = json.dumps({

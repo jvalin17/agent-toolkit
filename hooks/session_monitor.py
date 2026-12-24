@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Optional
 
 from auto_handoff import trigger_auto_handoff
+import pilot_door
 import secret_paths
+from project_files import here, project_home
 from path_protection import (
     check_gates_blocked,
     check_protected_paths,
@@ -148,30 +150,55 @@ def _detect_bash_source_write(command: str) -> bool:
     return False
 
 
-def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
-    """Clear precommit-passed if Bash command writes to source files.
+# An edit to these does not change what the project does: notes, and the toolkit's own working files.
+# A .txt file is a note in the docs folder or by its name; others are read by programs (requirements.txt, CMakeLists.txt).
+_LEAVES_THE_PASS = _re_bash.compile(
+    r"\.(?:md|markdown|rst)$|^docs?/.*\.txt$|(?:^|/)(?:readme|licen[cs]e|copying|notice|authors|contributors|changelog|changes|history|todo|notes)\.txt$|^(?:\.scratch|\.session|\.gates|\.git|reports)/", _re_bash.IGNORECASE
+)
+_FILE_EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
-    Only in default/standard/safe modes.
-    """
-    if not _detect_bash_source_write(command):
-        return
 
+def _cancel_precommit(project_dir: Path) -> bool:
+    """Clear precommit-passed in the modes that ask for a precommit. True when there was a pass to clear."""
     try:
         from gate_hook import load_gate_config
         from mode_resolver import resolve_mode_from_config
-        config = load_gate_config(project_dir)
-        mode = resolve_mode_from_config(config)
-        if mode.name not in ("default", "standard", "safe"):
-            return
 
         flag = project_dir / ".gates" / "precommit-passed"
-        if flag.is_file():
-            flag.unlink()
+        if not flag.is_file() or not resolve_mode_from_config(load_gate_config(project_dir)).precommit:
+            return False
+        flag.unlink()
+        return True
     except (OSError, ImportError) as exc:
         # Never silent: a stale precommit flag that survives is a gate hole.
-        sys.stderr.write(
-            f"session_monitor: could not invalidate precommit after Bash source write: {exc}\n"
-        )
+        sys.stderr.write(f"session_monitor: could not cancel the precommit pass after an edit: {exc}\n")
+        return False
+
+
+def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
+    """Clear precommit-passed if a Bash command writes to source files."""
+    if _detect_bash_source_write(command):
+        _cancel_precommit(project_home(project_dir))
+
+
+def _invalidate_precommit_on_edit(tool_name: str, file_path: str, project_dir: Path) -> Optional[str]:
+    """Clear precommit-passed after an edit to a file of the project; what to tell the agent when it did."""
+    if tool_name not in _FILE_EDIT_TOOLS:
+        return None
+    if file_path:  # a tool that names no file may have changed any
+        root = project_home(project_dir).resolve()
+        try:
+            relative = (Path(project_dir).resolve() / file_path).resolve().relative_to(root).as_posix()
+        except ValueError:
+            return None  # another project's file
+        if _LEAVES_THE_PASS.search(relative):
+            return None
+    if not _cancel_precommit(project_home(project_dir)):
+        return None
+    return (
+        f"The precommit pass was cancelled: {Path(file_path).name or 'a file'} was edited after it. "
+        "What to do: finish the edits, then run /precommit again before you commit."
+    )
 
 
 def _strict_integrity_response(state: SessionState) -> Optional[str]:
@@ -381,9 +408,29 @@ def _record_seen_file(tool_name: str, file_path: str) -> None:
     try:
         import gate_integrity
 
-        gate_integrity.record_seen_file(Path.cwd(), file_path)
+        gate_integrity.record_seen_file(here(), file_path)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
         sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
+
+
+def _write_pilot_assist_handoff(tool_name: str) -> None:
+    """Keep the run's HANDOFF.md true after every call that can change what it says."""
+    if tool_name not in (*_FILE_EDIT_TOOLS, "Bash", "Skill"):
+        return
+    try:
+        pilot_door.write_handoff(here())
+    except Exception as exc:  # noqa: BLE001 — a handoff that cannot be written must not block every tool call
+        sys.stderr.write(f"session_monitor: could not write the pilot-assist handoff: {exc}\n")
+
+
+def _record_work(tool_name: str, file_path: str, command: str) -> str:
+    """During a pilot-assist run, add the edit or the test command to its record. Returns the text that
+    sends the agent back to its step, or "". Bookkeeping: a failure is written to stderr and never blocks."""
+    try:
+        return pilot_door.work_done(here(), tool_name, file_path, command)
+    except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
+        sys.stderr.write(f"session_monitor: could not write the pilot-assist record: {exc}\n")
+    return ""
 
 
 def handle_post_tool_use(
@@ -398,11 +445,14 @@ def handle_post_tool_use(
     edit_warning = _track_edit_failure(state, tool_name, tool_result, file_path)
     _track_edited_files(state, tool_name, file_path)
     _record_seen_file(tool_name, file_path)
+    send_back = _record_work(tool_name, file_path, command)
+    _write_pilot_assist_handoff(tool_name)
+    cancelled = _invalidate_precommit_on_edit(tool_name, file_path, Path.cwd())
     _track_bash_errors(state, tool_name, tool_result)
     secret_paths.after_tool(tool_name, file_path, command, secret_paths.project_root(Path.cwd()), cwd=Path.cwd())
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
-    return state, edit_warning
+    return state, "\n\n".join(text for text in (edit_warning, send_back, cancelled) if text) or None
 
 
 def handle_post_compact(state: SessionState) -> tuple:
@@ -448,7 +498,7 @@ def handle_pre_tool_use(
     rules such as the stamp_skill block apply only where they belong.
     """
     state.tool_calls += 1
-    _record_run_baseline(Path.cwd())
+    _record_run_baseline(here())
 
     # Edit failure recovery: block everything except Read on the failed file
     if state.pending_failed_edit:
@@ -534,6 +584,20 @@ def parse_input(raw_input: str) -> dict:
     return read_hook_event(raw_input)
 
 
+def _take_new_settings(state: SessionState) -> None:
+    """Settings the user changed while the session is open. A limit counts at once; a protection can only go on."""
+    from gate_hook import load_gate_config
+
+    config = load_gate_config(here())
+    for key in ("max_session_minutes", "compact_at_minutes"):
+        value = config.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            setattr(state, key, value)
+    for key in ("gate_protect", "report_protect"):
+        if config.get(key) is True:
+            setattr(state, key, True)
+
+
 def main() -> int:
     """Read event from stdin, dispatch to handler, output JSON response."""
     from hook_io import parse_hook_stdin, make_block_json, make_context_json
@@ -544,7 +608,7 @@ def main() -> int:
     if not event:
         return 0
 
-    state_file = Path(SESSION_DIR) / STATE_FILENAME
+    state_file = here() / SESSION_DIR / STATE_FILENAME
 
     agent, canonical = parse_hook_stdin(raw_input)
     hook_event = canonical.get("event") or event.get("hook_event_name", "")
@@ -555,6 +619,7 @@ def main() -> int:
     command = canonical.get("command") or ""
 
     state = load_state(state_file)
+    _take_new_settings(state)
 
     response = ""
     blocked = False

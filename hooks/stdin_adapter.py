@@ -157,7 +157,9 @@ def _normalize_grok(raw: dict) -> dict:
 
 
 def _normalize_windsurf(raw: dict) -> dict:
-    """Normalize Windsurf stdin JSON (agent_action_name + tool_info)."""
+    """Normalize Windsurf stdin JSON (agent_action_name + tool_info), and the form host_hook.py hands on."""
+    if raw.get("hook_event_name") and not raw.get("agent_action_name"):
+        return _normalize_claude_code(raw)
     action = raw.get("agent_action_name", "")
     tool_info = raw.get("tool_info", {})
     if not isinstance(tool_info, dict):

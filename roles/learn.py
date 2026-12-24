@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import model_tiers  # noqa: E402
 import url_guard  # noqa: E402
 
 try:
@@ -275,19 +276,48 @@ def _parse_role_frontmatter(role_path: Path) -> Dict[str, Any]:
     return result
 
 
-MODEL_MAP = {
-    "sonnet": "claude-sonnet-4-6",
-    "opus": "claude-opus-4-6",
-    "haiku": "claude-haiku-4-5-20251001",
-    "fable": "claude-fable-5",
-}
+# The current models think before they answer, and what they think counts toward max_tokens.
+THINKING_ROOM_TOKENS = 12_000
+LLM_SECONDS = 600
 
 
-def call_llm(prompt: str, max_tokens: int = 4000, model: str = "sonnet") -> str:
+API = "https://api.anthropic.com/v1"
+LIST_SECONDS = 15
+_newest: Optional[Dict[str, str]] = None  # family to id, asked for once per run
+
+
+def _headers(api_key: str) -> Dict[str, str]:
+    return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+
+
+def _newest_models(api_key: str) -> Dict[str, str]:
+    """The newest active model of each family, from the provider's own list. {} when it cannot be read."""
+    global _newest
+    if _newest is None:
+        _newest = {}
+        try:
+            answer = httpx.get(f"{API}/models", params={"limit": 1000}, headers=_headers(api_key), timeout=LIST_SECONDS)
+            if answer.status_code == 200:
+                active = [one for one in answer.json()["data"] if one.get("line") and one.get("lifecycle", "active") == "active"]
+                _newest = {one["line"]: one["id"] for one in sorted(active, key=lambda one: str(one.get("created_at") or ""))}
+        except Exception as exc:  # noqa: BLE001 — without the list the table still names a model
+            sys.stderr.write(f"learn: the list of models could not be read ({type(exc).__name__}); using roles/models.json\n")
+    return _newest
+
+
+def _current_model_id(model: str, api_key: str) -> str:
+    """A tier or a family name becomes its newest model; a full id stays what it is."""
+    family = model_tiers.name(model) if model in model_tiers.TIERS else model
+    listed = _newest_models(api_key) if family in model_tiers.known_names() else {}
+    return listed.get(family) or model_tiers.model_id(model)
+
+
+def call_llm(prompt: str, max_tokens: int = 4000, model: str = "mid") -> str:
     """Call Anthropic Messages API via httpx. No SDK dependency.
 
     Requires ANTHROPIC_API_KEY environment variable.
-    Model shortcuts: 'sonnet', 'opus', 'haiku' or full model ID.
+    max_tokens: room for the answer; room to think is added to it.
+    model: a tier (cheap, mid, expensive, highest), a name in roles/models.json, or a full model ID.
     """
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not api_key:
@@ -299,21 +329,17 @@ def call_llm(prompt: str, max_tokens: int = 4000, model: str = "sonnet") -> str:
     if httpx is None:
         raise ImportError("httpx is required: pip install httpx")
 
-    model_id = MODEL_MAP.get(model, model)
+    model_id = _current_model_id(model, api_key)
 
     response = httpx.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
+        f"{API}/messages",
+        headers={**_headers(api_key), "content-type": "application/json"},
         json={
             "model": model_id,
-            "max_tokens": max_tokens,
+            "max_tokens": max_tokens + THINKING_ROOM_TOKENS,
             "messages": [{"role": "user", "content": prompt}],
         },
-        timeout=120,
+        timeout=LLM_SECONDS,
     )
 
     if response.status_code != 200:
@@ -323,6 +349,8 @@ def call_llm(prompt: str, max_tokens: int = 4000, model: str = "sonnet") -> str:
         )
 
     data = response.json()
+    if data.get("stop_reason") in ("max_tokens", "refusal"):
+        raise RuntimeError(f"{model_id} gave no whole answer (stop_reason: {data['stop_reason']})")
     # Extract text from response content blocks
     content_blocks = data.get("content", [])
     text_parts = [
@@ -538,8 +566,8 @@ What tradeoffs did they make? Document both sides — let the reviewer decide.
 Format: DECISION → OPTION A (what they chose) vs OPTION B (alternative) → WHY
 """
 
-    # Sonnet for studying — extraction doesn't need flagship reasoning
-    study_model = os.environ.get("LEARN_STUDY_MODEL", "sonnet")
+    # The middle tier for studying — extraction doesn't need flagship reasoning
+    study_model = os.environ.get("LEARN_STUDY_MODEL", "mid")
     response = call_llm(prompt, max_tokens=4000, model=study_model)
 
     return Knowledge(
@@ -673,7 +701,7 @@ OUTPUT FORMAT:
 [Conflicting approaches found — reviewer should decide which to adopt]
 """
 
-    synth_model = os.environ.get("LEARN_SYNTH_MODEL", "fable")
+    synth_model = os.environ.get("LEARN_SYNTH_MODEL", "highest")
     synthesis = call_llm(prompt, max_tokens=4000, model=synth_model)
 
     output_path = knowledge_dir / "_synthesis.md"
@@ -746,7 +774,7 @@ INPUT:
 Output the filtered version. Keep the same structure, just clean the content.
 """
 
-    filter_model = os.environ.get("LEARN_FILTER_MODEL", "fable")
+    filter_model = os.environ.get("LEARN_FILTER_MODEL", "highest")
     filtered = call_llm(prompt, max_tokens=4000, model=filter_model)
 
     output_path = roles_dir / role_name / "knowledge" / "_synthesis_filtered.md"

@@ -3,6 +3,7 @@
 All settings live in **`gates.json`** at the project root.
 
 ```bash
+agent-toolkit-setup                # a few questions, each case explained, then what to expect
 agent-toolkit-setup --status       # show current config
 agent-toolkit-setup --balanced     # daily dev
 agent-toolkit-setup --guarded      # production → mode: standard
@@ -20,21 +21,120 @@ agent-toolkit-setup --lockdown     # → mode: safe
 
 Demo: `scripts/demo-modes.sh`
 
-## Common settings
+## Every setting
+
+To see or change a setting while you work, type `/toolkit_settings` in the chat (`/toolkit_settings pilot_assist off`). It counts at once, also during a `/pilot-assist` run. It never loosens a check: use `/agent-toolkit-mode` or `agent-toolkit-setup` for that. In a tool whose hooks do not see what you type (Cursor in one-shot mode, Grok), use `agent-toolkit-setup`.
+
+A setting that is not in `gates.json` has the default shown here. The names in `mode` are explained in the [README](../README.md#configuration).
+
+<!-- settings: made by scripts/settings_guide.py from hooks/toolkit_settings.py -->
+
+### Strictness
+
+What has to be true before code, a commit or a push goes through.
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
-| `mode` | `default` | Which gates apply: `minimal` · `tdd` · `planned` · `guarded` · `default` · `standard` · `safe` (table in the [README](../README.md#configuration)) |
-| `gate_mode` | `legacy` | `legacy` = finalize + flags; `signed` = JWT |
-| `gate_protect` | **`true`** | Block agent writes to `.gates/` (G-GATE-1) |
-| `report_protect` | **`true`** | Block agent writes to `reports/` (G-REPORT-1) |
-| `secret_protect` | **`true`** | Block the agent from opening key and password files it did not create (G-SECRET-1) |
-| `secret_paths` | `["~/.aws", "~/.ssh", ".env", ".env.*"]` | The files `secret_protect` covers |
-| `skill_routing` | `true` | Auto-detect intent → skill |
-| `role_context` | `pointer` | What a routed prompt carries about the active roles. `pointer`: their names and where each checklist file is (a few hundred characters). `full`: the role files and the plan's checklists on every routed prompt (about 15,000 characters), for a host that cannot read files on demand |
-| `eval_threshold` | `95` | Minimum evaluate score to pass gate |
-| `canary` | `""` | Greeting word checked on every reply (`"Hey"` to enable) |
-| `test_command` / `lint_command` | auto-detect | Commands finalize re-runs; split on whitespace, never passed to a shell |
+| `mode` | `"default"` | Which gates apply; the README has the table of modes. One of: `minimal`, `tdd`, `planned`, `guarded`, `default`, `standard`, `safe`. |
+| `eval_threshold` | `95` | The lowest `/evaluate` score, from 0 to 100, that counts as a pass. |
+| `skill_enforce` | not set: decided by the mode | What happens when code is edited with no skill active. One of: `off`, `remind`, `block`. |
+
+### Commands
+
+What the gate runs in your project.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `test_command` | not set: found automatically | The command that runs your tests. Known test runners only; never passed to a shell. |
+| `lint_command` | not set: found automatically | The command that runs your linter. Known linters only; never passed to a shell. |
+| `migration_check_command` | not set: no command is run | A command that tries your database migrations; it must succeed before a commit of a `/pilot-assist` run. |
+| `migration_check_env` | not set: nothing | What the migration command is given, such as the address of the scratch database: `{"DATABASE_URL": "..."}`. It never gets your own. |
+
+### Protection
+
+Stops the agent from passing itself. Leave these on where the agent can commit.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `gate_protect` | **`true`** | The agent cannot write `.gates/` or change `gates.json` (G-GATE-1, G-CONFIG-1). |
+| `report_protect` | **`true`** | The agent cannot write `reports/` by hand (G-REPORT-1). |
+| `secret_protect` | **`true`** | The agent cannot open key and password files it did not create (G-SECRET-1). |
+| `secret_paths` | `["~/.aws", "~/.ssh", ".env", ".env.*"]` | The files `secret_protect` covers. See Secret files below. |
+
+### Teams and CI
+
+Signed passes, for a shared main branch.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `gate_mode` | `"legacy"` | `legacy`: pass flags on this machine. `signed`: signed tokens that CI can check. One of: `legacy`, `signed`. |
+| `profile` | not set: decided by the mode | With signed gates: which skills a commit and a push need (`minimal`, `standard`, `strict`, `paranoid`). |
+| `profiles` | not set: the four built-in ones | With signed gates: your own profiles, by name. |
+| `commit_requires` | not set: `precommit` | With signed gates and neither profile nor mode: the skills a commit needs. |
+| `push_requires` | not set: `evaluate` | With signed gates and neither profile nor mode: the skills a push needs. |
+
+### Roles and routing
+
+Which expert checklists are used, and how a request finds its skill.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `skill_routing` | `true` | Finds the skill that fits what you typed. |
+| `roles` | not set: found from the project | Use exactly these roles, whatever the project looks like. |
+| `roles_add` | not set: none | Roles to use as well as those that were found. |
+| `roles_exclude` | not set: none | Roles that are never used here. |
+| `roles_max` | `4` | The most roles that are active at once. |
+| `role_context` | `"pointer"` | `pointer`: a prompt carries the roles' names and where their checklists are (a few hundred characters). `full`: the whole text (about 15,000), for a tool that cannot read files. One of: `pointer`, `full`. |
+| `transparent` | `false` | At a session's start, names for each role what was loaded: its checklist, notes on repositories, notes on books. |
+
+### Sessions
+
+How long a session runs and what happens at its end.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `max_session_minutes` | `200` | The session stops after this many minutes. `0`: no limit. |
+| `compact_at_minutes` | `70` | After this many minutes a handoff is written and work goes on. `0`: never. |
+| `continue` | `false` | A new session takes over when the context runs out, if you started with `agent-toolkit-continue`. |
+| `model` | `"auto"` | The model a continued session is started with. `auto`: your tool's own choice. |
+| `setup_answered` | not set: they are offered when a session starts | The day the start questions were answered, so that they are not offered again. |
+| `canary` | `"Hey"` | A word every reply must begin with, which shows that the rules are still followed. Empty: off. |
+
+### Pilot-assist
+
+How a `/pilot-assist` run teaches, logs and cleans up.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `pilot_assist` | `true` | `/pilot-assist <task>` builds a whole feature, from requirements to commit. `false`: no run is started here and none is suggested. |
+| `pilot_assist_learning` | `true` | After each slab, explains what was built and waits for you. `learning=off` with a task switches it off for that run. |
+| `pilot_assist_notes` | `"docs/feature-notes.jsonl"` | Where the learning notes and explanations are kept. |
+| `pilot_assist_feature_log` | `"docs/feature-log.jsonl"` | Where one line for each finished step is kept. `false`: no log. |
+| `pilot_assist_logs` | `"pilot-assist-logs"` | The folder for the log of decisions the agent took alone. `false`: no log. |
+| `cleanup_keep` | not set: README, licence and the like | The whole list of `.md` files the clean-up after a run leaves alone. It replaces the usual list, so name README.md and the others in it too. |
+| `role_agent_cap` | `4` | The most role agents a review starts. |
+| `dedicated_roles` | not set: `security` | Roles that always get an agent of their own. |
+
+### Pilot-assist checks
+
+Checks made at precommit and review of a `/pilot-assist` run. `false` switches one off.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `pilot_assist_review` | `true` | Every requirement has a slab and a test. |
+| `pilot_assist_code_check` | `true` | No secrets, unsafe SQL or shell commands in the lines that were added. |
+| `pilot_assist_test_check` | `true` | Breaks the new code on purpose and sees whether a test fails. |
+| `test_check_breaks` | `5` | How many breaks the test check makes. |
+| `test_check_seconds` | `300` | How long the test check may take, in seconds. |
+| `pilot_assist_app_check` | `true` | Starts the app and asks its new endpoints for an answer. |
+| `pilot_assist_ui_gate` | `true` | For every new button, link or form control it is written down what it does and what it must not do. |
+| `pilot_assist_exam` | `true` | The optional exam: tests the building agent does not see. You are asked in each run; `false`: never. |
+| `exam_author_model` | not set: the strongest one your tool has | The model that writes the exam. |
+| `exam_timeout_seconds` | `300` | How long the exam may take, in seconds. |
+| `exam_python` | not set: the project's `.venv` | The Python that runs the exam. |
+| `pilot_assist_destructive_migrations` | `false` | Allows a migration that deletes data. Off means it is refused. |
+
+<!-- /settings -->
 
 Set the gate commands with `agent-toolkit-setup --lint-command "ruff check ."` (or `--test-command`). Only commands the gate accepts are written; anything else is refused and `gates.json` is left as it was. `agent-toolkit-setup --status` and every session start warn when `gates.json` already holds a command the gate refuses, such as an `echo` placeholder from before the allowlist. The setup command is for you to run: an agent that tries is blocked (G-CONFIG-1), except for `--status` and `--help`, which change nothing. A preset (`--guarded` and the others) keeps the gate commands, the gate mode, the profile and the role settings, and replaces every other setting. `--gate-mode` is given on its own, not together with a preset or another setting.
 
@@ -67,7 +167,7 @@ Not secret unless the list names the file exactly: public keys (`*.pub`), `known
 
 **Turning it off:** `agent-toolkit-setup --secret-protect off`, which writes `"secret_protect": false`. Only `false` turns the rule off. An `AGENT_TOOLKIT_SECRET_PROTECT` environment variable can turn the rule on, never off. Presets keep the rule on and keep your `secret_paths`.
 
-**Hosts.** Claude Code, Cursor, Codex and Grok enforce it by hook. Gemini, Windsurf and others have no hooks: there it is an instruction (rule 7 of the core rules, G-SECRET-1), not a block. A Claude Code install made before this rule did not send the Read tool to the hook; re-run `./install.sh` once to add it.
+**Hosts.** Claude Code, Cursor, Codex, Grok, Gemini and Windsurf enforce it by hook (Windsurf's has not been tried in the real tool yet). In any other tool it is an instruction (rule 7 of the core rules, G-SECRET-1), not a block. A Claude Code install made before this rule did not send the Read tool to the hook; re-run `./install.sh` once to add it.
 
 **Limits.** Shell commands are read as text, not run. Not seen:
 

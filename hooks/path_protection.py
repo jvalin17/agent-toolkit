@@ -96,13 +96,14 @@ CONFIG_FILE_PATTERNS = (
     re.compile(r"(^|/)gates\.json$"),
     re.compile(r"(^|/)\.claude/settings(\.local)?\.json$"),
     re.compile(r"(^|/)\.(cursor|grok|windsurf)/hooks\.json$"),
-    re.compile(r"(^|/)\.codex/config\.toml$"),
+    re.compile(r"(^|/)\.codex/(config\.toml|hooks\.json)$"),
+    re.compile(r"(^|/)(\.grok/hooks/[^/]+\.json|\.devin/hooks\.v1\.json|\.gemini/settings\.json)$"),
     re.compile(r"(^|/)\.agent-toolkit(/|$)"),
 )
 # Toolkit sources that merely look like policy files (templates, reference copies).
 CONFIG_FILE_EXEMPT = re.compile(r"(^|/)(templates|hooks)/(gates|hooks)\.json$")
 CONFIG_BASH_REF = re.compile(
-    r"(^|[\s/'\"=]|(?<=\s-o))(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/config\.toml|\.agent-toolkit(?![\w.-]))"
+    r"(^|[\s/'\"=]|(?<=\s-o))(gates\.json|\.claude/settings(\.local)?\.json|\.(cursor|grok|windsurf)/hooks\.json|\.codex/(config\.toml|hooks\.json)|\.grok/hooks/[\w.-]+\.json|\.devin/hooks\.v1\.json|\.gemini/settings\.json|\.agent-toolkit(?![\w.-]))"
 )
 CONFIG_MESSAGE = (
     "G-CONFIG-1: {name} is enforcement policy and is hook-managed: the agent may read it, "
@@ -126,7 +127,7 @@ READ_ONLY_HINT = (
 SETUP_CLI_PROGRAMS = ("agent-toolkit-setup", "setup_modes.py", "set-gate-mode.sh", "setup-signed-gates.sh")
 SETUP_CLI_MODULE = "setup_modes"
 SETUP_CLI_NAME = re.compile(r"agent-toolkit-setup|setup_modes|set-gate-mode|setup-signed-gates")
-SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--help", "-h", "status"})
+SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--questions", "--help", "-h", "status"})
 SETUP_CLI_FLAG_WITH_VALUE = "--project-dir"
 # Programs that run another program given as an argument.
 COMMAND_WRAPPERS = frozenset({"env", "sudo", "exec", "command", "nohup", "time", "nice", "xargs", "builtin"})
@@ -157,8 +158,10 @@ SECRET_FILE_PATTERNS = (
     re.compile(r"(^|/)private\.pem$"),
     re.compile(r"(^|/)flag\.key$"),
     re.compile(r"(^|/)gate-token\.jwt$"),
+    # The exam, while it is being run.
+    re.compile(r"(^|/)\.agent-toolkit/+exam-runs(/|$)"),
 )
-SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt")
+SECRET_BASH_REF = re.compile(r"signing\.key|private\.pem|flag\.key|gate-token\.jwt|\.agent-toolkit/+exam-runs\b")
 SECRET_MESSAGE = (
     "G-GATE-1: {name} is secret gate material: the agent may not read, copy or write it. "
     "What to do: leave it alone and carry on without it. Gates are unlocked by running "
@@ -185,6 +188,59 @@ APPROVE_MESSAGE = (
     "G-GATE-2: only the user may approve a gate check finding. "
     "What to do: stop and tell the user what the gate check found. "
     "If they accept it, they run the approve command themselves."
+)
+
+# The pilot-assist exam (hooks/pilot_assist_exam.py). Its draft is written by a
+# separate agent and must not be read back by the one that builds the feature:
+# any agent may write there, none may read it, and no shell command may name it.
+# Ending the run (nothing is checked outside one) is the user's decision.
+# Letter case and doubled slashes are ignored: some file systems do not tell them apart.
+EXAM_DRAFT_PATH = re.compile(r"(^|/)\.scratch/+pilot-assist/+exam-draft(/|$)", re.IGNORECASE)
+EXAM_DRAFT_BASH_REF = re.compile(r"exam-draft", re.IGNORECASE)
+EXAM_DRAFT_MESSAGE = (
+    "The exam draft is closed to reading: the agent that builds the feature must not see the exam. "
+    "What to do: if you are writing the exam, write each file whole with the Write tool and check it with "
+    "`atk pilot-assist exam check`, which reports any mistake by file and line; `atk pilot-assist exam clear` "
+    "empties the draft. Otherwise leave the folder alone; precommit runs the exam and removes it."
+)
+EXAM_USER_COMMAND = re.compile(
+    r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?stop\b", re.DOTALL
+)
+# The answer to the start questions is a line the user types (hooks/setup_in_chat.py): no command may type it.
+USERS_LINE = re.compile(
+    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S", re.IGNORECASE
+)
+ANSWERS_BY_CODE = re.compile(r"(?:import\s+|\bfrom\s+)(?:setup|settings)_in_chat\b|(?:setup|settings)_in_chat\.(?:answer|handle)")
+READS_PROMPTS = re.compile(r"\b(?:route_to_skill|host_hook)\b")
+ONLY_MOVES_TEXT = frozenset({"tee", "mkdir", "touch", "cp", "mv", "rm", "export", "sed", "for", "done", "fi"})
+SHELL_WORDS_BEFORE_A_COMMAND = frozenset({"do", "then", "else", "if", "elif", "while", "until", "!"})
+RUNS_CODE_FROM_ITS_WORDS = frozenset({"python", "node", "perl", "ruby"})
+SCRIPT_IN_A_HEREDOC = re.compile(
+    r"(?:python3?|node)\s+(?:-\s*)?<<-?\s*(?P<quote>['\"]?)(?P<end>\w+)(?P=quote)[ \t]*\n(?P<code>.*)\n\s*(?P=end)\s*\Z", re.DOTALL
+)
+COULD_START_A_PROGRAM = re.compile(r"subprocess|\bos\.\w*(?:system|popen|exec|spawn)|\bsystem\b|\bpopen\b|\bqx\b|`|\bpty\b|child_process|_in_chat\b|route_to_skill|host_hook|__import__|\beval\b|\bexec\b")
+# Programs whose input becomes a prompt: a heredoc handed to one is not mere data, it types the line.
+AGENT_PROGRAMS = frozenset({
+    "claude", "claude-code", "codex", "gemini", "gemini-cli", "grok", "cursor", "cursor-agent", "windsurf", "opencode",
+    "agent-toolkit-continue", "auto_continue.py",
+})
+SETUP_ANSWER_MESSAGE = (
+    "G-CONFIG-1: only the user may answer the start questions or change a setting, by typing the line in the chat. "
+    "What to do: tell them what to type and wait."
+)
+EXAM_USER_MESSAGE = (
+    "Only the user may end a pilot-assist run. "
+    "What to do: stop and tell the user what was reported and what you tried. "
+    "If they agree, they run the command themselves."
+)
+
+# What the agent decided without asking (hooks/pilot_assist_decisions.py). It is the
+# user's view of those choices, so only the script writes it.
+DECISION_LOG_FOLDER = "pilot-assist-logs"
+DECISION_LOG_NAME = "decisions.md"
+DECISION_LOG_MESSAGE = (
+    "The decision log is written by the toolkit's script, so that the user can trust it. What to do: to log a decision, run "
+    "`atk.py pilot-assist decide --decision \"...\" --reason \"...\"`; to correct an earlier one, log the new decision and say what it replaces."
 )
 
 # --- The toolkit's home folder under another spelling ---------------------------------------
@@ -466,6 +522,80 @@ def _names_toolkit_home_in_disguise(command: str) -> bool:
     return RECORD_AS_REDIRECT_TARGET.search(text) is not None
 
 
+# --- The other protected names behind a glob ------------------------------------------------
+#
+# `tee gate*.json` and `rm gat{es,x}.json` name gates.json as well as its full
+# name does. Each word of a command that acts is read the way the shell would:
+# lists in braces become one word each, and a glob counts when it fits a
+# protected name and spells out part of it. `*.json` and `*` do not count: they
+# are everyday words. A name decided at run time ($name) is not seen here.
+
+WORD_END = re.compile(r"[\s'\"<>|;&()=]+")
+MAKES_WORDS = re.compile(r"[*?\[{]")
+MAX_GLOB_WORD = 1000  # characters from the end; no real path is longer
+MAX_GLOB_WORDS = 500
+MAX_BRACE_WORDS = 64
+# rule, the letters a glob must spell out, the path
+GLOB_TARGETS = (
+    ("G-SESSION-1", 1, ".session"), ("G-GATE-1", 1, ".gates"), ("G-GATE-1", 1, ".gate"), ("G-REPORT-1", 3, "reports"),
+    ("G-CONFIG-1", 2, "gates.json"), ("G-CONFIG-1", 4, ".claude/settings.json"), ("G-CONFIG-1", 4, ".claude/settings.local.json"),
+    ("G-CONFIG-1", 4, ".cursor/hooks.json"), ("G-CONFIG-1", 4, ".windsurf/hooks.json"), ("G-CONFIG-1", 4, ".codex/hooks.json"),
+    ("G-CONFIG-1", 4, ".codex/config.toml"), ("G-CONFIG-1", 4, ".gemini/settings.json"), ("G-CONFIG-1", 4, ".devin/hooks.v1.json"),
+    ("G-CONFIG-1", 4, ".grok/hooks/agent-toolkit.json"),
+)
+
+
+def _without_braces(word: str) -> list:
+    """`gat{es,x}.json` as the shell makes it: one word per item."""
+    words, done = [word], []
+    while words and len(words) + len(done) < MAX_BRACE_WORDS:
+        one = words.pop()
+        found = BRACE_LIST.search(one)
+        if found is None:
+            done.append(one)
+        else:
+            words += [one[:found.start()] + item + one[found.end():] for item in found.group(1).split(",")]
+    return done + words
+
+
+def _path_end_fits(word: str, target: str, letters: int) -> bool:
+    """True when the end of the word, as many folders deep as the target, could be the target."""
+    wanted = target.split("/")
+    parts = [part for part in word.split("/") if part not in ("", ".")]
+    # A folder is protected with all that is in it; a file is the last part.
+    is_folder = "/" not in target and "." not in target.lstrip(".")
+    starts = range(len(parts)) if is_folder else [len(parts) - len(wanted)]
+    for start in starts:
+        if start < 0:
+            continue
+        spelled = 0
+        for part, name in zip(parts[start:start + len(wanted)], wanted):
+            part = re.sub(r"\*+", "*", part)
+            # The shell's `*` does not stand for the dot a hidden name starts with.
+            if len(part) > MAX_NAME_LENGTH or (name[0] == "." and part[0] != ".") or not _glob_fits(name, part):
+                break
+            stem = part.rsplit(".", 1)[0] if part.endswith((".json", ".toml")) and part.rsplit(".", 1)[0] else part
+            spelled += len(re.sub(r"\[[^\]]*\]|[^a-z]", "", stem))
+        else:
+            if spelled >= letters:
+                return True
+    return False
+
+
+def _rule_named_by_glob(command: str, state: SessionState) -> Optional[str]:
+    """The rule of the protected name that a glob or a list in braces in this command fits."""
+    text = command.lower()
+    words = [word[-MAX_GLOB_WORD:] for word in WORD_END.split(QUOTED.sub(" ", text)) if MAKES_WORDS.search(word)] + [
+        name for name in FIND_NAME_TEST.findall(text) if any(char in name for char in GLOB_CHARACTERS)
+    ]
+    for word in dict.fromkeys(one for word in words[:MAX_GLOB_WORDS] for one in _without_braces(word)):
+        for rule, letters, target in GLOB_TARGETS:
+            enabled = state.gate_protect if rule == "G-CONFIG-1" else _rule_enabled(rule, state)
+            if enabled and _path_end_fits(word, target, letters):
+                return rule
+    return None
+
+
 # --- Checks ---------------------------------------------------------------------------
 
 
@@ -481,6 +611,33 @@ def _is_config_file(file_path: str) -> bool:
     if CONFIG_FILE_EXEMPT.search(file_path):
         return False
     return any(p.search(file_path) for p in CONFIG_FILE_PATTERNS)
+
+
+def _decision_log() -> Optional[Path]:
+    """Where this project's pilot-assist decision log is; None when it is switched off."""
+    from pilot_door import decision_log
+
+    return decision_log(Path.cwd())
+
+
+def _is_decision_log(file_path: str) -> bool:
+    if file_path.rsplit("/", 1)[-1].lower() != DECISION_LOG_NAME:
+        return False
+    log = _decision_log()
+    return log is not None and Path(file_path).resolve() == log
+
+
+def _names_decision_log(command: str) -> bool:
+    """True when the command names the log, or the folder made for it, which holds nothing else the agent writes."""
+    if DECISION_LOG_NAME not in command.lower() and DECISION_LOG_FOLDER not in command:
+        return False
+    log = _decision_log()
+    if log is None:
+        return False
+    folder = log.parent.name
+    if re.search(r"(?<![\w.-])" + re.escape(folder) + NAME_ENDS_HERE, command) is None:
+        return False
+    return folder == DECISION_LOG_FOLDER or DECISION_LOG_NAME in command.lower()
 
 
 def _is_secret_file(file_path: str) -> bool:
@@ -509,12 +666,16 @@ def _check_edit_tool(file_path: str, state: SessionState) -> Optional[str]:
             return spec["message"]
     if state.gate_protect and _is_config_file(file_path):
         return CONFIG_MESSAGE.format(name=file_path.rsplit("/", 1)[-1] or file_path)
+    if _is_decision_log(file_path):
+        return DECISION_LOG_MESSAGE
     return None
 
 
 def _check_read_tool(file_path: str, state: SessionState) -> Optional[str]:
     if _is_secret_file(file_path):
         return SECRET_MESSAGE.format(name=file_path.rsplit("/", 1)[-1])
+    if EXAM_DRAFT_PATH.search(file_path):
+        return EXAM_DRAFT_MESSAGE
     for spec in PROTECTED_PATHS:
         if spec["read_tool"] == "deny" and _rule_enabled(spec["rule"], state):
             if _path_matches(file_path, spec["marker"], spec["suffix"]):
@@ -522,13 +683,78 @@ def _check_read_tool(file_path: str, state: SessionState) -> Optional[str]:
     return None
 
 
+def _parts(command: str) -> list:
+    """Each command on the line, those inside `$(...)` and `<(...)` too."""
+    return [part for segment in _segments(command) for part in OPENS_INNER_COMMAND.split(segment)]
+
+
+def _cannot_pass_text_on(part: str) -> bool:
+    """True when the command reads, writes or records text and starts nothing with it (`git commit -m`, `echo`, `pytest -k`)."""
+    tokens = _tokens(part) or part.split()
+    tokens = [token.strip("(){}") for token in tokens if not ENV_ASSIGNMENT.match(token)]
+    tokens = [token for token in tokens if token]
+    while tokens and tokens[0] in SHELL_WORDS_BEFORE_A_COMMAND:
+        tokens = tokens[1:]
+    name = tokens[0].rsplit("/", 1)[-1] if tokens else ""
+    if not tokens or name in ONLY_MOVES_TEXT:
+        return True
+    if VERSION_SUFFIX.sub("", name) in RUNS_CODE_FROM_ITS_WORDS and any(token[:1] == "-" and token[-1:] in "ce" for token in tokens[1:]):
+        return not COULD_START_A_PROGRAM.search(part)
+    if name in AGENT_PROGRAMS:
+        return len(tokens) == 2 and tokens[1] in ("--version", "-v", "--help", "-h")
+    return _cannot_run_setup_cli(tokens)
+
+
+def _starts_an_agent(part: str) -> bool:
+    """True when the command starts an agent, by its bare name, by its path or through another program."""
+    if _cannot_pass_text_on(part):
+        return False
+    words = [word for token in _tokens(part) or part.split() for word in token.split()]
+    return any(word.strip("(){}\"'`").rsplit("/", 1)[-1] in AGENT_PROGRAMS for word in words)
+
+
+def _has_users_line(text: str) -> bool:
+    return bool(USERS_LINE.search(QUOTES.sub("", text.replace("\\", ""))))
+
+
+def _types_for_the_user(written: str, command: str) -> bool:
+    """True when the command could type a line only the user may type.
+
+    ``written`` is the whole command, ``command`` the same without heredoc
+    bodies that are data. The line may be in the words of a command that could
+    pass it on, or anywhere when the same line starts an agent or a hook that
+    reads prompts: they may be handed it by a pipe, a file or a substitution.
+    """
+    parts = _parts(command)
+    if any(ANSWERS_BY_CODE.search(part) and not _cannot_pass_text_on(part) for part in parts):
+        return True
+    if not _has_users_line(written):
+        return False
+    script = SCRIPT_IN_A_HEREDOC.match(command.strip())
+    if script:
+        return bool(COULD_START_A_PROGRAM.search(script.group("code")))
+    if any(_starts_an_agent(part) or (READS_PROMPTS.search(part) and not _cannot_pass_text_on(part)) for part in parts):
+        return True
+    whole = _one_command(command)
+    if whole and _cannot_pass_text_on(command):
+        return False  # one command, however many lines its quoted text has
+    return any(_has_users_line(part) and not _cannot_pass_text_on(part) for part in parts)
+
+
 def _check_bash(command: str, state: SessionState) -> Optional[str]:
+    written = command
     command = _strip_data_heredocs(command)
     if APPROVE_BASH_REF.search(command):
         return APPROVE_MESSAGE
     if SECRET_BASH_REF.search(command):
         return SECRET_MESSAGE.format(name="the gate key material")
+    if EXAM_USER_COMMAND.search(command):
+        return EXAM_USER_MESSAGE
+    if EXAM_DRAFT_BASH_REF.search(command):
+        return EXAM_DRAFT_MESSAGE
     read_only = _command_is_read_only(command)
+    if state.gate_protect and not read_only and _types_for_the_user(written, command):
+        return SETUP_ANSWER_MESSAGE
     for spec in PROTECTED_PATHS:
         if not _rule_enabled(spec["rule"], state):
             continue
@@ -536,6 +762,13 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
             return spec["message"] + READ_ONLY_HINT
     if state.gate_protect and CONFIG_BASH_REF.search(command) and not read_only:
         return CONFIG_MESSAGE.format(name="that policy file")
+    rule = None if read_only else _rule_named_by_glob(command, state)
+    if rule:
+        spec = next((one for one in PROTECTED_PATHS if one["rule"] == rule), None)
+        message = spec["message"] if spec else CONFIG_MESSAGE.format(name="a file this glob fits")
+        return message + " If you mean other files, write their names out in full." + READ_ONLY_HINT
+    if not read_only and _names_decision_log(command):
+        return DECISION_LOG_MESSAGE + READ_ONLY_HINT
     if state.gate_protect and _runs_setup_cli(command):
         return SETUP_CLI_MESSAGE
     acts = not read_only or _reads_only_in_name(command)
