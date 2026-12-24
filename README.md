@@ -20,8 +20,11 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 | Test-first order, protected paths | Hook | Hook | Instructions only |
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
 | Tests and lint at commit time | Re-run by the toolkit | Re-run by the toolkit | Re-run by the toolkit |
+| Language checks: tests found and scored, a test before new code, skipped or deleted tests caught | Hook and commit gate | Hook and commit gate | Only at `scripts/atk.py commit` |
 
 Two limits. Five of the precommit checks are the agent's own report (instructions addressed, rule violations, README valid, tests meaningful, app verified): the toolkit checks that the report is complete and consistent, not that it is true. And the hooks read command text, so an agent that sets out to get round them can; they stop drift and shortcuts. The backstop against that is signed gates with the key held in CI ([gate-unlock.md](shared/gate-unlock.md)).
+
+The language checks are the same on every host: one table of languages ([docs/languages.md](docs/languages.md)) is read by the hooks and by the commit gate. The host only decides whether a hook forces them or the agent has to commit through `atk`.
 
 Pipeline: [docs/workflow.md](docs/workflow.md) · Multi-host: [docs/other-llms.md](docs/other-llms.md)
 
@@ -96,7 +99,7 @@ agent-toolkit-continue "Build a price comparison feature"
 
 Knowledge: foundational (SOLID, DDD, Clean Architecture, DDIA, GoF, OWASP, 12-Factor) + practical (85+ repos). Coding standards: C, C++, C#, Go, Java, Kotlin, MATLAB, Python, Rust, Swift, TypeScript.
 
-Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md). In each they find the tests, score them, require a test before new code, and catch skipped or deleted tests. With no `test_command` in `gates.json`, the gate runs the project's own tool (`cargo test`, `go test ./...`, `mvn -q test`, `gradle test`, and so on). The checks match patterns in text; they do not parse the code. Where tests go and how to run them in each language: [shared/languages.md](shared/languages.md).
+Gates and hooks read Python, JavaScript and TypeScript (with Vue, Svelte, Astro), Go, Rust, Java, Kotlin, Scala, Swift, Dart, SQL and dbt, and Databricks notebooks: [language support](docs/languages.md). In each they find the tests, score them, require a test before new code, and catch skipped or deleted tests. With no `test_command` in `gates.json`, the gate runs the project's own tool (`cargo test`, `go test ./...`, `mvn -q test`, `gradle test`, and so on). The checks match patterns in text; they do not parse the code. C, C++, C#, Ruby, PHP, Elixir, R and the query languages Cypher, CQL, KQL, SPARQL, GraphQL and Prisma count as source files, with no rules that read inside them. Where tests go and how to run them in each language: [shared/languages.md](shared/languages.md).
 
 ### Skills (15)
 
