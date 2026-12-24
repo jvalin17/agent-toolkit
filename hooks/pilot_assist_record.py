@@ -32,8 +32,9 @@ STATUS_CLOSED = "closed"
 MAX_RECORD_BYTES = 4_000_000
 MAX_FIELD_CHARS = 300
 
-# `/pilot-assist <task>` as the user types it, with or without the plugin prefix.
-INVOCATION = re.compile(r"^\s*/(?:agent-toolkit:)?pilot-assist(?![\w-])[ \t]*(.*)", re.DOTALL)
+# `/pilot-assist <task>` as the user types it, with or without where the skill is from (`/agent-toolkit:`, `/user:`).
+# Codex calls a skill with `$name`. `pilot-assist: <task>` works in a tool that refuses a slash command it does not know.
+INVOCATION = re.compile(r"^\s*(?:/(?:(?:agent-toolkit|user|local):)?pilot-assist(?![\w-])|\$pilot-assist(?![\w-])|[Pp]ilot-assist:)[ \t]*(.*)", re.DOTALL)
 # `learning=off` anywhere in what the user typed: a choice about the run, not part of the task.
 LEARNING_WORD = re.compile(r"[\s,;]*(?<![\w-])learning\s*=\s*(on|off)\b[,;]?", re.IGNORECASE)
 ENDED_BY_USER = "the user ended it"

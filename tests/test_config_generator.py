@@ -75,9 +75,10 @@ class TestCompactionEvent:
     def _monitor_hooks(self, groups):
         return [h for g in groups for h in g["hooks"] if "session_monitor" in h["command"]]
 
-    def test_no_generator_emits_postcompact(self):
+    def test_only_grok_is_given_postcompact(self):
+        """Grok has the event (its manual, 10-hooks.md); the others do not."""
         for tool, output in generate_all(collect_toolkit_hooks(ROOT), ROOT).items():
-            assert '"PostCompact"' not in output, f"{tool} still emits PostCompact"
+            assert tool == "grok-build" or '"PostCompact"' not in output, f"{tool} still emits PostCompact"
 
     def test_claude_code_uses_session_start_compact(self):
         parsed = json.loads(generate_claude_code(collect_toolkit_hooks(ROOT), ROOT))
@@ -86,12 +87,13 @@ class TestCompactionEvent:
         assert len(self._monitor_hooks(compact)) == 1
 
     def test_every_other_tool_gets_a_compaction_it_knows(self):
-        """Codex and Grok start the session again (source "compact"); the others have an event for it."""
+        """Codex starts the session again (source "compact"); the others have an event for it."""
         made = generate_all([], ROOT)
         assert "preCompact" in json.loads(made["cursor"])["hooks"]
         assert "PreCompress" in json.loads(made["gemini"])["hooks"]
         assert "PostCompaction" in json.loads(made["windsurf"])
-        assert all("SessionStart" in json.loads(made[tool])["hooks"] for tool in ("codex-cli", "grok-build"))
+        assert "SessionStart" in json.loads(made["codex-cli"])["hooks"]
+        assert "PostCompact" in json.loads(made["grok-build"])["hooks"]  # its manual: compaction never starts the session again
 
 
 # --- Claude Code output ---

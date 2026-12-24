@@ -33,7 +33,11 @@ The name must be a real skill (`skills/<name>/SKILL.md`); path separators and `.
 
 ## What pilot-assist enforces on each tool
 
-The hook files follow each tool's documentation as read on 2026-12-24. They have not been tried in the tools themselves; the tests feed the script the events the documentation describes. After installing, ask the agent to commit without `/precommit`: it must be refused.
+Tried on 2026-12-24 in the real **Codex** 0.180.0, **Gemini** CLI 0.74.1 and **Grok** Build 1.0.116, one prompt at a time, with a scripted model in place of a real one: a commit without its gates, a forged pass flag, `rm gate*.json` and source before its test were refused; ordinary commands went through; edits were recorded and `/pilot-assist` opened a run. **Cursor** and **Windsurf** (Devin) need a login and were not tried: there the hook files follow the documentation. After installing, ask the agent to commit without `/precommit`: it must be refused.
+
+**Trust the hooks first.** Until you do, Codex and Grok skip them without a word and the commit goes through. The installer prints the step for your tool (`do_this_first`).
+
+**Starting a run.** `/pilot-assist <task>` works where the skill is installed. In Codex type `$pilot-assist <task>`. Where the tool says it does not know the command, type `pilot-assist: <task>`.
 
 | | Claude Code | Cursor | Codex | Grok | Windsurf (Devin Desktop) | Gemini |
 |---|---|---|---|---|---|---|
@@ -43,12 +47,14 @@ The hook files follow each tool's documentation as read on 2026-12-24. They have
 | Protected files, test first | yes | yes | yes | yes | yes | yes |
 | `/pilot-assist` opens the record; edits, test runs and commits are recorded; `HANDOFF.md` is written | yes | yes | yes | yes | yes | yes |
 | Everything precommit checks (requirements, code, app, tests, exam) | yes | yes | yes | yes | yes | yes |
-| A continued run is told where it stood | by the hook | at the start of a session only | by the hook | **no**: Grok reads nothing from a hook but a refusal | by the hook | by the hook |
+| A continued run is told where it stood | by the hook | at the start of a session only | by the hook | **no**: Grok drops what a hook says to a prompt | by the hook | by the hook |
 | Skills recorded without the agent's help | yes | **no**: the agent stamps them | **no** | **no** | **no** | **no** |
 | Model of a spawned agent checked | yes | **no** | **no** | **no** | **no** | **no** |
 | A hook that crashes or hangs | refuses | refuses | the script refuses; if the script itself cannot start, the call goes through | refuses | as Codex | as Codex |
 
 Where the table says no, the skill's text asks the agent to do it and nothing checks that it did. Before the hooks are installed or trusted, nothing in the first rows is enforced, except on commits made through `atk`.
+
+Grok also runs the hooks in `~/.claude/settings.json`. With the toolkit installed for Claude Code as well, its hooks run twice there: refusals are the same, counts are doubled.
 
 Where the forms come from: [Cursor](https://cursor.com/docs/hooks), [Codex](https://developers.openai.com/codex/hooks), [Grok](https://docs.x.ai/build/features/hooks), [Windsurf](https://docs.windsurf.com/windsurf/cascade/hooks), [Gemini](https://geminicli.com/docs/hooks/reference/).
 

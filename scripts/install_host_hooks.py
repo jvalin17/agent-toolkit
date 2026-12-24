@@ -18,7 +18,7 @@ TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLKIT_ROOT / "hooks"))
 sys.path.insert(0, str(TOOLKIT_ROOT / "scripts"))
 
-from config_generator import HOST_DEST, NO_LONGER_USED, host_config_data  # noqa: E402
+from config_generator import HOST_DEST, NO_LONGER_USED, TRUST_STEP, host_config_data  # noqa: E402
 from host_config import load_host_config  # noqa: E402
 
 # A hook of this toolkit, from this copy or another, from this version or an earlier one.
@@ -108,7 +108,8 @@ def install_host_hooks(host: str, project_dir: Path, toolkit_root: Path = TOOLKI
 
     rules = generate_for_project(project_dir, host_id=host, toolkit_root=toolkit_root)
     written.extend(rules.get("written") or [])
-    result = {"ok": True, "host": host, "mode": "structural", "written": written, "config": cfg.get("id")}
+    result = {"ok": True, "host": host, "mode": "structural", "written": written, "config": cfg.get("id"),
+              "do_this_first": f"{TRUST_STEP[host]}. Until then nothing is enforced there."}
     old = NO_LONGER_USED.get(host)
     try:
         if old and OURS.search((project_dir / old).read_text(encoding="utf-8", errors="replace")):

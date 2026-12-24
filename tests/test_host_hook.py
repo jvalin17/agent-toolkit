@@ -275,8 +275,11 @@ class TestTheAnswerItself:
         assert said("windsurf") == {"decision": "block", "reason": "run /precommit"}
         assert said("grok-build") == said("gemini") == {"decision": "deny", "reason": "run /precommit"}
 
-    def test_grok_is_sent_no_context(self):
-        assert host_hook.answer("grok-build", "PostToolUse", "PostToolUse", False, "", "Step 2 of 5") == (0, "", "")
+    def test_grok_is_sent_context_only_where_it_reads_it(self):
+        """Its own manual (1.0.116, 10-hooks.md): read after a tool, thrown away after a prompt."""
+        assert host_hook.answer("grok-build", "UserPromptSubmit", "UserPromptSubmit", False, "", "Step 2 of 5") == (0, "", "")
+        code, out, _err = host_hook.answer("grok-build", "PostToolUse", "PostToolUse", False, "", "Step 2 of 5")
+        assert (code, json.loads(out)) == (0, {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Step 2 of 5"}})
 
     def test_cursor_is_told_when_a_prompt_is_refused(self):
         code, out, _err = host_hook.answer("cursor", "UserPromptSubmit", "beforeSubmitPrompt", True, "not now", "")
@@ -301,8 +304,8 @@ def _asked(monkeypatch, returncode=0, stdout="", stderr=""):
 
 class TestWhichHooksAreAsked:
     @pytest.mark.parametrize("host, event", [
-        ("cursor", {"hook_event_name": "preCompact"}), ("gemini", {"hook_event_name": "PreCompress"}),
-        ("windsurf", {"hook_event_name": "PostCompaction"}), ("codex-cli", {"hook_event_name": "SessionStart", "source": "compact"}),
+        ("cursor", {"hook_event_name": "preCompact"}), ("gemini", {"hook_event_name": "PreCompress", "trigger": "manual"}),
+        ("windsurf", {"hook_event_name": "PostCompaction"}), ("grok-build", {"hookEventName": "PostCompact"}), ("codex-cli", {"hook_event_name": "SessionStart", "source": "compact"}),
     ])
     def test_a_compaction_reaches_the_session_monitor(self, project, monkeypatch, host, event):
         asked = _asked(monkeypatch)
@@ -310,6 +313,14 @@ class TestWhichHooksAreAsked:
         host_hook.handle(host, json.dumps({**event, "cwd": str(project)}))
 
         assert ("session_monitor", "SessionStart", "compact") in [(hook, sent["hook_event_name"], sent["source"]) for hook, sent in asked]
+
+    def test_geminis_automatic_event_is_no_compaction(self, project, monkeypatch):
+        """Seen in Gemini CLI 0.74.1: it is sent before every answer of the model, and only then is the size looked at."""
+        asked = _asked(monkeypatch)
+
+        done = host_hook.handle("gemini", json.dumps({"hook_event_name": "PreCompress", "trigger": "auto", "cwd": str(project)}))
+
+        assert (done, asked) == ((0, "", ""), [])
 
     @pytest.mark.parametrize("event, kind, hooks", [
         ("PreToolUse", "Bash", ["gate_hook", "session_monitor"]), ("PreToolUse", "Write", ["session_monitor", "skill_enforce", "tdd_enforce"]),
@@ -326,6 +337,15 @@ class TestWhichHooksAreAsked:
         _asked(monkeypatch, returncode=2, stderr="too late")
 
         assert host_hook.ask_hooks("codex-cli", "PostToolUse", [("Edit", "refund.py")], {}, project) == (False, "", "too late")
+
+    @pytest.mark.parametrize("before", ["", "<hook_context>AGENT TOOLKIT ACTIVE\n&lt;toolkit&gt;</hook_context>\n\n", "<hook_context>a</hook_context>\n<hook_context>b</hook_context>\n"])
+    def test_geminis_prompt_is_what_the_user_typed(self, project, monkeypatch, before):
+        """Seen in Gemini CLI 0.74.1 with -p: what a hook said at the start of the session is put in front of the prompt."""
+        asked = _asked(monkeypatch)
+
+        host_hook.handle("gemini", json.dumps({"hook_event_name": "BeforeAgent", "prompt": before + "/pilot-assist refund", "cwd": str(project)}))
+
+        assert {sent["prompt"] for _hook, sent in asked} == {"/pilot-assist refund"}
 
     def test_a_path_is_read_from_the_folder_the_tool_is_in(self, project, monkeypatch):
         (project / "web").mkdir()

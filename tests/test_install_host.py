@@ -179,3 +179,13 @@ def test_an_old_file_that_is_not_ours_is_not_named(tmp_path):
     (tmp_path / ".codex" / "config.toml").write_text('model = "o3"\n')
 
     assert "no_longer_used" not in install_host_hooks("codex-cli", tmp_path, toolkit_root=ROOT)
+
+
+@pytest.mark.parametrize("host, how", [
+    ("codex-cli", "/hooks"), ("grok-build", "/hooks-trust"), ("cursor", "trust"), ("windsurf", "Restricted Mode"), ("gemini", "trust"),
+])
+def test_the_user_is_told_what_must_be_done_before_the_hooks_run(tmp_path, host, how):
+    """Seen in Codex 0.180.0 and Grok 1.0.116: hooks that are not trusted are skipped without a word, and the commit goes through."""
+    result = install_host_hooks(host, tmp_path, toolkit_root=ROOT)
+
+    assert how in result["do_this_first"] and "nothing is enforced" in result["do_this_first"]

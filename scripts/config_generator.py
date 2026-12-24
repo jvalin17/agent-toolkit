@@ -158,10 +158,18 @@ HOST_DEST = {
 NO_LONGER_USED = {
     "codex-cli": ".codex/config.toml", "grok-build": ".grok/hooks.json", "windsurf": ".windsurf/hooks.json",
 }
+# Until this is done the tool skips the project's hooks, some without a word.
+TRUST_STEP = {
+    "cursor": "open the project in Cursor and trust the workspace",
+    "codex-cli": "start Codex in the project, trust the project, type /hooks and trust the hooks (again after each change of the file)",
+    "grok-build": "start Grok in the project and type /hooks-trust (or start it once with --trust)",
+    "windsurf": "open the project and leave Restricted Mode",
+    "gemini": "start Gemini in the project and trust the folder",
+}
 HOST_EVENTS = {
     "cursor": ("preToolUse", "postToolUse", "beforeSubmitPrompt", "sessionStart", "preCompact"),
     "codex-cli": ("PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart"),
-    "grok-build": ("PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart"),
+    "grok-build": ("PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "PostCompact"),
     "windsurf": ("PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "PostCompaction"),
     "gemini": ("BeforeTool", "AfterTool", "BeforeAgent", "SessionStart", "PreCompress"),
 }

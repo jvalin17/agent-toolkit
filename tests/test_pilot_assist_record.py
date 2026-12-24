@@ -506,3 +506,13 @@ class TestRecordingNeverBreaksAHook:
 ])
 def test_more_ways_to_run_tests(command, expected):
     assert is_test_command(command) is expected
+
+
+@pytest.mark.parametrize("prompt, task", [
+    ("$pilot-assist refund an invoice", "refund an invoice"), ("$pilot-assist", ""), ("pilot-assist: refund an invoice", "refund an invoice"),
+    ("Pilot-assist:", ""), ("pilot-assist is slow, why?", None), ("$pilot-assistant x", None), ("run pilot-assist: x", None),
+    ("/user:pilot-assist refund an invoice", "refund an invoice"), ("/local:pilot-assist", ""),
+])
+def test_the_ways_other_tools_write_the_command(prompt, task):
+    """Codex calls a skill with $name, Grok puts where it is from in front; any tool can refuse a slash command it does not know."""
+    assert invoked_task(prompt) == task

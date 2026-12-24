@@ -38,7 +38,7 @@ HOOKS = Path(__file__).resolve().parent
 HOSTS = ("cursor", "codex-cli", "grok-build", "windsurf", "gemini")
 BEFORE, AFTER, PROMPT, START, COMPACT = "PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "Compaction"
 EVENTS = {
-    "PreToolUse": BEFORE, "PostToolUse": AFTER, "UserPromptSubmit": PROMPT, "SessionStart": START, "PostCompaction": COMPACT,
+    "PreToolUse": BEFORE, "PostToolUse": AFTER, "UserPromptSubmit": PROMPT, "SessionStart": START, "PostCompaction": COMPACT, "PostCompact": COMPACT,
     "preToolUse": BEFORE, "postToolUse": AFTER, "beforeSubmitPrompt": PROMPT, "sessionStart": START, "preCompact": COMPACT,
     "BeforeTool": BEFORE, "AfterTool": AFTER, "BeforeAgent": PROMPT, "PreCompress": COMPACT,
 }
@@ -61,6 +61,8 @@ ASKED_BEFORE = {
     "Delete": ("session_monitor",),
     "Read": ("session_monitor",),
 }
+# Gemini puts what a hook said at the start of the session in front of the user's first prompt.
+SAID_BY_HOOKS = re.compile(r"^(?:\s*<hook_context>.*?</hook_context>\s*)+", re.DOTALL)
 HOOK_SECONDS = 25
 FAULT = "This is a fault in the toolkit, not in your work. What to do: stop and tell the user this message."
 
@@ -174,7 +176,7 @@ def ask_hooks(host: str, event: str, acts: List[Tuple[str, str]], raw: dict, pro
             hooks = ASKED_BEFORE[kind] if event == BEFORE else ("session_monitor",) + (("gate_cleanup",) if kind == "Bash" else ())
             asked += [(hook, payload) for hook in hooks]
     elif event == PROMPT:
-        payload = {"hook_event_name": PROMPT, "prompt": str(_field(raw, "prompt", "userPrompt", "user_prompt") or "")}
+        payload = {"hook_event_name": PROMPT, "prompt": SAID_BY_HOOKS.sub("", str(_field(raw, "prompt", "userPrompt", "user_prompt") or ""))}
         asked = [(hook, payload) for hook in ("route_to_skill", "session_monitor")]
     elif event == START:
         payload = {"hook_event_name": START, "source": str(raw.get("source") or "startup"), "asked_by": "host_hook"}
@@ -220,8 +222,8 @@ def answer(host: str, event: str, native_event: str, refused: bool, reason: str,
         else:
             said = {"decision": "block" if host == "windsurf" else "deny", "reason": reason}
         return 2, json.dumps(said), reason
-    # Grok reads no context from a hook, and none of them reads it before a tool in every version.
-    if context and host != "grok-build" and event in (AFTER, PROMPT, START):
+    # Grok reads it only after a tool, and none of them reads it before a tool in every version.
+    if context and event in ((AFTER,) if host == "grok-build" else (AFTER, PROMPT, START)):
         return 0, json.dumps({"hookSpecificOutput": {"hookEventName": native_event, "additionalContext": context}}), ""
     return 0, "", ""
 
@@ -236,6 +238,8 @@ def handle(host: str, text: str) -> Tuple[int, str, str]:
         if native_event not in EVENTS:
             return 0, "{}" if host == "cursor" else "", ""
         event = EVENTS[native_event]
+        if native_event == "PreCompress" and raw.get("trigger") != "manual":
+            return 0, "", ""  # Gemini sends it before every answer, and only then looks whether there is anything to compact
         folder = _started_in(raw)
         acts = actions(str(_field(raw, "tool_name", "toolName") or ""), _field(raw, "tool_input", "toolInput"))
         acts = [(kind, what if kind == "Bash" else os.path.join(str(folder), os.path.expanduser(what))) for kind, what in acts]
