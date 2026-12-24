@@ -91,3 +91,5 @@ agent-toolkit-setup --status
 ## Releases
 
 The release number is in `agent_toolkit/_version.py`. `setup.sh`, the README install lines and the git tag name the same release; tests keep the files in step. To cut one: change the number, change the install lines (README, `setup.sh`, this page), merge, then tag the merge commit `v<number>`.
+
+CI builds the wheel on every pull request, installs it into a clean environment and runs `atk`, `agent-toolkit-setup` and `agent-toolkit-mcp` from an empty folder (the `package` job). The same check runs locally with `pip install build && bash scripts/check-wheel.sh`.
