@@ -437,10 +437,10 @@ def _write_precommit_report(
 
 
 def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
+    (project_dir / ".gates" / "precommit-passed").unlink(missing_ok=True)  # an older pass must not outlive this run
     findings = validate_precommit_findings(read_findings(findings_path))
     config = load_gate_config(project_dir)
     test, lint = checks._run_mechanical(project_dir, config)
-
     from mode_resolver import resolve_mode_from_config
     current_mode = resolve_mode_from_config(config or {})
 

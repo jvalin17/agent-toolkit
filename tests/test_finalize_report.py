@@ -648,6 +648,59 @@ class TestEndToEnd:
 # --- CLI: invoked as subprocess (proves the actual entry point works) -----
 
 
+class TestAnOlderPassDoesNotOutliveALaterRun:
+    """A pass says the code as it is now was checked. A later run that does not pass must leave none."""
+
+    PASSING = CheckResult("tests", True, "all pass")
+    FAILING = CheckResult("python3 -m pytest", False, "1 failed")
+    CLEAN = CheckResult("lint", True, "clean")
+
+    def _run(self, project_dir: Path, findings_path: Path, tests: CheckResult) -> int:
+        with patch.object(fc, "detect_and_run_tests", return_value=tests), \
+                patch.object(fc, "detect_and_run_lint", return_value=self.CLEAN):
+            return fr.finalize_precommit(project_dir, findings_path)
+
+    def _pass_once(self, project_dir: Path, valid_findings: dict, monkeypatch) -> tuple:
+        findings_path = _write_findings(project_dir, valid_findings["slug"], valid_findings)
+        monkeypatch.chdir(project_dir)
+        assert self._run(project_dir, findings_path, self.PASSING) == 0
+        gate_flag = project_dir / ".gates" / "precommit-passed"
+        assert gate_flag.is_file()
+        return findings_path, gate_flag
+
+    def test_a_pass_then_a_failing_precommit_leaves_no_pass(
+        self, project_dir: Path, valid_findings: dict, monkeypatch
+    ):
+        findings_path, gate_flag = self._pass_once(project_dir, valid_findings, monkeypatch)
+
+        exit_code = self._run(project_dir, findings_path, self.FAILING)
+
+        assert exit_code == 1
+        assert not gate_flag.exists()
+
+    def test_a_pass_then_an_unreadable_findings_file_leaves_no_pass(
+        self, project_dir: Path, valid_findings: dict, monkeypatch
+    ):
+        findings_path, gate_flag = self._pass_once(project_dir, valid_findings, monkeypatch)
+        findings_path.write_text('{"skill": "precommit", "slug": ')
+
+        with pytest.raises(SystemExit) as stopped:
+            self._run(project_dir, findings_path, self.PASSING)
+
+        assert stopped.value.code == 2
+        assert not gate_flag.exists()
+
+    def test_a_passing_precommit_still_writes_the_pass(
+        self, project_dir: Path, valid_findings: dict, monkeypatch
+    ):
+        findings_path, gate_flag = self._pass_once(project_dir, valid_findings, monkeypatch)
+
+        exit_code = self._run(project_dir, findings_path, self.PASSING)
+
+        assert exit_code == 0
+        assert gate_flag.read_text().startswith("READY ")
+
+
 class TestCLI:
     def test_unsupported_skill_rejected(self, tmp_path: Path):
         findings = tmp_path / "f.json"
