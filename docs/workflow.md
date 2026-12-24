@@ -59,7 +59,7 @@ Step 4 re-runs tests/lint, writes `reports/precommit/…`, and sets `.gates/prec
 3. git push
 ```
 
-`gate_cleanup.py` clears **precommit** on commit; evaluate/reviewer/assess flags stay valid until push.
+An edit after a green precommit cancels the pass (`session_monitor.py`; notes such as `.md` files do not), so run `/precommit` again. `gate_cleanup.py` clears **precommit** on commit; evaluate/reviewer/assess flags stay valid until push.
 
 ## Push (strict / lockdown)
 

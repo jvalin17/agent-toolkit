@@ -146,30 +146,54 @@ def _detect_bash_source_write(command: str) -> bool:
     return False
 
 
-def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
-    """Clear precommit-passed if Bash command writes to source files.
+# An edit to these does not change what the project does: notes, and the toolkit's own working files.
+_LEAVES_THE_PASS = _re_bash.compile(
+    r"\.(?:md|markdown|rst|txt)$|^(?:\.scratch|\.session|\.gates|\.git|reports)/", _re_bash.IGNORECASE
+)
+_FILE_EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
-    Only in default/standard/safe modes.
-    """
-    if not _detect_bash_source_write(command):
-        return
 
+def _cancel_precommit(project_dir: Path) -> bool:
+    """Clear precommit-passed in the modes that ask for a precommit. True when there was a pass to clear."""
     try:
         from gate_hook import load_gate_config
         from mode_resolver import resolve_mode_from_config
-        config = load_gate_config(project_dir)
-        mode = resolve_mode_from_config(config)
-        if mode.name not in ("default", "standard", "safe"):
-            return
 
         flag = project_dir / ".gates" / "precommit-passed"
-        if flag.is_file():
-            flag.unlink()
+        if not flag.is_file() or not resolve_mode_from_config(load_gate_config(project_dir)).precommit:
+            return False
+        flag.unlink()
+        return True
     except (OSError, ImportError) as exc:
         # Never silent: a stale precommit flag that survives is a gate hole.
-        sys.stderr.write(
-            f"session_monitor: could not invalidate precommit after Bash source write: {exc}\n"
-        )
+        sys.stderr.write(f"session_monitor: could not cancel the precommit pass after an edit: {exc}\n")
+        return False
+
+
+def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
+    """Clear precommit-passed if a Bash command writes to source files."""
+    if _detect_bash_source_write(command):
+        _cancel_precommit(project_dir)
+
+
+def _invalidate_precommit_on_edit(tool_name: str, file_path: str, project_dir: Path) -> Optional[str]:
+    """Clear precommit-passed after an edit to a file of the project; what to tell the agent when it did."""
+    if tool_name not in _FILE_EDIT_TOOLS:
+        return None
+    if file_path:  # a tool that names no file may have changed any
+        root = project_dir.resolve()
+        try:
+            relative = (root / file_path).resolve().relative_to(root).as_posix()
+        except ValueError:
+            return None  # another project's file
+        if _LEAVES_THE_PASS.search(relative):
+            return None
+    if not _cancel_precommit(project_dir):
+        return None
+    return (
+        f"The precommit pass was cancelled: {Path(file_path).name or 'a file'} was edited after it. "
+        "What to do: finish the edits, then run /precommit again before you commit."
+    )
 
 
 def _strict_integrity_response(state: SessionState) -> Optional[str]:
@@ -423,10 +447,11 @@ def handle_post_tool_use(
     _track_edited_files(state, tool_name, file_path)
     _record_seen_file(tool_name, file_path)
     send_back = _record_work(tool_name, file_path, command)
+    cancelled = _invalidate_precommit_on_edit(tool_name, file_path, Path.cwd())
     _track_bash_errors(state, tool_name, tool_result)
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
-    return state, edit_warning or send_back or None
+    return state, "\n\n".join(text for text in (edit_warning, send_back, cancelled) if text) or None
 
 
 def handle_post_compact(state: SessionState) -> tuple:
