@@ -30,6 +30,7 @@ One-line summaries. Read full `guardrails.md` only when a guardrail triggers or 
 
 ## Session Integrity
 - **G-SESSION-1:** Never read, write, edit, or delete files in `.session/` directory. Session state is managed exclusively by hooks. Any attempt is blocked by the harness.
+- **G-SECRET-1:** Never open, copy or change a file of keys or passwords you did not create: `~/.aws`, `~/.ssh`, `.env` and `.env.*` files, and whatever `secret_paths` in `gates.json` lists. Ask the user for the value you need. A secret file you create yourself stays open to you. Blocked by the harness where the host has hooks; on every other host it is your rule to keep.
 
 ## Auto Mode
 - **G-AUTO-1:** Every change must cite its evidence source (requirement ID, test result, code grep, research output). Never change code based on assumption. If evidence is missing, stop and ask.

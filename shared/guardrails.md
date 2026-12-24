@@ -130,6 +130,13 @@ Never read, write, edit, or delete files in the `.session/` directory. Session s
 
 **Why this exists:** Agents that rewrite `.session/state` can disable hard stops, reset counters, or hide that a session limit was reached. Structural enforcement keeps session limits trustworthy. `session_init.py` also reminds the agent of this rule at session start.
 
+### G-SECRET-1: Secret Files Stay Closed
+Never open, copy or change a file of keys or passwords you did not create: `~/.aws`, `~/.ssh`, `.env` and `.env.*` files, and whatever `secret_paths` in `gates.json` lists. This covers the file tools and shell commands that name the file (`cat .env`, `source .env`, `--env-file .env`). Public keys (`*.pub`), `known_hosts` and template files such as `.env.example` are not secret. A secret file you create yourself is recorded and stays open to you.
+
+**If triggered:** The harness blocks the tool (exit 2) with a message that starts "G-SECRET-1:". Ask the user for the value you need, or for a file made for the task. On a host with no hooks nothing blocks you; the rule is still yours to keep.
+
+**Why this exists:** An agent that reads a credentials file puts its contents into the conversation, the logs and any service the conversation is sent to. Keeping the file closed is cheaper than rotating the keys.
+
 ## Skill-Specific Guardrails
 
 ### /requirements

@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from setup_modes_data import PRESETS, SETTINGS
+from setup_modes_data import DEFAULT_SECRET_PATHS, PRESETS, SETTINGS
 
 COMMAND_FLAGS = {"test_command": "--test-command", "lint_command": "--lint-command"}
 # Settings a preset leaves as the project has them. Everything else is replaced by the
-# preset, so a setting that weakens enforcement does not survive `--lockdown`.
+# preset, so a switch that weakens enforcement does not survive `--lockdown`. The list of
+# secret paths is the project's own and is kept; the switch for it is set by the preset.
 PRESET_KEEPS = (
     "gate_mode", "profile", "profiles", "roles", "roles_add", "roles_exclude", "roles_max", "role_context",
-    "test_command", "lint_command",
+    "test_command", "lint_command", "secret_paths",
 )
 
 
@@ -95,6 +96,8 @@ def build_full_config(settings: dict) -> dict:
         "model": settings.get("model", "auto"),
         "gate_protect": settings.get("gate_protect", True),
         "report_protect": settings.get("report_protect", True),
+        "secret_protect": settings.get("secret_protect", True),
+        "secret_paths": list(settings.get("secret_paths", DEFAULT_SECRET_PATHS)),
     }
 
 

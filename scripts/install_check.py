@@ -8,9 +8,13 @@ Two things make the toolkit heavy without adding any checking:
     carries the toolkit's context twice.
   * links left by an earlier version, pointing at skills or agents that are gone.
 
+And one thing makes it check less than it says: an earlier version registered the
+session monitor for fewer tools, so reads never reached it.
+
 Usage:
   install_check.py plugin [--claude-home DIR]      exit 3 when the plugin copy is enabled
   install_check.py links --toolkit DIR [--remove] FOLDER...
+  install_check.py matcher --settings FILE         add the tools the session monitor must see
 """
 
 from __future__ import annotations
@@ -25,6 +29,9 @@ from pathlib import Path
 PLUGIN_NAME = "agent-toolkit"
 ABSENT, DISABLED, ENABLED = "absent", "disabled", "enabled"
 EXIT_DOUBLE_INSTALL = 3
+# The tools the session monitor is registered for (install.sh, hooks/hooks.json).
+MONITOR_MATCHER = "Bash|Write|Edit|Read|Skill|mcp__agent-toolkit__stamp_skill"
+MATCHES_EVERY_TOOL = ("", "*")
 
 
 def _read_object(path: Path) -> dict:
@@ -133,6 +140,41 @@ def _check_links(folders: list[Path], toolkit: Path, remove: bool) -> int:
     return 0
 
 
+def widen_monitor_matcher(settings: Path) -> bool:
+    """Add the tools an older install left out of the session monitor's matcher. True when the file changed."""
+    try:
+        text = settings.read_text()
+        data = json.loads(text)
+        entries = data["hooks"]["PreToolUse"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(entries, list):
+        return False
+    changed = False
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("matcher"), str):
+            continue
+        commands = [hook.get("command", "") for hook in entry.get("hooks") or [] if isinstance(hook, dict)]
+        if not any("session_monitor" in str(command) for command in commands):
+            continue
+        if entry["matcher"] in MATCHES_EVERY_TOOL:
+            continue
+        tools = entry["matcher"].split("|")
+        missing = [tool for tool in MONITOR_MATCHER.split("|") if tool not in tools]
+        if missing:
+            entry["matcher"] = "|".join(tools + missing)
+            changed = True
+    if changed:
+        settings.write_text(json.dumps(data, indent=2) + "\n")
+    return changed
+
+
+def _widen_matcher(settings: Path) -> int:
+    if widen_monitor_matcher(settings):
+        print("  [updated] session monitor hook now also sees Read (secret files, .session/)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -142,9 +184,13 @@ def main(argv: list[str] | None = None) -> int:
     links.add_argument("--toolkit", type=Path, required=True)
     links.add_argument("--remove", action="store_true")
     links.add_argument("folders", type=Path, nargs="+")
+    matcher = commands.add_parser("matcher")
+    matcher.add_argument("--settings", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "plugin":
         return _check_plugin(args.claude_home)
+    if args.command == "matcher":
+        return _widen_matcher(args.settings)
     return _check_links(args.folders, args.toolkit, args.remove)
 
 

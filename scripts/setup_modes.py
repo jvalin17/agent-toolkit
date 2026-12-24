@@ -171,6 +171,7 @@ def parse_args(argv=None):
     parser.add_argument("--eval-threshold", type=int, default=None, help="Minimum eval score (0-100)")
     parser.add_argument("--gate-protect", choices=["on", "off"], default=None, help="Block agent from writing gate files directly")
     parser.add_argument("--report-protect", choices=["on", "off"], default=None, help="Block agent from writing reports/ directly")
+    parser.add_argument("--secret-protect", choices=["on", "off"], default=None, help="Block agent from opening key and password files it did not create")
 
     parser.add_argument("--test-command", type=str, default=None, help="Command the test gate runs (known test runners only)")
     parser.add_argument("--lint-command", type=str, default=None, help="Command the lint gate runs (known linters only)")
@@ -208,6 +209,8 @@ def args_to_overrides(args) -> dict:
         overrides["gate_protect"] = args.gate_protect == "on"
     if args.report_protect is not None:
         overrides["report_protect"] = args.report_protect == "on"
+    if args.secret_protect is not None:
+        overrides["secret_protect"] = args.secret_protect == "on"
     if args.test_command is not None:
         overrides["test_command"] = args.test_command
     if args.lint_command is not None:

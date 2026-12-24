@@ -256,3 +256,67 @@ class TestInstallerRefusesASecondCopy:
 
     def test_the_installer_cleans_stale_links(self):
         assert "install_check.py\" links" in (REPO / "install.sh").read_text()
+
+
+class TestSessionMonitorMatcher:
+    """An older install registered the session monitor without the Read tool, so reads went unchecked."""
+
+    MONITOR = "python3 /Users/maria/agent-toolkit/hooks/session_monitor.py"
+
+    def _settings(self, tmp_path: Path, matcher: str) -> Path:
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({
+            "model": "opus",
+            "hooks": {"PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 /x/hooks/gate_hook.py"}]},
+                {"matcher": matcher, "hooks": [{"type": "command", "command": self.MONITOR, "timeout": 5}]},
+            ]},
+        }, indent=2))
+        return path
+
+    def _matchers(self, path: Path) -> list:
+        return [entry["matcher"] for entry in json.loads(path.read_text())["hooks"]["PreToolUse"]]
+
+    def test_the_matcher_of_an_older_install_gains_the_missing_tools(self, tmp_path):
+        path = self._settings(tmp_path, "Bash|Write|Edit|Skill")
+
+        assert install_check.widen_monitor_matcher(path) is True
+        assert self._matchers(path) == ["Bash", "Bash|Write|Edit|Skill|Read|mcp__agent-toolkit__stamp_skill"]
+        assert json.loads(path.read_text())["model"] == "opus"
+
+    def test_a_current_matcher_is_left_alone_and_the_file_is_not_rewritten(self, tmp_path):
+        path = self._settings(tmp_path, install_check.MONITOR_MATCHER)
+        before = path.read_text()
+
+        assert install_check.widen_monitor_matcher(path) is False
+        assert path.read_text() == before
+
+    def test_a_matcher_for_every_tool_is_left_alone(self, tmp_path):
+        for everything in ("", "*"):
+            path = self._settings(tmp_path, everything)
+
+            assert install_check.widen_monitor_matcher(path) is False
+
+    @pytest.mark.parametrize("content", ["", "{not json", "[]", '{"hooks": []}', '{"hooks": {"PreToolUse": "x"}}'])
+    def test_a_missing_or_broken_settings_file_changes_nothing(self, tmp_path, content):
+        path = tmp_path / "settings.json"
+        if content:
+            path.write_text(content)
+
+        assert install_check.widen_monitor_matcher(path) is False
+        assert (path.read_text() if path.exists() else "") == content
+
+    def test_the_command_says_what_it_did(self, tmp_path, capsys):
+        path = self._settings(tmp_path, "Bash|Write|Edit|Skill")
+
+        assert install_check.main(["matcher", "--settings", str(path)]) == 0
+        assert "[updated] session monitor hook now also sees Read" in capsys.readouterr().out
+
+    def test_the_installer_registers_and_widens_with_the_same_matcher(self):
+        text = (REPO / "install.sh").read_text()
+        registered = json.loads((REPO / "hooks" / "hooks.json").read_text())
+
+        assert 'install_check.py" matcher --settings "$SETTINGS_FILE"' in text
+        assert text.count(f'"matcher": "{install_check.MONITOR_MATCHER}"') == 2
+        assert '"matcher": "Bash|Write|Edit|Skill"' not in text
+        assert install_check.MONITOR_MATCHER in json.dumps(registered)
