@@ -20,7 +20,7 @@ BY_KEY = {one.key: one for one in listed.SETTINGS}
 # Read from another file than gates.json (hosts/*.json), or put into the settings by the loader.
 NOT_SETTINGS = {"hooks", "id", "stamp_mode", "bootstrap", "rules_targets", "pull"}
 READS = re.compile(
-    r"""get_config_value\(\s*config,\s*"([a-z_]+)"|^CONFIG_[A-Z]+ = "([a-z_]+)"|\b(?:config|cfg)\.get\("([a-z][a-z_]+)\"""", re.MULTILINE,
+    r"""get_config_value\(\s*(?:config|load_gate_config\(\w+\)),\s*"([a-z_]+)"|^CONFIG_[A-Z]+ = "([a-z_]+)"|\b(?:config|cfg)\.get\("([a-z][a-z_]+)\"""", re.MULTILINE,
 )
 
 
@@ -212,7 +212,7 @@ class TestTheStartQuestions:
         setup_modes.main(["--project-dir", str(tmp_path)])
 
         opening = capsys.readouterr().out.split("How strict")[0]
-        for told in ("can refuse", "What it reads", "What it writes", "What leaves this computer", "What it costs", "What it cannot do", "How to switch it off"):
+        for told in ("can refuse", "What it reads", "What it writes", "What it adds without asking", "What leaves this computer", "What it costs", "What it cannot do", "How to switch it off"):
             assert told in opening, told
         for place in (".session/", ".gates/", "reports/", ".scratch/", "gates.json"):
             assert place in opening, place
@@ -239,6 +239,26 @@ class TestTheStartQuestions:
         online = re.compile(r"^\s*(?:import|from)\s+(?:httpx|requests|aiohttp|http\.client|urllib\.request|urllib3|socket|ftplib|smtplib)\b", re.MULTILINE)
         found = {path.name for path in (ROOT / "hooks").rglob("*.py") if online.search(path.read_text())}
         assert found == {"pilot_assist_app_check.py"}
+
+    def test_what_may_go_online_is_said(self):
+        """Every script that can reach the network is named in the opening, or is run only by the user's own hand."""
+        from setup_modes_data import OPENING
+
+        told = dict(OPENING)
+        reaches = re.compile(r"^(?!\s*#).*(?:\bgit\b[^#\n]*\b(?:pull|clone|fetch)\b|\bcurl\b|\bgh secret\b|httpx\.(?:get|post)|pip3? install)", re.MULTILINE)
+        found = {path.name for folder in ("scripts", "roles", ".") for path in (ROOT / folder).glob("*.*") if path.suffix in (".py", ".sh") and reaches.search(path.read_text())}
+        by_hand = {"setup.sh", "setup-signed-gates.sh", "bootstrap.sh", "bootstrap-books.sh", "demo-modes.sh"}
+        assert found - by_hand == {"update.sh", "learn.py", "bootstrap-project-gates.sh"}
+        assert all(name in told["What leaves this computer"] for name in ("AGENT_TOOLKIT_AUTO_PULL", "roles/learn.py", "signed gates"))
+
+    def test_what_is_put_into_a_project_and_the_home_folder_is_said(self):
+        from setup_modes_data import OPENING
+
+        text = " ".join(told for _title, told in OPENING)
+        script = (ROOT / "scripts" / "bootstrap-project-gates.sh").read_text()
+        for place in (".agent-toolkit", ".gate/", ".github/workflows", ".gitignore", "gates.json"):
+            assert place in script and place in text, place
+        assert "~/.claude" in text and "~/.agent-toolkit" in text
 
 
 def test_a_preset_keeps_what_is_a_matter_of_taste(tmp_path):

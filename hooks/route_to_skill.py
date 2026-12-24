@@ -504,6 +504,13 @@ def run_route_to_skill(
     if not prompt:
         return 0, ""
 
+    if "toolkit" in prompt[:40].lower():
+        from setup_in_chat import handle
+
+        about_setup = handle(project_dir, prompt)
+        if about_setup:
+            return 0, make_hook_response(about_setup)
+
     # Before the routing switch: the record starts whether or not routing is on.
     _start_pilot_assist_run(prompt, project_dir)
 

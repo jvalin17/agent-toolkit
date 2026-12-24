@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
-from setup_modes_data import PRESETS, SETTINGS
+from setup_modes_data import PRESETS, QUESTIONS, SETTINGS
 from toolkit_settings import GROUPS, SETTINGS as ALL_SETTINGS
 
 COMMAND_FLAGS = {"test_command": "--test-command", "lint_command": "--lint-command"}
@@ -162,6 +163,23 @@ def show_status(project_dir: Path) -> None:
         print()
     show_mode_problem(config)
     show_refused_commands(config)
+
+
+def answer_all(choose, config: dict) -> dict:
+    """The project's settings with every start question answered. ``choose(question, number)`` gives the number of the case.
+
+    The terminal and the chat both go through this, so the order of the questions and what an answer means are the same.
+    """
+    waiting = [(str(number), question) for number, question in enumerate(QUESTIONS, 1)]
+    while waiting:
+        number, question = waiting.pop(0)
+        answer = dict(question["cases"][choose(question, number) - 1][3])
+        waiting = [(f"{number}.{part}", more) for part, more in enumerate(answer.pop("then", ()), 1)] + waiting
+        preset = answer.pop("preset", None)
+        if preset:
+            config = with_preset(preset, config)
+        config = {**config, **answer}
+    return {**config, "setup_answered": time.strftime("%Y-%m-%d")}
 
 
 def expectations(config: dict) -> list:

@@ -80,6 +80,7 @@ Which expert checklists are used, and how a request finds its skill.
 | `roles_exclude` | not set: none | Roles that are never used here. |
 | `roles_max` | `4` | The most roles that are active at once. |
 | `role_context` | `"pointer"` | `pointer`: a prompt carries the roles' names and where their checklists are (a few hundred characters). `full`: the whole text (about 15,000), for a tool that cannot read files. One of: `pointer`, `full`. |
+| `transparent` | `false` | At a session's start, names for each role what was loaded: its checklist, notes on repositories, notes on books. |
 
 ### Sessions
 
@@ -91,6 +92,7 @@ How long a session runs and what happens at its end.
 | `compact_at_minutes` | `70` | After this many minutes a handoff is written and work goes on. `0`: never. |
 | `continue` | `false` | A new session takes over when the context runs out, if you started with `agent-toolkit-continue`. |
 | `model` | `"auto"` | The model a continued session is started with. `auto`: your tool's own choice. |
+| `setup_answered` | not set: they are offered when a session starts | The day the start questions were answered, so that they are not offered again. |
 | `canary` | `"Hey"` | A word every reply must begin with, which shows that the rules are still followed. Empty: off. |
 
 ### Pilot-assist

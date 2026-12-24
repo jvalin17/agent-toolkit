@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""The start questions in the chat, for a user who does not want a terminal.
+
+A session that starts in a project nobody has set up tells the agent to show
+the questions (``scripts/setup_modes.py --questions`` prints them) and how to
+answer. The user answers by typing one line:
+
+    toolkit setup recommended
+    toolkit setup 2 1 1 1 1 1 1      (the number chosen for each question)
+    toolkit setup later
+
+The prompt hook reads that line and writes gates.json; the agent may not. It
+is refused a command that would type the line for the user (path_protection),
+and since a nested agent could still find a way, the chat never lowers checks
+that were chosen before: that takes ``agent-toolkit-setup`` in a terminal.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+TOOLKIT = Path(__file__).resolve().parent.parent
+if str(TOOLKIT / "scripts") not in sys.path:
+    sys.path.append(str(TOOLKIT / "scripts"))  # the questions live beside the setup command
+
+ANSWERED = "setup_answered"
+OFFERS_RELATIVE = Path(".session") / "setup-offers.json"
+MAX_OFFERS = 3  # sessions; then it is quiet: no answer is an answer too
+TYPED = re.compile(r"^\s*toolkit[ -]setup\s*:?\s*(recommended|later|[1-9](?:[\s,]+[1-9])*)?\s*[.!]?\s*$", re.IGNORECASE)
+
+
+def _show_command() -> str:
+    return f'python3 "{TOOLKIT / "scripts" / "setup_modes.py"}" --questions'
+
+
+def _show_them() -> str:
+    return (
+        f"Run `{_show_command()}` and show the user what it prints, word for word: it says what the toolkit does and what "
+        "each answer means. They answer by typing one line that begins with `toolkit setup`. Only they can answer: do not "
+        "answer for them, guess, or edit gates.json."
+    )
+
+
+def _offers(project_dir: Path) -> int:
+    try:
+        return int(json.loads((project_dir / OFFERS_RELATIVE).read_text(encoding="utf-8")).get("offered", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+
+
+def _note_offers(project_dir: Path, count: int) -> None:
+    from pilot_assist_record import keep_out_of_git
+
+    try:
+        path = project_dir / OFFERS_RELATIVE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        keep_out_of_git(path.parent)
+        path.write_text(json.dumps({"offered": count}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def offer(project_dir: Path) -> str:
+    """What to tell the agent at a session's start, "" when there is nothing to ask."""
+    from gate_hook import load_gate_config
+    from pilot_assist_state import nobody_is_there
+
+    project_dir = Path(project_dir)
+    config = load_gate_config(project_dir)
+    if nobody_is_there() or config.get("_config_error") or config.get(ANSWERED) or config.get("gate_mode") == "signed":
+        return ""
+    if not (project_dir / "gates.json").is_file() and not (project_dir / ".git").exists():
+        return ""  # a folder, not a project
+    offered = _offers(project_dir)
+    if offered >= MAX_OFFERS:
+        return ""
+    _note_offers(project_dir, offered + 1)
+    return (
+        "THE TOOLKIT IS NOT SET UP YET in this project: the user has not been told what it does here, nor chosen how it works. "
+        f"Before their first task, offer it. {_show_them()} If they would rather start working, go on with the task and tell "
+        "them that `toolkit setup later` stops this question."
+    )
+
+
+def answer(project_dir: Path, typed: str) -> str:
+    """Save the answers the user typed. Returns what the agent tells them."""
+    from mode_resolver import switched_off_by
+    from setup_modes_io import UnreadableConfig, answer_all, expectations, load_config_strictly, write_config
+
+    project_dir = Path(project_dir)
+    try:
+        had = load_config_strictly(project_dir)
+    except UnreadableConfig as error:
+        return f"TOOLKIT SETUP: {error} Nothing was changed. Tell the user."
+    numbers = None if typed.lower() == "recommended" else [int(one) for one in re.findall(r"\d", typed)]
+
+    def choose(question: dict, number: str) -> int:
+        chosen = question["recommended"] if numbers is None else (numbers.pop(0) if numbers else 0)
+        if not 1 <= chosen <= len(question["cases"]):
+            raise ValueError(f"question {number} ({question['ask']}) " + (f"has no answer {chosen}" if chosen else "was not answered"))
+        return chosen
+
+    try:
+        config = answer_all(choose, had)
+        if numbers:
+            raise ValueError(f"there are {len(numbers)} numbers too many")
+    except ValueError as problem:
+        return f"TOOLKIT SETUP: {problem}. Nothing was changed. Tell the user, and: {_show_them()}"
+
+    chosen_before = had.get(ANSWERED) or had.get("mode", "default") != "default"
+    lost = switched_off_by(config["mode"], project_dir)
+    if chosen_before and lost:
+        return (
+            f"TOOLKIT SETUP: Nothing was changed. This answer switches off checks that were chosen for this project before ({', '.join(lost)}), "
+            "and that cannot be done from the chat. Tell the user: to do it, run `agent-toolkit-setup` in a terminal."
+        )
+    write_config(config, project_dir)
+    says = "\n".join(f"- {sentence}" for sentence in expectations(config))
+    return (
+        "TOOLKIT SETUP: saved in gates.json, from what the user typed. Tell them it is saved and show this, word for word:\n\n"
+        f"What to expect:\n{says}\n\nTo choose again, type `toolkit setup` and new answers."
+    )
+
+
+def handle(project_dir: Path, prompt: str) -> str:
+    """What to tell the agent when the user typed a `toolkit setup` line; "" for every other prompt."""
+    match = TYPED.match(prompt or "")
+    if not match:
+        return ""
+    typed = (match.group(1) or "").strip()
+    if not typed:
+        return f"TOOLKIT SETUP: the user asks for the start questions. {_show_them()}"
+    if typed.lower() == "later":
+        _note_offers(Path(project_dir), MAX_OFFERS)
+        return "TOOLKIT SETUP: the user will do it later. Say in one line that `toolkit setup` brings the questions back, and go on."
+    return answer(project_dir, typed)

@@ -18,11 +18,13 @@ import argparse
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 from typing import Optional
 
 from setup_modes_data import MODE_NAMES, OPENING, PRESETS, QUESTIONS, SETTINGS
 from setup_modes_io import (
+    answer_all,
     apply_overrides,
     apply_preset,
     expectations,
@@ -33,7 +35,6 @@ from setup_modes_io import (
     UnreadableConfig,
     show_confirmation,
     show_status,
-    with_preset,
     write_config,
 )
 from toolkit_settings import SETTINGS as ALL_SETTINGS, Setting
@@ -50,22 +51,53 @@ __all__ = [
 ]
 
 
-def ask_case(question: dict, number: str) -> dict:
-    """Ask one start question until the answer is one of its cases. Returns the settings that case stands for."""
-    cases, recommended = question["cases"], question["recommended"]
+def show_opening() -> None:
+    print("\n=== Agent Toolkit: what it does, before you choose ===\n")
+    for title, told in OPENING:
+        print(textwrap.fill(f"{title}: {told}", width=100, initial_indent="  ", subsequent_indent="    ") + "\n")
+    print("=== How should it work in this project? ===")
+
+
+def show_question(question: dict, number: str) -> None:
     if question.get("part"):
         print(f"\n--- {question['part']} ---")
     print(f"\n{number}. {question['ask']}")
     print(f"   {question['about']}\n" if question.get("about") else "")
-    for i, (name, good_for, notice, _settings) in enumerate(cases, 1):
-        print(f"  {i}) {name}{'  (recommended)' if i == recommended else ''}")
+    for i, (name, good_for, notice, _settings) in enumerate(question["cases"], 1):
+        print(f"  {i}) {name}{'  (recommended)' if i == question['recommended'] else ''}")
         print(f"     Good for: {good_for}")
         print(f"     What you will notice: {notice}\n")
+
+
+def show_questions() -> None:
+    """Everything the user needs to answer in the chat. Changes nothing."""
+    show_opening()
+    recommended = []
+
+    def show(question: dict, number: str) -> int:
+        show_question(question, number)
+        recommended.append(str(question["recommended"]))
+        return question["recommended"]
+
+    answer_all(show, {})
+    top = len(QUESTIONS)
+    print("--- How to answer ---\n")
+    print("Type one of these in the chat:\n")
+    print("  toolkit setup recommended")
+    print(f"  toolkit setup {' '.join(recommended)}      (your number for each question, in order)")
+    print("  toolkit setup later")
+    print(f"\nIf your answer to question {top} is No, stop there: {top} numbers. Nothing is saved until you type it.")
+
+
+def ask_case(question: dict, number: str) -> int:
+    """Ask one start question until the answer is one of its cases. Returns the number of the case."""
+    count, recommended = len(question["cases"]), question["recommended"]
+    show_question(question, number)
     while True:
         raw = input(f"Your choice [{recommended}]: ").strip() or str(recommended)
-        if raw in [str(i) for i in range(1, len(cases) + 1)]:
-            return dict(cases[int(raw) - 1][3])
-        print(f"Type a number from 1 to {len(cases)}, or press Enter for {recommended}.")
+        if raw in [str(i) for i in range(1, count + 1)]:
+            return int(raw)
+        print(f"Type a number from 1 to {count}, or press Enter for {recommended}.")
 
 
 def ask_setting(one: Setting, config: dict) -> None:
@@ -99,20 +131,9 @@ def interactive_wizard(project_dir: Path) -> Optional[dict]:
     except UnreadableConfig as error:
         print(str(error))
         return None
-    print("\n=== Agent Toolkit: what it does, before you choose ===\n")
-    for title, told in OPENING:
-        print(textwrap.fill(f"{title}: {told}", width=100, initial_indent="  ", subsequent_indent="    ") + "\n")
-    print("=== How should it work in this project? ===")
+    show_opening()
     print("\nA few questions. Enter takes the recommended answer. Nothing is saved until you say yes.")
-    waiting = [(str(number), question) for number, question in enumerate(QUESTIONS, 1)]
-    while waiting:
-        number, question = waiting.pop(0)
-        answer = ask_case(question, number)
-        waiting = [(f"{number}.{part}", more) for part, more in enumerate(answer.pop("then", ()), 1)] + waiting
-        preset = answer.pop("preset", None)
-        if preset:
-            config = with_preset(preset, config)
-        config.update(answer)
+    config = answer_all(ask_case, config)
 
     if input("\nGo through every other setting as well? Most projects never need to. [y/N]: ").strip().lower() in ("y", "yes"):
         for one in ALL_SETTINGS:
@@ -177,6 +198,7 @@ def parse_args(argv=None):
     parser.add_argument("--upload-github-secret", action="store_true",
                         help="With --gate-mode signed: share the signing key with GitHub Actions")
 
+    parser.add_argument("--questions", action="store_true", help="Print the start questions for the chat; changes nothing")
     parser.add_argument("--status", action="store_true", help="Show current configuration")
     parser.add_argument("--project-dir", type=str, default=".", help="Project directory")
 
@@ -236,6 +258,9 @@ def main(argv=None) -> int:
     if args.status:
         show_status(project_dir)
         return 0
+    if args.questions:
+        show_questions()
+        return 0
 
     if (args.profile or args.upload_github_secret) and args.gate_mode != "signed":
         print("--profile and --upload-github-secret go with --gate-mode signed", file=sys.stderr)
@@ -257,9 +282,8 @@ def main(argv=None) -> int:
     for preset_name in ("quick", "balanced", "guarded", "lockdown"):
         if getattr(args, preset_name, False):
             overrides = args_to_overrides(args)
-            config = apply_preset(preset_name, project_dir)
-            if overrides:
-                config = apply_overrides(overrides, project_dir)
+            apply_preset(preset_name, project_dir)
+            config = apply_overrides({**overrides, "setup_answered": time.strftime("%Y-%m-%d")}, project_dir)
             print(f"Applied preset: {preset_name}")
             show_confirmation(config)
             if config.get("gate_mode") == "signed":

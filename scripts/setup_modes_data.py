@@ -155,12 +155,16 @@ OPENING = (
     ("What is in it", "17 skills (from requirements to review), checks before a commit and a push, checklists for 19 expert roles, limits on long "
                       "sessions, and pilot-assist, which runs all of it for one task. You choose below how much of it you want."),
     ("What it reads", "Your prompts, the project's files and git history, the settings of your AI tool, and, in Claude Code, the log it keeps of the session."),
-    ("What it writes", "In your project: gates.json (these answers), .session/ and .gates/ (its records), reports/, .scratch/ and HANDOFF.md. "
-                       "Pilot-assist adds two logs in docs/ and pilot-assist-logs/."),
+    ("What it writes in your project", "gates.json (these answers), .session/, .gates/ and .gate/ (its records), reports/, .scratch/ and HANDOFF.md. "
+                                       "Pilot-assist adds two logs in docs/ and pilot-assist-logs/."),
+    ("What it adds without asking", "Installed for Claude Code from a clone, it puts gates.json, .agent-toolkit/, a workflow in .github/workflows and a few lines "
+                                    "in .gitignore into every git project you open a session in. Outside the project it keeps its links and hooks in ~/.claude "
+                                    "up to date, and a key in ~/.agent-toolkit."),
     ("What it runs", "Your tests and your linter, before a commit. Pilot-assist also starts your app on this machine, and changes new lines for a moment "
                      "to see whether a test fails, then puts them back."),
-    ("What leaves this computer", "The hooks send nothing. What they tell the agent goes to your AI provider with the rest of the chat. "
-                                  "Only roles/learn.py goes online by itself, and only when you run it."),
+    ("What leaves this computer", "The hooks send nothing. What they tell the agent goes to your AI provider with the rest of the chat. Three things go online, and only "
+                                  "when you turn them on: updates (AGENT_TOOLKIT_AUTO_PULL=1), studying a web page or repository (roles/learn.py), and the key for signed gates, "
+                                  "which can be sent to your GitHub project."),
     ("What it costs", "More tokens and more time for each change: rules to read, tests to write, checks to repeat. Stricter settings cost more."),
     ("What it cannot do", "Prove that the code is right. Some checks rest on what the agent reports, and an agent that sets out to get round the hooks can."),
     ("How to switch it off", 'Run agent-toolkit-setup again and choose "Try it out". There is no uninstall command: to remove it, take its hooks out of your AI tool\'s settings.'),

@@ -56,10 +56,12 @@ SETTINGS: Tuple[Setting, ...] = (
     Setting("roles_max", "Roles and routing", 4, "The most roles that are active at once.", kept=True),
     Setting("role_context", "Roles and routing", "pointer", "`pointer`: a prompt carries the roles' names and where their checklists are (a few hundred characters). "
             "`full`: the whole text (about 15,000), for a tool that cannot read files.", choices=("pointer", "full"), kept=True),
+    Setting("transparent", "Roles and routing", False, "At a session's start, names for each role what was loaded: its checklist, notes on repositories, notes on books."),
     Setting("max_session_minutes", "Sessions", 200, "The session stops after this many minutes. `0`: no limit.", asked=False),
     Setting("compact_at_minutes", "Sessions", 70, "After this many minutes a handoff is written and work goes on. `0`: never.", kept=True),
     Setting("continue", "Sessions", False, "A new session takes over when the context runs out, if you started with `agent-toolkit-continue`."),
     Setting("model", "Sessions", "auto", "The model a continued session is started with. `auto`: your tool's own choice."),
+    Setting("setup_answered", "Sessions", None, "The day the start questions were answered, so that they are not offered again.", "they are offered when a session starts", kept=True, asked=False),
     Setting("canary", "Sessions", "Hey", "A word every reply must begin with, which shows that the rules are still followed. Empty: off.", kept=True),
     Setting("pilot_assist", "Pilot-assist", True, "`/pilot-assist <task>` builds a whole feature, from requirements to commit. `false`: no run is started here and none is suggested.", kept=True, asked=False),
     Setting("pilot_assist_learning", "Pilot-assist", True, "After each slab, explains what was built and waits for you. `learning=off` with a task switches it off for that run.", kept=True, asked=False),

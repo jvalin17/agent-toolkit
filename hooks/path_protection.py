@@ -127,7 +127,7 @@ READ_ONLY_HINT = (
 SETUP_CLI_PROGRAMS = ("agent-toolkit-setup", "setup_modes.py", "set-gate-mode.sh", "setup-signed-gates.sh")
 SETUP_CLI_MODULE = "setup_modes"
 SETUP_CLI_NAME = re.compile(r"agent-toolkit-setup|setup_modes|set-gate-mode|setup-signed-gates")
-SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--help", "-h", "status"})
+SETUP_CLI_READ_ONLY_FLAGS = frozenset({"--status", "--questions", "--help", "-h", "status"})
 SETUP_CLI_FLAG_WITH_VALUE = "--project-dir"
 # Programs that run another program given as an argument.
 COMMAND_WRAPPERS = frozenset({"env", "sudo", "exec", "command", "nohup", "time", "nice", "xargs", "builtin"})
@@ -205,6 +205,14 @@ EXAM_DRAFT_MESSAGE = (
 )
 EXAM_USER_COMMAND = re.compile(
     r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?stop\b", re.DOTALL
+)
+# The answer to the start questions is a line the user types (hooks/setup_in_chat.py): no command may type it.
+SETUP_ANSWER_REF = re.compile(
+    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|(?:import\s+|\bfrom\s+)setup_in_chat\b|setup_in_chat\.(?:answer|handle)", re.IGNORECASE
+)
+SETUP_ANSWER_MESSAGE = (
+    "G-CONFIG-1: only the user may answer the start questions, by typing the line in the chat. "
+    "What to do: show them the questions and wait for what they type."
 )
 EXAM_USER_MESSAGE = (
     "Only the user may end a pilot-assist run. "
@@ -643,6 +651,8 @@ def _check_bash(command: str, state: SessionState) -> Optional[str]:
     if EXAM_DRAFT_BASH_REF.search(command):
         return EXAM_DRAFT_MESSAGE
     read_only = _command_is_read_only(command)
+    if state.gate_protect and not read_only and SETUP_ANSWER_REF.search(command) and (_one_command(command) or [""])[0] != "git":
+        return SETUP_ANSWER_MESSAGE
     for spec in PROTECTED_PATHS:
         if not _rule_enabled(spec["rule"], state):
             continue

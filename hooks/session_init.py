@@ -607,6 +607,14 @@ def main() -> int:
         canary=canary,
     )
 
+    if event.get("source") in (None, "", "startup", "clear"):  # not in the middle of a session that goes on
+        try:
+            from setup_in_chat import offer
+
+            context = "\n\n".join(part for part in (offer(project_dir), context) if part)
+        except Exception as exc:  # noqa: BLE001 — an offer must not stop the session from starting
+            sys.stderr.write(f"Setup offer skipped: {exc}\n")
+
     # 8. Output JSON
     output = json.dumps({
         "hookSpecificOutput": {
