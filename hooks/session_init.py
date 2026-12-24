@@ -478,8 +478,10 @@ G-SESSION-1: You must NEVER read, write, edit, or delete files in the .session/ 
 
 
 def get_project_dir() -> Path:
-    """Get the current working directory as project dir."""
-    return Path.cwd()
+    """The project the session works on, also when it starts in a subfolder."""
+    from project_files import here
+
+    return here()
 
 
 def get_settings_path() -> Optional[Path]:

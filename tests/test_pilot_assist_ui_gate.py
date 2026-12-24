@@ -367,3 +367,10 @@ class TestEndpointsOfMoreFrameworks:
         (project / name).write_text(line + "\n")
 
         assert ui_gate.endpoints_added(project) == {}
+
+
+def test_a_browser_script_that_answers_a_request_adds_no_endpoint():
+    assert not ui_gate.ENDPOINT.search('  await page.route("/api/users", handler);')
+    assert not ui_gate.ENDPOINT.search('  await context.route("/api/users", (route) => route.abort());')
+    assert ui_gate.ENDPOINT.search('        .route("/refunds", post(create))')
+    assert ui_gate.ENDPOINT.search('    let app = Router::new().route("/refunds", post(create));')

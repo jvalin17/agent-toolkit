@@ -165,7 +165,10 @@ def launch_new_session(project_dir: Path) -> bool:
 
 def trigger_auto_handoff(state, stop_reason: str) -> None:
     """Write HANDOFF.md and launch a new session if continue_mode is on."""
-    handoff_path = Path("HANDOFF.md")
+    from project_files import here
+
+    project_dir = here()
+    handoff_path = project_dir / "HANDOFF.md"
     previous_handoff = ""
     if handoff_path.exists():
         try:
@@ -184,4 +187,4 @@ def trigger_auto_handoff(state, stop_reason: str) -> None:
     )
 
     if getattr(state, "continue_mode", False):
-        launch_new_session(Path.cwd())
+        launch_new_session(project_dir)

@@ -29,6 +29,7 @@ import os
 import random
 import re
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -49,6 +50,8 @@ DEFAULT_SECONDS = 300
 RESTORE_RELATIVE = work_record.RECORD_DIR / "test-check-restore.json"
 MAX_LISTED = 8
 LONGEST_CHECK_SECONDS = 60 * 60
+LOCK_RELATIVE = work_record.RECORD_DIR / "test-check-running.json"
+BUSY = "test check busy: another session is trying the tests of this folder right now, and has a line of it broken for a moment"
 RESTORED_NOTE = "TEST CHECK (non-blocking): a file an earlier check was stopped on was put back as it was"
 
 # (what to find, what it becomes). Each is tried only outside quotes and remarks.
@@ -151,17 +154,28 @@ def _write(target: Path, data: bytes, mode: Optional[int] = None) -> None:
 def _write_note(note: Path, relative: str, original: bytes, broken: bytes, mode: Optional[int] = None) -> None:
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(json.dumps({
-        "file": relative, "mode": mode, "pid": os.getpid(),
+        "file": relative, "mode": mode, "pid": os.getpid(), "since": _began(os.getpid()),
         "original": base64.b64encode(original).decode("ascii"), "broken": base64.b64encode(broken).decode("ascii"),
     }), encoding="utf-8")
 
 
-def _still_at_work(note: Path, pid: object) -> bool:
-    """True when the check that wrote the note is another process that goes on (a second session in the same folder)."""
+def _began(pid: int) -> str:
+    """When this process began, as `ps` says it; "" when that cannot be asked. Tells a process from a later one with its number."""
+    if os.name == "nt":
+        return ""
+    try:
+        asked = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
+                               env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " ".join(asked.stdout.split())
+
+
+def _still_at_work(mark: Path, kept: object) -> bool:
+    """True when the check that left this file is another process that goes on (a second session in the same folder)."""
+    pid = kept.get("pid") if isinstance(kept, dict) else None
     if not isinstance(pid, int) or pid <= 0 or pid == os.getpid():
         return False
-    if time.time() - note.stat().st_mtime > LONGEST_CHECK_SECONDS:
-        return False  # the number now belongs to some other program
     if os.name == "nt":
         return False  # there, asking whether a process lives would end it
     try:
@@ -169,8 +183,36 @@ def _still_at_work(note: Path, pid: object) -> bool:
     except ProcessLookupError:
         return False
     except OSError:
-        return True
-    return True
+        pass
+    since = kept.get("since")
+    if since:
+        return _began(pid) == since
+    return time.time() - mark.stat().st_mtime <= LONGEST_CHECK_SECONDS
+
+
+def _take_turn(project_dir: Path) -> bool:
+    """One check at a time in a folder: a second one would take the file the first has broken for the user's own."""
+    lock = Path(project_dir) / LOCK_RELATIVE
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    mine = lock.with_name(f"{lock.name}.{os.getpid()}")
+    mine.write_text(json.dumps({"pid": os.getpid(), "since": _began(os.getpid())}), encoding="utf-8")
+    try:
+        for _attempt in range(2):
+            try:
+                os.link(mine, lock)  # appears in one step, with its content, or not at all
+                return True
+            except FileExistsError:
+                try:
+                    if _still_at_work(lock, json.loads(lock.read_text(encoding="utf-8"))):
+                        return False
+                except ValueError:
+                    pass  # not ours, or cut off: nobody holds it
+                except FileNotFoundError:
+                    continue
+                lock.unlink(missing_ok=True)  # its check is gone
+        return False
+    finally:
+        mine.unlink(missing_ok=True)
 
 
 def restore_leftover(project_dir: Path) -> bool:
@@ -182,7 +224,7 @@ def restore_leftover(project_dir: Path) -> bool:
     note = Path(project_dir) / RESTORE_RELATIVE
     try:
         kept = json.loads(note.read_text(encoding="utf-8"))
-        if isinstance(kept, dict) and _still_at_work(note, kept.get("pid")):
+        if _still_at_work(note, kept):
             return False
     except (OSError, ValueError):
         return False
@@ -280,7 +322,20 @@ def check(
 ) -> Tuple[List[str], List[str]]:
     """(what blocks, notes). Breaks up to N added lines, one at a time, and expects the tests to fail each time."""
     project_dir = Path(project_dir)
-    restore_leftover(project_dir)
+    if not _take_turn(project_dir):
+        return [BUSY], []
+    try:
+        restore_leftover(project_dir)
+        if (project_dir / RESTORE_RELATIVE).exists():
+            return [BUSY], []  # a file is still broken, by a check that goes on or because it cannot be written now
+        return _check(project_dir, config, run_tests, rng)
+    finally:
+        (project_dir / LOCK_RELATIVE).unlink(missing_ok=True)
+
+
+def _check(
+    project_dir: Path, config: dict, run_tests: Optional[Callable[[], Result]], rng: Optional[random.Random],
+) -> Tuple[List[str], List[str]]:
     count = int(config.get(CONFIG_BREAKS) or DEFAULT_BREAKS)
     seconds = _seconds(config)
     chosen = choose(project_dir, count, rng or random.Random())

@@ -30,16 +30,34 @@ def main_worktree_of(folder: Path) -> Optional[Path]:
 def project_home(folder: Path) -> Path:
     """The project a session in ``folder`` works on: the folder itself when it has a gates.json, else its root.
 
-    A session can be in a subfolder; the settings, the passes and the records are
-    the project's. The home folder is never taken for the root of a project below it.
+    A session can be in a subfolder; the settings, the passes and the records are the project's.
     """
     from project_root import resolve_project_root
 
     folder = Path(folder)
-    if (folder / "gates.json").is_file():
-        return folder
-    root = resolve_project_root(folder)
-    return folder if root == Path.home().resolve() else root
+    return folder if (folder / "gates.json").is_file() else resolve_project_root(folder)
+
+
+def here() -> Path:
+    """The project this hook runs for."""
+    return project_home(Path.cwd())
+
+
+def seen_from_the_project(file_path: str, project_dir: Path) -> str:
+    """A path given from a subfolder the session is in, made whole; any other path as it is."""
+    current = Path.cwd().resolve()
+    root = Path(project_dir).resolve()
+    if os.path.isabs(file_path) or current == root or root not in current.parents:
+        return file_path
+    return str(current / file_path)
+
+
+def enclosing_settings_folder(folder: Path) -> Optional[Path]:
+    """The nearest folder above this one with a gates.json (a repository inside a project), never the home folder."""
+    from project_root import _find_gates_json_ancestor, _home
+
+    found = _find_gates_json_ancestor(Path(folder).resolve().parent)
+    return None if found is None or found == _home() else found
 
 
 def settings_home(folder: Path) -> Path:

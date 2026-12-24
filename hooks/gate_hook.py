@@ -40,7 +40,7 @@ if str(_TOOLKIT_ROOT) not in sys.path:
     sys.path.insert(0, str(_TOOLKIT_ROOT))
 
 from gate.flags import verify_flag  # noqa: E402
-from project_files import main_worktree_of, project_home  # noqa: E402
+from project_files import enclosing_settings_folder, here, main_worktree_of  # noqa: E402
 from hook_io import context_json as make_hook_response  # noqa: E402,F401 — context injection, non-blocking
 # Skills that modify code: a stamp of theirs newer than precommit makes that pass stale
 from toolkit_names import CODE_CHANGE_STAMPS as _CODE_CHANGE_STAMPS  # noqa: E402
@@ -58,7 +58,7 @@ def load_gate_config(project_dir: Path) -> dict:
     """Load gates.json from project directory (search order in gate.config).
 
     No file → the main worktree's, when this is a second one of the same repository
-    (gates.json is often not in git); else defaults with ``_no_config`` (not a
+    (gates.json is often not in git), or the project's this repository lies in; else defaults with ``_no_config`` (not a
     toolkit-managed project). A file that git has and this worktree lost is not
     replaced that way: that is a deleted policy.
     Corrupt file → safe-mode config with ``_config_error`` so every consumer
@@ -71,9 +71,9 @@ def load_gate_config(project_dir: Path) -> dict:
     try:
         config = load_gates_config(project_dir)
         if config is None:
-            main = main_worktree_of(project_dir)
-            if main is not None and not _is_tracked_in_head(project_dir):
-                config = load_gates_config(main)
+            others = [one for one in (main_worktree_of(project_dir), enclosing_settings_folder(project_dir)) if one]
+            if others and not _is_tracked_in_head(project_dir):
+                config = next((found for found in map(load_gates_config, others) if found is not None), None)
     except GatesConfigError as exc:
         sys.stderr.write(f"gate_hook: {exc}\n")
         return {**_CORRUPT_CONFIG_FALLBACK, "_config_error": str(exc)}
@@ -119,11 +119,9 @@ def is_set_up(project_dir: Path) -> bool:
     if not load_gate_config(project_dir).get("_no_config") or os.environ.get("AGENT_TOOLKIT_MODE"):
         return True
     from pilot_door import run_is_going
-    from project_root import _find_gates_json_ancestor, resolve_project_root
+    from project_root import resolve_project_root
 
     root = resolve_project_root(project_dir)
-    if _find_gates_json_ancestor(root.parent):
-        return True
     roots = {root, _main_worktree(root)}
     if any(not load_gate_config(one).get("_no_config") or _toolkit_project_marker(one) for one in roots):
         return True
@@ -532,7 +530,7 @@ def run_gate(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = project_home(Path.cwd())
+    project_dir = here()
 
     exit_code, output = run_gate(stdin_input, project_dir)
     if output:

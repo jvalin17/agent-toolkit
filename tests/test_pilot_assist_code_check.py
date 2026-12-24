@@ -525,3 +525,18 @@ class TestThirdReview:
         blocking, notes = code_check.precommit_reasons(shop)
 
         assert blocking == [] and "NOT CHECKED" in notes[-1] and "bundle.js" in notes[-1]
+
+
+@pytest.mark.parametrize("name, line", [
+    ("Shop.java", "        int tokenCount = random.nextInt(5);"), ("words.js", "  const maxTokens = Math.floor(Math.random() * 10);"),
+    ("words.py", "tokenizer = 'abcdefghijk'"), ("words.py", "my_token_count = 'abcdefghij'"),
+])
+def test_a_count_of_tokens_or_a_tokenizer_is_no_secret(name, line):
+    assert code_check.check_line(name, line) == []
+
+
+@pytest.mark.parametrize("name, line", [
+    ("Shop.java", '        String resetToken = "" + random.nextInt(999999);'), ("app.py", "api_token = 'q8Zt41LmPw77'"),
+])
+def test_a_token_still_is(name, line):
+    assert code_check.check_line(name, line) != []

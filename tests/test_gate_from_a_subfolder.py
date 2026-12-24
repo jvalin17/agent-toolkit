@@ -32,7 +32,7 @@ def shop(tmp_path):
 
 
 def _hook(name, event, folder):
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("AGENT_TOOLKIT", "CLAUDE"))}
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("AGENT_TOOLKIT", "CLAUDE")) or key.endswith("KEY_FILE") or "FLAG_KEY" in key}
     done = subprocess.run([sys.executable, str(ROOT / "hooks" / name)], input=json.dumps(event), cwd=folder, env=env,
                           capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
@@ -103,3 +103,108 @@ def test_a_commit_made_from_a_subfolder_uses_up_the_pass(shop):
                               "tool_response": {"stdout": "[main 1234567] paid", "stderr": "", "exitCode": 0}}, shop / "web")
 
     assert not flag.exists()
+
+
+def _edit(folder, relative="web/pay.py", hook="tdd_enforce.py", project=None):
+    path = str((project or folder) / relative) if project else relative
+    return _hook(hook, {"hook_event_name": "PreToolUse", "tool_name": "Edit",
+                        "tool_input": {"file_path": path, "old_string": "x = 1", "new_string": "x = 2"}}, folder)
+
+
+class TestEveryRuleFollowsTheProjectsSettings:
+    """Found by the second review of 2026-12-24: only the commit gate had learned where the project is."""
+
+    def test_a_project_that_asks_for_no_tests_first_is_not_held_from_a_subfolder(self, shop):
+        (shop / "gates.json").write_text('{"mode": "minimal"}\n')
+
+        assert _edit(shop / "web", project=shop) == ""
+        assert _edit(shop / "web", project=shop, hook="skill_enforce.py") == ""
+
+    def test_a_project_that_asks_for_them_is_held_from_a_subfolder(self, shop):
+        assert '"block"' in _edit(shop / "web", project=shop)
+        assert '"block"' in _edit(shop / "web", relative="pay.py"), "a path as seen from the subfolder"
+
+    def test_a_test_file_is_known_as_one_from_a_subfolder(self, shop):
+        (shop / "web" / "tests").mkdir()
+
+        assert _edit(shop / "web", relative="tests/helpers.py") == ""
+        assert _edit(shop / "web", project=shop, relative="web/test_pay.py") == ""
+
+    def test_the_session_is_recorded_once_in_the_project(self, shop):
+        _hook("session_init.py", {"hook_event_name": "SessionStart", "source": "startup"}, shop / "web")
+        _hook("session_monitor.py", {"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_result": "ok",
+                                     "tool_input": {"file_path": str(shop / "web" / "test_pay.py")}}, shop / "web")
+
+        assert (shop / ".session" / "state.json").is_file()
+        assert not (shop / "web" / ".session").exists()
+        assert _edit(shop, project=shop) == "", "the test was edited first, wherever the session was"
+
+    def test_setup_is_offered_from_a_subfolder(self, shop):
+        (shop / "gates.json").unlink()
+
+        assert "NOT SET UP YET" in _hook("session_init.py", {"hook_event_name": "SessionStart", "source": "startup"}, shop / "web")
+
+    def test_a_skill_routed_in_a_subfolder_counts_in_the_project(self, shop):
+        _hook("route_to_skill.py", {"hook_event_name": "UserPromptSubmit", "prompt": "/implementation add refunds"}, shop / "web")
+
+        assert not (shop / "web" / ".scratch").exists()
+        assert '"block"' not in _edit(shop / "web", project=shop, hook="skill_enforce.py")
+
+
+class TestARepositoryInsideTheProject:
+    @pytest.fixture
+    def inner(self, shop):
+        folder = shop / "vendor" / "ledger"
+        folder.mkdir(parents=True)
+        (folder / "book.py").write_text("y = 1\n")
+        for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "start"]):
+            subprocess.run([*GIT, *command], cwd=folder, check=True, capture_output=True)
+        return folder
+
+    def test_a_commit_in_it_is_held(self, inner):
+        said = _commit(inner)
+
+        assert '"block"' in said and str(inner / ".gates") in said
+
+    def test_its_own_pass_opens_it(self, inner):
+        from project_root import resolve_project_root
+
+        _pass(resolve_project_root(hint=inner / ".scratch" / "precommit_x" / "findings.json"))
+
+        assert '"block"' not in _commit(inner)
+
+    def test_one_whose_own_settings_were_deleted_does_not_fall_back_to_the_outer_ones(self, inner, shop):
+        (inner / "gates.json").write_text('{"mode": "safe"}\n')
+        subprocess.run([*GIT, "add", "gates.json"], cwd=inner, check=True)
+        subprocess.run([*GIT, "commit", "-qm", "rules"], cwd=inner, check=True)
+        (inner / "gates.json").unlink()
+
+        assert "gates.json is missing" in _commit(inner)
+
+
+class TestAHomeFolderInGit:
+    @pytest.fixture
+    def at_home(self, tmp_path, monkeypatch):
+        home = tmp_path / "ana"
+        (home / "shop" / "web").mkdir(parents=True)
+        subprocess.run([*GIT, "init", "-q"], cwd=home, check=True, capture_output=True)
+        monkeypatch.setenv("HOME", str(home))
+        return home
+
+    def test_a_project_in_it_is_held_from_its_subfolder(self, at_home):
+        (at_home / "shop" / "gates.json").write_text('{"mode": "default"}\n')
+
+        assert '"block"' in _commit(at_home / "shop" / "web")
+
+    def test_the_report_and_the_gate_mean_the_same_folder(self, at_home):
+        from project_files import project_home
+        from project_root import resolve_project_root
+
+        (at_home / "shop" / "gates.json").write_text('{"mode": "default"}\n')
+
+        assert resolve_project_root(at_home / "shop" / "web") == project_home(at_home / "shop" / "web") == at_home / "shop"
+
+    def test_the_homes_own_settings_do_not_reach_the_projects(self, at_home):
+        (at_home / "gates.json").write_text('{"mode": "default"}\n')
+
+        assert _commit(at_home / "shop" / "web") == ""

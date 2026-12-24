@@ -192,7 +192,9 @@ def run_tdd_enforce(
     if not file_path_str:
         return 0, ""
 
-    file_path = Path(file_path_str)
+    from project_files import seen_from_the_project
+
+    file_path = Path(seen_from_the_project(file_path_str, project_dir))
     filename = file_path.name
 
     if is_skipped_file(file_path, filename, project_dir):
@@ -217,7 +219,9 @@ def run_tdd_enforce(
 
 def main() -> int:
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_tdd_enforce(stdin_input, project_dir)
     if output:
         print(output)

@@ -164,8 +164,9 @@ def main() -> int:
         return 0
 
     from gate_hook import is_set_up
+    from project_files import here
 
-    if not is_set_up(Path.cwd()):
+    if not is_set_up(here()):
         return 0
 
     tool_input = event.get("tool_input", {})

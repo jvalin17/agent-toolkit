@@ -177,7 +177,9 @@ def run_skill_enforce(
 
 def main() -> int:
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_skill_enforce(stdin_input, project_dir)
     if output:
         print(output)

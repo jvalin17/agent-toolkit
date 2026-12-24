@@ -14,7 +14,7 @@ def resolve_project_root(
 
     Resolution order:
     1. Parent of ``.scratch/`` in *hint* (e.g. findings.json path)
-    2. ``git rev-parse --show-toplevel`` from *start*
+    2. ``git rev-parse --show-toplevel`` from *start* (a home folder kept in git is not the root of the projects in it)
     3. Nearest ancestor of *start* containing ``gates.json``
     4. *start* or ``Path.cwd()``
     """
@@ -26,14 +26,22 @@ def resolve_project_root(
     base = (start or Path.cwd()).resolve()
 
     git_root = _git_toplevel(base)
-    if git_root is not None:
+    home = _home()
+    if git_root is not None and (git_root != home or base == home):
         return git_root
 
     gates_root = _find_gates_json_ancestor(base)
-    if gates_root is not None:
+    if gates_root is not None and (gates_root != home or base == home):
         return gates_root
 
     return base
+
+
+def _home() -> Path | None:
+    try:
+        return Path.home().resolve()
+    except (OSError, RuntimeError):  # no home folder is known
+        return None
 
 
 def _root_from_scratch(path: Path) -> Path | None:

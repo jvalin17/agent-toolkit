@@ -78,12 +78,14 @@ def is_test_failure(output: str) -> bool:
 
 
 def _inside_project(file_path: str) -> str:
-    """The path from the project folder (hooks run in it); only the file's name for a file outside it.
+    """The path from the project folder (a hook may run in a subfolder of it); only the file's name for a file outside it.
 
     The folders above the project say nothing about the file: `/Users/ana/e2e/shop/src/app.py` is not a test.
     """
-    root = os.path.realpath(os.getcwd())
-    real = os.path.realpath(os.path.join(root, file_path))
+    from project_files import here
+
+    root = os.path.realpath(here())
+    real = os.path.realpath(file_path)
     if real.startswith(root + os.sep):
         return real[len(root) + 1:].replace(os.sep, "/")
     if not os.path.isabs(file_path) and not file_path.startswith(".."):

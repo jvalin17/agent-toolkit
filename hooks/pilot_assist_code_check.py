@@ -71,7 +71,7 @@ IS_A_SECRET_NAME = re.compile(SECRET_NAME + r"[\w\"']*$", re.IGNORECASE)
 NOT_A_SECRET_NAME = re.compile(
     r"(name|header|field|param|url|uri|path|file|prefix|suffix|env|type|label|message|error|prompt|hint|regex|pattern|"
     r"key_?id|length|bytes|ttl|expiry|timeout|placeholder|selector|input|typ|kind|scheme|alg|algorithm|cookie|endpoint|"
-    r"storage|route|event|action|claim|attr|attribute|column|title)s?[\"']?$",
+    r"storage|route|event|action|claim|attr|attribute|column|title|count|size|limit|tokeni[sz]er)s?[\"']?$",
     re.IGNORECASE,
 )
 SQL_TEXT = re.compile(r"select\s.+\sfrom\s|insert\s+into\s|update\s+\S+\s+set\s|delete\s+from\s", re.IGNORECASE)
@@ -134,7 +134,7 @@ WEAK_RANDOM_SECRET = re.compile(
     r"(?<!\w)(?P<name>\w*(?:password|passwd|secret|token|api_?key|otp|nonce|salt)\w*)\s*(?::\s*\w+\s*)?:?=\s*.*" + ORDINARY_RANDOM,
     re.IGNORECASE,
 )
-A_COUNT = re.compile(r"^(?:num|n|count|max|min|len|total)_|_(?:count|length|len|size|limit)$", re.IGNORECASE)
+A_COUNT = re.compile(r"^(?i:num|n|count|max|min|len|total)(?:_|(?=[A-Z]))|(?i:_(?:count|length|len|size|limit))$|(?<=[a-z])(?:Count|Length|Len|Size|Limit)$")
 
 
 def _js_find_then_use(line: str) -> bool:

@@ -343,3 +343,22 @@ class TestSecondReviewOfTheFixes:
 
         assert atk.main(["--project", str(project), "pilot-assist", "feature-log", "--out", "docs/features.md"]) == 0
         assert CHANGE in (project / "docs" / "features.md").read_text()
+
+
+def test_a_suite_slower_than_the_test_checks_time_does_not_stop_the_summary(tmp_path, monkeypatch):
+    """The time limit is the test check's; the summary runs the suite once, as precommit does."""
+    import pilot_assist_feature_log as feature_log
+
+    given = {}
+
+    def suite(project_dir, config):
+        from gate.attest import CheckResult
+
+        given.update(config)
+        return CheckResult(name="tests", passed=True, detail="12 passed")
+
+    monkeypatch.setattr("gate.attest.detect_and_run_tests", suite)
+
+    passed, detail = feature_log._run_the_suite(tmp_path, {"test_check_seconds": 0.001, "test_command": "pytest -q"})
+
+    assert passed is True and "12 passed" in detail and given["test_command"] == "pytest -q"

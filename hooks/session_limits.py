@@ -39,7 +39,9 @@ Read HANDOFF.md first. You are continuing a multi-session task. The previous ses
 
 def _write_breadcrumb_handoff(state: SessionState, reason: str) -> None:
     """Layer 1: Write HANDOFF.md as a breadcrumb. Session continues."""
-    handoff_path = Path("HANDOFF.md")
+    from project_files import here
+
+    handoff_path = here() / "HANDOFF.md"
     previous = ""
     if handoff_path.exists():
         try:
@@ -59,7 +61,9 @@ def _write_breadcrumb_handoff(state: SessionState, reason: str) -> None:
 
 def _write_final_handoff(state: SessionState, reason: str) -> None:
     """Layer 2: Write final HANDOFF.md with restart prompt."""
-    handoff_path = Path("HANDOFF.md")
+    from project_files import here
+
+    handoff_path = here() / "HANDOFF.md"
     previous = ""
     if handoff_path.exists():
         try:

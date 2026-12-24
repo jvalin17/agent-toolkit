@@ -80,7 +80,7 @@ ENDPOINT = re.compile(
     r"\b(?:\w*(?:App|Router|Server|Routes)|routes|fastify|hono|elysia)\.(?:get|post|put|patch|delete|all)\(\s*[\"'`]/|"
     r"\b(?:fastify|server)\.route\(\s*\{|\b\w*[rR]outer\.route\(\s*[\"'`]/|"
     # Rust (actix, rocket, axum), NestJS and Micronaut, JAX-RS, Ktor, aiohttp, Django's older forms.
-    r"#\[(?:get|post|put|patch|delete)\(\s*\"|\.route\(\s*\"[^\"]*\"\s*,|^\s*@(?:Get|Post|Put|Patch|Delete|All)\(|"
+    r"#\[(?:get|post|put|patch|delete)\(\s*\"|(?<!page)(?<!context)\.route\(\s*\"[^\"]*\"\s*,|^\s*@(?:Get|Post|Put|Patch|Delete|All)\(|"
     r"^\s*@(?:GET|POST|PUT|PATCH|DELETE)\s*$|^\s*(?:get|post|put|patch|delete)\(\s*\"[^\"]*\"\s*\)\s*\{|"
     r"\.add_(?:get|post|put|patch|delete)\(\s*[\"']|\b(?:re_path|url)\(\s*r?[\"']\^"
 )

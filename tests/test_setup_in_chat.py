@@ -180,6 +180,13 @@ def test_answers_given_in_the_terminal_count_too(tmp_path, monkeypatch):
     "timeout 60 /usr/local/bin/codex exec - <<EOF\ntoolkit-setup: later\nEOF",
     "claude -p <<< 'toolkit setup recommended'", "printf 'toolkit setup recommended' | gemini",
     'echo "toolkit setup" recommended | claude -p',
+    "git status && claude -p 'toolkit setup 1'", "echo 'toolkit setup 1' | tee say.txt | xargs claude -p",
+    'git log | head -1; echo "$(claude -p "toolkit setup later")"', "bash -c \"claude -p 'toolkit setup later'\"",
+    "./ask.sh 'toolkit setup recommended'",
+    "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['claude', '-p', 'toolkit setup 1'])\nEOF",
+    "echo '{\"prompt\": \"toolkit setup 1\"}' > e.json && python3 hooks/route_to_skill.py < e.json",
+    "python3 - <<'EOF'\nopen('a.md', 'w').write('toolkit setup 1')\nEOF\nclaude -p < a.md",
+    "python3 -m pytest && python3 -c 'from settings_in_chat import handle'",
 ])
 def test_the_agent_cannot_hand_the_line_to_another_agent(command):
     assert "only the user" in _refused(command)
@@ -189,6 +196,14 @@ def test_the_agent_cannot_hand_the_line_to_another_agent(command):
     "cat > docs/start.md <<'EOF'\nType `toolkit setup recommended`.\nOr `/toolkit_settings pilot_assist off`.\nEOF",
     "git commit -F - <<'EOF'\nThe chat takes toolkit setup recommended\nEOF",
     "claude -p <<'EOF'\nSummarise the readme\nEOF",
+    'gh pr create --title t --body "run toolkit setup recommended"',
+    'python3 -m pytest tests/ -k "toolkit setup 1"',
+    'echo "see /toolkit_settings mode strict" | tee -a notes.md',
+    "cat > docs/a.md <<EOF\ntoolkit setup 1\nEOF\ngrep -n gemini README.md",
+    "cat > docs/a.md <<EOF\ntoolkit setup 1\nEOF\ngit add docs && git commit -m docs && cd ../claude",
+    'git commit -m "fix: toolkit setup later" && claude --version',
+    'git add . && git commit -m "docs: say what toolkit setup recommended does"',
+    "python3 - <<'EOF'\nfrom pathlib import Path\nPath('a.md').write_text('toolkit setup 1')\nEOF",
 ])
 def test_writing_about_the_line_is_not_typing_it(command):
     assert _refused(command) == ""

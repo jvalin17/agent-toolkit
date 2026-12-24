@@ -34,7 +34,7 @@ from typing import Optional
 from auto_handoff import trigger_auto_handoff
 import pilot_door
 import secret_paths
-from project_files import project_home
+from project_files import here, project_home
 from path_protection import (
     check_gates_blocked,
     check_protected_paths,
@@ -408,7 +408,7 @@ def _record_seen_file(tool_name: str, file_path: str) -> None:
     try:
         import gate_integrity
 
-        gate_integrity.record_seen_file(Path.cwd(), file_path)
+        gate_integrity.record_seen_file(here(), file_path)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
         sys.stderr.write(f"session_monitor: could not record the edited file: {exc}\n")
 
@@ -418,7 +418,7 @@ def _write_pilot_assist_handoff(tool_name: str) -> None:
     if tool_name not in (*_FILE_EDIT_TOOLS, "Bash", "Skill"):
         return
     try:
-        pilot_door.write_handoff(Path.cwd())
+        pilot_door.write_handoff(here())
     except Exception as exc:  # noqa: BLE001 — a handoff that cannot be written must not block every tool call
         sys.stderr.write(f"session_monitor: could not write the pilot-assist handoff: {exc}\n")
 
@@ -427,7 +427,7 @@ def _record_work(tool_name: str, file_path: str, command: str) -> str:
     """During a pilot-assist run, add the edit or the test command to its record. Returns the text that
     sends the agent back to its step, or "". Bookkeeping: a failure is written to stderr and never blocks."""
     try:
-        return pilot_door.work_done(Path.cwd(), tool_name, file_path, command)
+        return pilot_door.work_done(here(), tool_name, file_path, command)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
         sys.stderr.write(f"session_monitor: could not write the pilot-assist record: {exc}\n")
     return ""
@@ -498,7 +498,7 @@ def handle_pre_tool_use(
     rules such as the stamp_skill block apply only where they belong.
     """
     state.tool_calls += 1
-    _record_run_baseline(Path.cwd())
+    _record_run_baseline(here())
 
     # Edit failure recovery: block everything except Read on the failed file
     if state.pending_failed_edit:
@@ -588,7 +588,7 @@ def _take_new_settings(state: SessionState) -> None:
     """Settings the user changed while the session is open. A limit counts at once; a protection can only go on."""
     from gate_hook import load_gate_config
 
-    config = load_gate_config(Path.cwd())
+    config = load_gate_config(here())
     for key in ("max_session_minutes", "compact_at_minutes"):
         value = config.get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
@@ -608,7 +608,7 @@ def main() -> int:
     if not event:
         return 0
 
-    state_file = Path(SESSION_DIR) / STATE_FILENAME
+    state_file = here() / SESSION_DIR / STATE_FILENAME
 
     agent, canonical = parse_hook_stdin(raw_input)
     hook_event = canonical.get("event") or event.get("hook_event_name", "")

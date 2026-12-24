@@ -174,12 +174,19 @@ def line_of(entry: dict) -> str:
     return f"{who} · {entry.get('change', '')} · {tests} · suite {entry.get('suite', '?')}"
 
 
+def _run_the_suite(project_dir: Path, config: dict) -> Tuple[bool, str]:
+    """The project's tests, once, as precommit runs them (the test check's shorter time does not count here)."""
+    from gate.attest import detect_and_run_tests
+
+    result = detect_and_run_tests(Path(project_dir), config)
+    return result.passed, result.detail
+
+
 def add_entry(
     project_dir: Path, change: str, requirement: str = "", stage: str = "", run_tests: Optional[Callable[[], Result]] = None,
 ) -> Tuple[bool, str]:
     """Build one entry, append it to the log and return (written, the line for the user or why not)."""
     from pilot_assist_decisions import _stage
-    from pilot_assist_test_check import _project_tests
 
     project_dir = Path(project_dir)
     change, requirement = _clean(change), _clean(requirement, 40)
@@ -207,7 +214,7 @@ def add_entry(
     covered: List[str] = []
     if not added and requirement:
         covered = requirements.find_tests(project_dir, [requirement]).get(requirement, [])
-    result = (run_tests or _project_tests(project_dir, _config(project_dir)))()
+    result = run_tests() if run_tests else _run_the_suite(project_dir, _config(project_dir))
     entry: Dict[str, object] = {
         "date": time.strftime("%Y-%m-%d", time.localtime()), "feature": feature, "run": run, "stage": stage,
         "requirement": requirement, "requirement_text": text, "change": change,

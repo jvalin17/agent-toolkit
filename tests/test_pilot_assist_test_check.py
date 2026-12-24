@@ -607,3 +607,75 @@ class TestWhatWasNotGuardedByATest:
             driver.wait()
 
         assert (shop / "shipping.py").read_text() == SHIPPING and not (shop / test_check.RESTORE_RELATIVE).exists()
+
+
+class TestTwoChecksInOneFolder:
+    """Found by the second review of 2026-12-24: a second session took the file the first had broken for the user's own."""
+
+    BROKEN = SHIPPING.replace(">=", "<")
+
+    @pytest.fixture
+    def another(self):
+        """A process that is alive and is not this one."""
+        import subprocess
+        import sys
+
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        yield process
+        process.kill()
+        process.wait()
+
+    def _being_checked_by(self, shop, pid, since=None):
+        note = shop / test_check.RESTORE_RELATIVE
+        test_check._write_note(note, "shipping.py", SHIPPING.encode(), self.BROKEN.encode())
+        kept = json.loads(note.read_text())
+        note.write_text(json.dumps({**kept, "pid": pid, "since": test_check._began(pid) if since is None else since}))
+        (shop / "shipping.py").write_text(self.BROKEN)
+        return note
+
+    def _never(self):
+        raise AssertionError("no test may run")
+
+    def test_the_second_waits_for_its_turn_and_touches_nothing(self, shop, another):
+        note = self._being_checked_by(shop, another.pid)
+
+        blocking, _notes = test_check.check(shop, {}, self._never, random.Random(1))
+
+        assert len(blocking) == 1 and blocking[0].startswith("test check busy")
+        assert note.is_file() and (shop / "shipping.py").read_text() == self.BROKEN
+
+    def test_it_also_waits_between_two_breaks_of_the_first(self, shop, another):
+        lock = shop / test_check.LOCK_RELATIVE
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(json.dumps({"pid": another.pid, "since": test_check._began(another.pid)}))
+
+        blocking, _notes = test_check.check(shop, {}, self._never, random.Random(1))
+
+        assert blocking and lock.is_file()
+
+    def test_a_number_that_now_belongs_to_another_program_holds_nothing_up(self, shop, another):
+        self._being_checked_by(shop, another.pid, since="Thu Jan  1 00:00:00 1970")
+
+        assert test_check.restore_leftover(shop) is True
+        assert (shop / "shipping.py").read_text() == SHIPPING
+
+    def test_the_turn_is_given_back_also_after_a_crash(self, shop):
+        def crash():
+            raise ValueError("boom")
+
+        with pytest.raises(ValueError):
+            test_check.check(shop, {}, crash, random.Random(1))
+
+        assert not (shop / test_check.LOCK_RELATIVE).exists()
+        assert (shop / "shipping.py").read_text() == SHIPPING
+        assert test_check.check(shop, {}, lambda: (False, "ran"), random.Random(1))[0] == []
+
+    def test_what_a_killed_check_left_does_not_hold_up_the_next(self, shop, another):
+        since = test_check._began(another.pid)
+        another.kill()
+        another.wait()
+        self._being_checked_by(shop, another.pid, since=since)
+        (shop / test_check.LOCK_RELATIVE).write_text(json.dumps({"pid": another.pid, "since": since}))
+
+        assert test_check.check(shop, {}, lambda: (False, "ran"), random.Random(1))[0] == []
+        assert (shop / "shipping.py").read_text() == SHIPPING

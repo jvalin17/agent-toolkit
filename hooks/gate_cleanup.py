@@ -161,9 +161,9 @@ def run_gate_cleanup(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    from project_files import project_home
+    from project_files import here
 
-    project_dir = project_home(Path.cwd())
+    project_dir = here()
     exit_code, output = run_gate_cleanup(stdin_input, project_dir)
     if output:
         print(output)

@@ -189,7 +189,9 @@ def _after_skill(project_dir: Path, skill: str, agent: str) -> Tuple[int, str]:
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_skill_passed(stdin_input, project_dir)
     if output:
         print(output)

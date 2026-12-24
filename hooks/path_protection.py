@@ -207,10 +207,16 @@ EXAM_USER_COMMAND = re.compile(
     r"\batk\b.*\bpilot-assist['\"]?\s+['\"]?stop\b", re.DOTALL
 )
 # The answer to the start questions is a line the user types (hooks/setup_in_chat.py): no command may type it.
-SETUP_ANSWER_REF = re.compile(
-    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|(?:import\s+|\bfrom\s+)setup_in_chat\b|setup_in_chat\.(?:answer|handle)"
-    r"|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S|(?:import\s+|\bfrom\s+)settings_in_chat\b", re.IGNORECASE
+USERS_LINE = re.compile(
+    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S", re.IGNORECASE
 )
+ANSWERS_BY_CODE = re.compile(r"(?:import\s+|\bfrom\s+)(?:setup|settings)_in_chat\b|(?:setup|settings)_in_chat\.(?:answer|handle)")
+READS_PROMPTS = re.compile(r"\b(?:route_to_skill|host_hook)\b")
+ONLY_MOVES_TEXT = frozenset({"tee", "mkdir", "touch", "cp", "mv", "rm", "export"})
+SCRIPT_IN_A_HEREDOC = re.compile(
+    r"(?:python3?|node)\s+(?:-\s*)?<<-?\s*(?P<quote>['\"]?)(?P<end>\w+)(?P=quote)[ \t]*\n(?P<code>.*)\n\s*(?P=end)\s*\Z", re.DOTALL
+)
+COULD_START_A_PROGRAM = re.compile(r"subprocess|\bos\.\w*(?:system|popen|exec|spawn)|\bpty\b|child_process|_in_chat\b|route_to_skill|host_hook|__import__|\beval\b|\bexec\b")
 # Programs whose input becomes a prompt: a heredoc handed to one is not mere data, it types the line.
 AGENT_PROGRAMS = frozenset({
     "claude", "claude-code", "codex", "gemini", "gemini-cli", "grok", "cursor", "cursor-agent", "windsurf", "opencode",
@@ -675,26 +681,57 @@ def _check_read_tool(file_path: str, state: SessionState) -> Optional[str]:
     return None
 
 
-def _starts_an_agent(command: str) -> bool:
-    """True when a word of the command is an agent's program, by its bare name or by its path."""
-    for segment in _segments(command):
-        for part in OPENS_INNER_COMMAND.split(segment):
-            words = _tokens(part) or part.split()
-            if any(word.strip("(){}\"'`").rsplit("/", 1)[-1] in AGENT_PROGRAMS for word in words):
-                return True
-    return False
+def _parts(command: str) -> list:
+    """Each command on the line, those inside `$(...)` and `<(...)` too."""
+    return [part for segment in _segments(command) for part in OPENS_INNER_COMMAND.split(segment)]
+
+
+def _cannot_pass_text_on(part: str) -> bool:
+    """True when the command reads, writes or records text and starts nothing with it (`git commit -m`, `echo`, `pytest -k`)."""
+    tokens = _tokens(part) or part.split()
+    tokens = [token.strip("(){}") for token in tokens if not ENV_ASSIGNMENT.match(token)]
+    tokens = [token for token in tokens if token]
+    if not tokens or tokens[0].rsplit("/", 1)[-1] in ONLY_MOVES_TEXT:
+        return True
+    if tokens[0].rsplit("/", 1)[-1] in AGENT_PROGRAMS:
+        return len(tokens) == 2 and tokens[1] in ("--version", "-v", "--help", "-h")
+    return _cannot_run_setup_cli(tokens)
+
+
+def _starts_an_agent(part: str) -> bool:
+    """True when the command starts an agent, by its bare name, by its path or through another program."""
+    if _cannot_pass_text_on(part):
+        return False
+    words = [word for token in _tokens(part) or part.split() for word in token.split()]
+    return any(word.strip("(){}\"'`").rsplit("/", 1)[-1] in AGENT_PROGRAMS for word in words)
+
+
+def _has_users_line(text: str) -> bool:
+    return bool(USERS_LINE.search(QUOTES.sub("", text.replace("\\", ""))))
 
 
 def _types_for_the_user(written: str, command: str) -> bool:
     """True when the command could type a line only the user may type.
 
     ``written`` is the whole command, ``command`` the same without heredoc
-    bodies that are data. A body counts when an agent is started on the same
-    command: it may be handed the text by a pipe, a file or a substitution.
+    bodies that are data. The line may be in the words of a command that could
+    pass it on, or anywhere when the same line starts an agent or a hook that
+    reads prompts: they may be handed it by a pipe, a file or a substitution.
     """
-    if SETUP_ANSWER_REF.search(command) and (_one_command(command) or [""])[0] != "git":
+    parts = _parts(command)
+    if any(ANSWERS_BY_CODE.search(part) and not _cannot_pass_text_on(part) for part in parts):
         return True
-    return bool(SETUP_ANSWER_REF.search(QUOTES.sub("", written.replace("\\", "")))) and _starts_an_agent(command)
+    if not _has_users_line(written):
+        return False
+    script = SCRIPT_IN_A_HEREDOC.match(command.strip())
+    if script:
+        return bool(COULD_START_A_PROGRAM.search(script.group("code")))
+    if any(_starts_an_agent(part) or (READS_PROMPTS.search(part) and not _cannot_pass_text_on(part)) for part in parts):
+        return True
+    whole = _one_command(command)
+    if whole and _cannot_pass_text_on(command):
+        return False  # one command, however many lines its quoted text has
+    return any(_has_users_line(part) and not _cannot_pass_text_on(part) for part in parts)
 
 
 def _check_bash(command: str, state: SessionState) -> Optional[str]:

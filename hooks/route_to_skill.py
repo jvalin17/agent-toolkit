@@ -542,7 +542,9 @@ def run_route_to_skill(
 def main() -> int:
     """Entry point — reads hook input from stdin."""
     stdin_input = sys.stdin.read()
-    project_dir = Path.cwd()
+    from project_files import here
+
+    project_dir = here()
     exit_code, output = run_route_to_skill(stdin_input, project_dir)
     if output:
         print(output)
