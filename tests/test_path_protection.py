@@ -881,6 +881,52 @@ class TestReadOnlyListThirdRound:
         assert check_protected_paths(_state(), "Bash", "", command) == (False, "")
 
 
+class TestBracketsThatAreNoGlobRange:
+    """`[patch.crates-io]` is a line of Cargo.toml, not a search pattern: `s-i` runs backwards, and
+    the standard library refuses such a range on some Python versions."""
+
+    @pytest.mark.parametrize("command", [
+        "cat >> Cargo.toml <<EOF\n[patch.crates-io]\nserde = { path = \"../serde\" }\nEOF",
+        "printf '%s\\n' [patch.crates-io] >> Cargo.toml",
+        "echo [patch.crates-io] >> Cargo.toml",
+        "grep -n [patch.crates-io] Cargo.toml",
+        "ls src/[z-a]bc/[patch.crates-io]",
+    ])
+    def test_a_backwards_range_in_brackets_is_judged_not_crashed_on(self, command):
+        blocked, _ = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is False, command
+
+    @pytest.mark.parametrize("pattern", ["setup_mode[s-i].py", "set-gate-mod[z-a].sh", "[patch.crates-io]"])
+    def test_glob_fits_treats_a_backwards_range_as_the_shell_does(self, pattern):
+        from path_protection import SETUP_CLI_PROGRAMS, _glob_fits
+
+        # bash: `case s in [s-i])` matches nothing, so such a word cannot name the setup command
+        assert not any(_glob_fits(program, pattern) for program in SETUP_CLI_PROGRAMS)
+
+    def test_glob_fits_still_honours_a_real_bracket(self):
+        from path_protection import _glob_fits
+
+        assert _glob_fits("setup_modes.py", "setup_mode[s].py") is True
+        assert _glob_fits("setup_modes.py", "setup_mode[a-z].py") is True
+        assert _glob_fits("setup_modes.py", "setup_mode[x].py") is False
+
+    @pytest.mark.parametrize("command", [
+        "python3 scripts/setup_mode[a-z].py --quick",
+        "python3 scripts/setup_mode[r-ts-i].py --quick",  # bash keeps r-t, so this is setup_modes.py
+    ])
+    def test_a_bracket_that_fits_still_cannot_run_the_setup_cli(self, command):
+        blocked, msg = check_protected_paths(_state(), "Bash", "", command)
+        assert blocked is True and "G-CONFIG-1" in msg, command
+
+    def test_a_backwards_range_beside_a_good_one_loses_only_itself(self):
+        from path_protection import _glob_fits, _without_backwards_ranges
+
+        assert _without_backwards_ranges("setup_mode[r-ts-i].py") == "setup_mode[r-t].py"
+        assert _without_backwards_ranges("x[!s-i]y") == "x?y"
+        assert _glob_fits("setup_modes.py", "setup_mode[r-ts-i].py") is True
+        assert _glob_fits("setup_modex.py", "setup_mode[r-ts-i].py") is False
+
+
 class TestOlderGateScriptsAreTheSetupCommandToo:
     """set-gate-mode.sh forwards to agent-toolkit-setup; setup-signed-gates.sh rewrites the gate settings."""
 

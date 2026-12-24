@@ -58,16 +58,27 @@ Four skills can unlock git operations. They share one pattern:
 | `/reviewer` | `.gates/reviewer-passed` | `findings.high == 0` |
 | `/assess` | `.gates/assess-passed` | `findings.fix_now == 0` |
 
-## Gate profiles
+## Which skills a commit and a push need
 
-`gates.json` → `profile` controls which skills are required at commit vs push:
+Two settings can answer this, and only one of them is in force at a time:
 
-| Profile | Commit | Push |
+- **`mode`** decides in the default (`legacy`) gate mode. This is what most projects use; the table is in [configuration.md](configuration.md).
+- **`profile`** decides in `signed` gate mode, when it is set. In legacy gate mode a `profile` has no effect, and `atk doctor` says so.
+
+| Mode (legacy gates) | Commit | Push |
 |---------|--------|------|
-| **minimal** (default) | precommit | — |
-| **standard** | precommit | evaluate |
-| **strict** | precommit + evaluate | reviewer |
-| **paranoid** | precommit + evaluate | reviewer + assess |
+| `minimal`, `tdd`, `planned` | — | — |
+| `guarded`, `default`, `standard` | precommit | — |
+| `safe` | precommit | reviewer |
+
+| Profile (signed gates only) | Commit | Push |
+|---------|--------|------|
+| **minimal** | precommit | — |
+| **standard** (when neither is set) | precommit | evaluate |
+| **strict** | precommit + evaluate | evaluate + reviewer |
+| **paranoid** | precommit + evaluate | evaluate + reviewer + assess |
+
+A signed project with a `mode` and no `profile` uses the mode's row.
 
 **Gate cleanup:** On commit, only `precommit-passed` is cleared. Push-scoped flags (`evaluate`, `reviewer`, `assess`) survive commit so you finalize once, commit, then push without re-running evaluate.
 
@@ -92,7 +103,7 @@ Details: [gate-unlock.md](../shared/gate-unlock.md)
 | Every tool use | `session_monitor.py` | Session limits, path protection, strict-mode drift |
 | After compact | `session_init.py` | Re-inject context |
 | Before Edit/Write | `tdd_enforce.py` | TDD reminder |
-| Before git commit/push | `gate_hook.py` | Enforce gate profile |
+| Before git commit/push | `gate_hook.py` | Block until the required skills have passed |
 | After commit/push | `gate_cleanup.py` | Clear scoped gate flags |
 
 Long tasks: `scripts/auto_continue.py` runs an outer loop — launch session → read `HANDOFF.md` → relaunch until `## COMPLETE`. See [architecture/auto-continuation.md](../architecture/auto-continuation.md).
@@ -115,7 +126,7 @@ All project settings live in **`gates.json`**. Presets via `agent-toolkit-setup`
 |--------|-------------|
 | **balanced** | Daily development |
 | **guarded** | Production — block + protect on |
-| **lockdown** | Strict mode + paranoid profile |
+| **lockdown** | `safe` mode: every check, and reviewer before a push |
 | **quick** | Local experiments only — disables structural protection |
 
 Rare but important options (warn escalation, env overrides, signed migration): [gate-unlock.md](../shared/gate-unlock.md#important-rare-options).

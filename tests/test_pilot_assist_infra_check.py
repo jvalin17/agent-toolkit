@@ -419,9 +419,9 @@ class TestMigrations:
 class TestTestRunnersOfOtherProjects:
     @pytest.mark.parametrize("marker, program, command", [
         ("go.mod", "go", ["go", "test", "./..."]),
-        ("Cargo.toml", "cargo", ["cargo", "test", "--quiet"]),
+        ("Cargo.toml", "cargo", ["cargo", "test"]),
         ("pom.xml", "mvn", ["mvn", "-q", "test"]),
-        ("build.gradle.kts", "gradle", ["gradle", "test", "--quiet"]),
+        ("build.gradle.kts", "gradle", ["gradle", "test"]),
         ("shop.csproj", "dotnet", ["dotnet", "test", "--nologo"]),
         ("Package.swift", "swift", ["swift", "test"]),
         ("mix.exs", "mix", ["mix", "test"]),
@@ -430,14 +430,15 @@ class TestTestRunnersOfOtherProjects:
         (tmp_path / marker).write_text("")
         monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name == program else None)
 
-        assert attest._other_test_command(tmp_path) == command
+        assert attest._test_command_for(tmp_path) == command
 
     def test_a_wrapper_script_in_the_project_is_preferred(self, tmp_path, monkeypatch):
         (tmp_path / "build.gradle").write_text("")
         (tmp_path / "gradlew").write_text("#!/bin/sh\n")
+        (tmp_path / "gradlew").chmod(0o755)
         monkeypatch.setattr("shutil.which", lambda name: None)
 
-        assert attest._other_test_command(tmp_path) == ["./gradlew", "test", "--quiet"]
+        assert attest._test_command_for(tmp_path) == ["./gradlew", "test"]
 
     def test_a_project_whose_program_is_not_installed_is_still_said_to_have_no_runner(self, tmp_path, monkeypatch):
         (tmp_path / "go.mod").write_text("module shop\n")
@@ -447,7 +448,7 @@ class TestTestRunnersOfOtherProjects:
         result = attest.detect_and_run_tests(tmp_path, {})
 
         assert result.passed is True
-        assert result.detail == "tests not run: go.mod is here and `go` is not installed. Install it or name a test_command in gates.json"
+        assert result.detail == "go is not installed — tests skipped; set test_command in gates.json to make them count"
 
     def test_a_folder_with_no_project_in_it_still_has_no_runner(self, tmp_path, monkeypatch):
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
@@ -557,19 +558,20 @@ class TestWhatABreakageMustNotGetPast:
 
     def test_the_wrapper_comes_before_the_program_and_every_runner_has_its_entry(self, tmp_path, monkeypatch):
         monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
-        for marker, wrapper, command in (("build.gradle", "gradlew", ["./gradlew", "test", "--quiet"]), ("pom.xml", "mvnw", ["./mvnw", "-q", "test"])):
+        for marker, wrapper, command in (("build.gradle", "gradlew", ["./gradlew", "test"]), ("pom.xml", "mvnw", ["./mvnw", "-q", "test"])):
             folder = tmp_path / wrapper
             folder.mkdir()
             (folder / marker).write_text("")
             (folder / wrapper).write_text("#!/bin/sh\n")
-            assert attest._other_test_command(folder) == command
+            (folder / wrapper).chmod(0o755)
+            assert attest._test_command_for(folder) == command
         for marker, command in ((".rspec", ["bundle", "exec", "rspec"]), ("shop.sln", ["dotnet", "test", "--nologo"]), ("shop.fsproj", ["dotnet", "test", "--nologo"])):
             folder = tmp_path / marker.replace(".", "_")
             folder.mkdir()
             (folder / marker).write_text("")
-            assert attest._other_test_command(folder) == command
+            assert attest._test_command_for(folder) == command
         php = tmp_path / "php"
         (php / "vendor" / "bin").mkdir(parents=True)
         (php / "phpunit.xml").write_text("")
         (php / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
-        assert attest._other_test_command(php) == ["vendor/bin/phpunit"]
+        assert attest._test_command_for(php) == ["vendor/bin/phpunit"]

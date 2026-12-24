@@ -277,7 +277,7 @@ class TestTestsThatDidNotRunAreNotTestsThatPassed:
 
     def test_the_test_check_blames_no_test_when_none_could_run(self, project, monkeypatch):
         _write(project, "price.go", "package price\n\nfunc Big(total int) bool {\n\treturn total >= 50\n}\n")
-        detail = "tests not run: go.mod is here and `go` is not installed. Install it or name a test_command in gates.json"
+        detail = "go is not installed — tests skipped; set test_command in gates.json to make them count"
 
         blocking, notes = test_check.check(project, {}, run_tests=lambda: (True, detail))
 
@@ -291,7 +291,7 @@ class TestTestsThatDidNotRunAreNotTestsThatPassed:
         (app / "package.json").write_text(json.dumps(package))
         (app / "phpunit.xml").write_text("<phpunit/>")
 
-        assert attest.detect_and_run_tests(app, {}).detail.startswith("tests not run: phpunit.xml is here and `vendor/bin/phpunit` is not installed")
+        assert attest.detect_and_run_tests(app, {}).detail.startswith("vendor/bin/phpunit is not installed — tests skipped")
 
     def test_output_that_is_not_utf8_does_not_crash_the_gate(self, tmp_path):
         result = attest.run_command([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'caf\\xe9 failed'); sys.exit(1)"], tmp_path)

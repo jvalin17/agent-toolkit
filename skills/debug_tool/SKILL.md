@@ -40,6 +40,8 @@ pytest tests/test_<module>.py::test_<bug_name> -x
 # FAILED — <error>
 ```
 
+Not a Python project: the same step with the language's own command (`cargo test name`, `go test -run TestName`, `./gradlew test --tests …`), listed in `shared/languages.md`.
+
 For visual bugs, write a Playwright spec that fails. For crashes, write a test that triggers it.
 
 **No test = no fix.** The test IS the bug report.

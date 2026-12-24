@@ -12,6 +12,7 @@ Public design documentation for Agent Toolkit — how skills, hooks, gates, and 
 | [**Other LLMs**](other-llms.md) | Cursor, GPT, Gemini, etc. | Hooks, project rules and what is enforced on each |
 | [**Skills reference**](skills.md) | All users | All 14 skills and gated skills |
 | [**Configuration**](configuration.md) | Project admins | `gates.json`, presets, signed mode |
+| [**Language support**](languages.md) | Rust, Go, Java, Kotlin, front-end, Databricks, SQL projects | What the hooks recognise in each language, and the limits |
 | [**Gate unlock**](../shared/gate-unlock.md) | Teams adopting gates | Legacy vs signed, rare options |
 
 ## Requirements (why we built it)

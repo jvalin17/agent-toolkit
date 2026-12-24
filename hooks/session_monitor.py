@@ -87,6 +87,7 @@ import re as _re_bash
 _SOURCE_EXTENSIONS = (
     r"\.py|\.ts|\.tsx|\.js|\.jsx|\.go|\.rs|\.java|\.kt|\.swift"
     r"|\.c|\.cpp|\.h|\.rb|\.php|\.cs|\.scala|\.ex|\.exs"
+    r"|\.kts|\.mjs|\.cjs|\.mts|\.cts|\.vue|\.svelte|\.astro|\.dart|\.sql|\.ipynb"
 )
 
 # Patterns that indicate a Bash command writes to a source file

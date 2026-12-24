@@ -153,6 +153,7 @@ def show_status(project_dir: Path) -> None:
         return
 
     print(f"\n=== Current Configuration ({project_dir / 'gates.json'}) ===\n")
+    print(f"  Gate mode: {config.get('mode', 'default')}\n")
     for group in GROUPS:
         print(f"  {group}")
         for one in (one for one in ALL_SETTINGS if one.group == group):

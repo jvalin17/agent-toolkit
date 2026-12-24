@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gate_hook import load_gate_config
 from hook_io import context_json as make_hook_response  # noqa: F401
+from languages import has_inline_tests, has_test_file, is_test_path, read_code, suggested_test_file
 from mode_resolver import resolve_mode_from_config
 from session_state import load_state, STATE_FILENAME, SESSION_DIR
 
@@ -88,6 +89,11 @@ def make_block_response(reason: str, agent: str = "claude-code") -> str:
 
 
 def find_test_file(file_path: Path, project_dir: Path) -> bool:
+    """A test file named after this source file, in the old places or where its language keeps tests."""
+    return _find_named_test_file(file_path, project_dir) or has_test_file(file_path, project_dir)
+
+
+def _find_named_test_file(file_path: Path, project_dir: Path) -> bool:
     basename = file_path.stem
     extension = file_path.suffix
     source_dir = file_path.parent
@@ -125,11 +131,42 @@ def is_skipped_file(file_path: Path, filename: str, project_dir: Optional[Path] 
         return True
     if TEST_DIR_PATTERNS.search(str(file_path)):
         return True
+    if is_test_path(_inside_project(file_path, project_dir or Path.cwd())):
+        return True
     if CONFIG_PATTERNS.search(filename):
         return True
     if in_exempt_root_dir(file_path, project_dir or Path.cwd()):
         return True
     return False
+
+
+def _inside_project(file_path: Path, project_dir: Path) -> str:
+    """The path from the project folder, with forward slashes; the bare name for a file outside it."""
+    root = os.path.realpath(str(project_dir))
+    real = os.path.realpath(os.path.join(root, str(file_path)))
+    try:
+        return Path(real).relative_to(root).as_posix()
+    except ValueError:
+        return file_path.name
+
+
+def _edit_text(canonical: dict) -> str:
+    """The text an Edit or Write is about to put in the file, whatever the host calls it."""
+    raw = canonical.get("raw") or {}
+    tool_input = raw.get("tool_input") or raw.get("toolInput") or {}
+    if not isinstance(tool_input, dict):
+        return ""
+    parts = [tool_input.get(key) for key in ("content", "new_string", "new_str", "newString")]
+    edits = tool_input.get("edits")
+    if isinstance(edits, list):
+        parts += [item.get("new_string") or item.get("newString") for item in edits if isinstance(item, dict)]
+    return "\n".join(part for part in parts if isinstance(part, str))
+
+
+def carries_its_own_tests(file_path: Path, canonical: dict) -> bool:
+    """Rust keeps unit tests in the file they test: the file as it is, or the edit, holds a test module."""
+    on_disk = read_code(file_path) if file_path.is_file() else None
+    return has_inline_tests(file_path, on_disk or "") or has_inline_tests(file_path, _edit_text(canonical))
 
 
 def recent_test_edit(project_dir: Path) -> bool:
@@ -167,9 +204,12 @@ def run_tdd_enforce(
     if recent_test_edit(project_dir):
         return 0, ""
 
+    if carries_its_own_tests(file_path, canonical):
+        return 0, ""
+
     message = (
         f"Write the test for {filename} first — source edits need a test file. What to do: create "
-        f"the test file (for example tests/test_{file_path.stem}{file_path.suffix}) with a failing "
+        f"the test file (for example {suggested_test_file(file_path)}) with a failing "
         "test for this change, then make this edit again."
     )
     return 0, make_block_response(message, agent=agent)

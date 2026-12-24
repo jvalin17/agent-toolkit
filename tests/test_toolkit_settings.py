@@ -247,7 +247,7 @@ class TestTheStartQuestions:
         told = dict(OPENING)
         reaches = re.compile(r"^(?!\s*#).*(?:\bgit\b[^#\n]*\b(?:pull|clone|fetch)\b|\bcurl\b|\bgh secret\b|httpx\.(?:get|post)|pip3? install)", re.MULTILINE)
         found = {path.name for folder in ("scripts", "roles", ".") for path in (ROOT / folder).glob("*.*") if path.suffix in (".py", ".sh") and reaches.search(path.read_text())}
-        by_hand = {"setup.sh", "setup-signed-gates.sh", "bootstrap.sh", "bootstrap-books.sh", "demo-modes.sh"}
+        by_hand = {"setup.sh", "setup-signed-gates.sh", "bootstrap.sh", "bootstrap-books.sh", "demo-modes.sh", "check-wheel.sh", "doctor.py"}
         assert found - by_hand == {"update.sh", "learn.py", "bootstrap-project-gates.sh"}
         assert all(name in told["What leaves this computer"] for name in ("AGENT_TOOLKIT_AUTO_PULL", "roles/learn.py", "signed gates"))
 

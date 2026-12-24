@@ -16,7 +16,7 @@ When you ask to build a feature, `/pilot-assist` chains:
 8. `/precommit` → plan compliance + finalize
 9. On failure → `/debug_tool` (hypothesis-driven)
 
-Roles inject foundational (SOLID, DDD, OWASP, …) and practical (95+ repos) knowledge.
+Roles inject foundational (SOLID, DDD, OWASP, …) and practical (85+ repos) knowledge.
 
 ## Pick a starting skill
 

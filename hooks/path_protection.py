@@ -285,6 +285,35 @@ DISGUISE_MESSAGE = (
 )
 
 
+ONE_BRACKET = re.compile(r"\[([^\]]+)\]")
+RANGE_IN_BRACKET = re.compile(r"(.)-(.)")
+
+
+def _without_backwards_ranges(pattern: str) -> str:
+    """`[r-ts-i]` keeps `r-t` and loses `s-i`, as the shell and newer Pythons read it."""
+    def rewrite(bracket):
+        body = bracket.group(1)
+        negated = body[:1] in "!^"
+        kept = RANGE_IN_BRACKET.sub(lambda r: "" if r.group(1) > r.group(2) else r.group(0), body[negated:])
+        if not kept:
+            return "?" if negated else "[\x00]"  # nothing left to match: no name holds a NUL
+        return "[" + ("!" if negated else "") + kept + "]"
+    return ONE_BRACKET.sub(rewrite, pattern)
+
+
+def _glob_fits(name: str, pattern: str) -> bool:
+    """``fnmatchcase`` that cannot fail. Older Pythons refuse a backwards range such as `[s-i]`; it is
+    then dropped, and if the pattern is still refused every bracket counts as any one character."""
+    try:
+        return fnmatchcase(name, pattern)
+    except re.error:
+        pass
+    try:
+        return fnmatchcase(name, _without_backwards_ranges(pattern))
+    except re.error:
+        return fnmatchcase(name, BRACKET_GLOB.sub("?", pattern))
+
+
 def _is_setup_cli(token: str) -> bool:
     name = token.rsplit("/", 1)[-1]
     if not any(char in name for char in GLOB_CHARACTERS):
@@ -293,7 +322,7 @@ def _is_setup_cli(token: str) -> bool:
     spelled_out = re.sub(r"[*?\[\]!^]", "", name)
     if len(name) > MAX_SETUP_GLOB_LENGTH or len(spelled_out) < MIN_SETUP_GLOB_LETTERS or name.count("[") > 2:
         return False
-    return any(fnmatchcase(program, name) for program in SETUP_CLI_PROGRAMS)
+    return any(_glob_fits(program, name) for program in SETUP_CLI_PROGRAMS)
 
 
 def _setup_cli_arguments(tokens: list) -> Optional[list]:
@@ -515,7 +544,7 @@ def _without_braces(word: str) -> list:
     return done + words
 
 
-def _glob_fits(word: str, target: str, letters: int) -> bool:
+def _path_end_fits(word: str, target: str, letters: int) -> bool:
     """True when the end of the word, as many folders deep as the target, could be the target."""
     wanted = target.split("/")
     parts = [part for part in word.split("/") if part not in ("", ".")]
@@ -529,7 +558,7 @@ def _glob_fits(word: str, target: str, letters: int) -> bool:
         for part, name in zip(parts[start:start + len(wanted)], wanted):
             part = re.sub(r"\*+", "*", part)
             # The shell's `*` does not stand for the dot a hidden name starts with.
-            if len(part) > MAX_NAME_LENGTH or (name[0] == "." and part[0] != ".") or not fnmatchcase(name, part):
+            if len(part) > MAX_NAME_LENGTH or (name[0] == "." and part[0] != ".") or not _glob_fits(name, part):
                 break
             stem = part.rsplit(".", 1)[0] if part.endswith((".json", ".toml")) and part.rsplit(".", 1)[0] else part
             spelled += len(re.sub(r"\[[^\]]*\]|[^a-z]", "", stem))
@@ -548,7 +577,7 @@ def _rule_named_by_glob(command: str, state: SessionState) -> Optional[str]:
     for word in dict.fromkeys(one for word in words[:MAX_GLOB_WORDS] for one in _without_braces(word)):
         for rule, letters, target in GLOB_TARGETS:
             enabled = state.gate_protect if rule == "G-CONFIG-1" else _rule_enabled(rule, state)
-            if enabled and _glob_fits(word, target, letters):
+            if enabled and _path_end_fits(word, target, letters):
                 return rule
     return None
 
