@@ -104,7 +104,7 @@ def run_command(cmd: list[str], cwd: Path, timeout: int = 600) -> CheckResult:
         ok = proc.returncode == 0
         detail = (proc.stderr or proc.stdout or "").strip()[:500]
         return CheckResult(name=" ".join(cmd), passed=ok, detail=detail)
-    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+    except (subprocess.TimeoutExpired, OSError) as exc:  # not found, not executable, not a program
         return CheckResult(name=" ".join(cmd), passed=False, detail=str(exc))
 
 
@@ -129,12 +129,32 @@ def detect_and_run_tests(cwd: Path, config: dict) -> CheckResult:
     if (cwd / "pytest.ini").exists() or (cwd / "pyproject.toml").exists() or list(cwd.glob("**/test_*.py")):
         if (cwd / "pyproject.toml").exists() or (cwd / "requirements.txt").exists():
             return run_command([sys.executable, "-m", "pytest", "-q"], cwd)
-    if (cwd / "package.json").exists():
+    has_package = (cwd / "package.json").exists()
+    if has_package and _has_npm_test_script(cwd):
         return run_command(["npm", "test", "--if-present"], cwd)
+    # A package.json with no test script (a build step beside a PHP, Ruby or Go project) must not hide the project's tests.
     other = _other_test_command(cwd)
     if other:
         return run_command(other, cwd)
+    if has_package:
+        return run_command(["npm", "test", "--if-present"], cwd)
+    missing = _missing_test_program(cwd)
+    if missing:
+        marker, program = missing
+        return CheckResult(
+            name="tests", passed=True,
+            detail=f"tests not run: {marker} is here and `{program}` is not installed. Install it or name a test_command in gates.json",
+        )
     return CheckResult(name="tests", passed=True, detail="no test runner detected — skipped")
+
+
+def _has_npm_test_script(cwd: Path) -> bool:
+    """True when package.json names a test script, and when it cannot be read (npm is then asked, as before)."""
+    try:
+        scripts = json.loads((cwd / "package.json").read_text(encoding="utf-8")).get("scripts")
+        return isinstance(scripts, dict) and bool(str(scripts.get("test") or "").strip())
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 # The usual test command of other kinds of project: (a file that marks the project, the command).
@@ -152,6 +172,23 @@ OTHER_TEST_RUNNERS = (
     ((".rspec",), ["bundle", "exec", "rspec"]),
     (("phpunit.xml", "phpunit.xml.dist"), ["vendor/bin/phpunit"]),
 )
+
+
+def _marker_of(cwd: Path, markers: tuple) -> str:
+    for marker in markers:
+        found = sorted(cwd.glob(marker)) if "*" in marker else ([cwd / marker] if (cwd / marker).exists() else [])
+        if found:
+            return found[0].name
+    return ""
+
+
+def _missing_test_program(cwd: Path) -> tuple[str, str] | None:
+    """(the file that marks the project, the program its tests need) when that program is not installed."""
+    for markers, command in OTHER_TEST_RUNNERS:
+        marker = _marker_of(cwd, markers)
+        if marker:
+            return marker, command[0]
+    return None
 
 
 def _other_test_command(cwd: Path) -> list[str] | None:

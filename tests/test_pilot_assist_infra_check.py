@@ -446,7 +446,53 @@ class TestTestRunnersOfOtherProjects:
 
         result = attest.detect_and_run_tests(tmp_path, {})
 
-        assert result.passed is True and result.detail == "no test runner detected — skipped"
+        assert result.passed is True
+        assert result.detail == "tests not run: go.mod is here and `go` is not installed. Install it or name a test_command in gates.json"
+
+    def test_a_folder_with_no_project_in_it_still_has_no_runner(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+
+        assert attest.detect_and_run_tests(tmp_path, {}).detail == "no test runner detected — skipped"
+
+    @pytest.mark.parametrize("marker, program, command", [
+        ("phpunit.xml", "vendor/bin/phpunit", ["vendor/bin/phpunit"]),
+        (".rspec", "bundle", ["bundle", "exec", "rspec"]),
+        ("go.mod", "go", ["go", "test", "./..."]),
+    ])
+    def test_a_package_json_with_no_test_script_does_not_hide_the_projects_real_tests(self, tmp_path, monkeypatch, marker, program, command):
+        (tmp_path / "package.json").write_text(json.dumps({"scripts": {"build": "vite build"}}))
+        (tmp_path / marker).write_text("")
+        if "/" in program:
+            (tmp_path / program).parent.mkdir(parents=True)
+            (tmp_path / program).write_text("#!/bin/sh\nexit 1\n")
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name == program else None)
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        ran = []
+        monkeypatch.setattr(attest, "run_command", lambda cmd, cwd, timeout=600: ran.append(cmd) or attest.CheckResult("tests", False, "1 failed"))
+
+        result = attest.detect_and_run_tests(tmp_path, {})
+
+        assert ran == [command] and result.passed is False
+
+    @pytest.mark.parametrize("package", ['{"scripts": {"test": "vitest run"}}', '{"scripts": {"build": "vite build"}}', "{not json"])
+    def test_a_javascript_project_gets_the_command_it_always_got(self, tmp_path, monkeypatch, package):
+        (tmp_path / "package.json").write_text(package)
+        monkeypatch.setattr("shutil.which", lambda name: None)
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        ran = []
+        monkeypatch.setattr(attest, "run_command", lambda cmd, cwd, timeout=600: ran.append(cmd) or attest.CheckResult("tests", True))
+
+        attest.detect_and_run_tests(tmp_path, {})
+
+        assert ran == [["npm", "test", "--if-present"]]
+
+    def test_a_wrapper_script_that_may_not_be_run_fails_the_check_and_does_not_crash_the_gate(self, tmp_path):
+        (tmp_path / "gradlew").write_text("#!/bin/sh\nexit 0\n")
+        (tmp_path / "gradlew").chmod(0o644)
+
+        result = attest.run_command(["./gradlew", "test", "--quiet"], tmp_path)
+
+        assert result.passed is False and "Permission denied" in result.detail
 
     def test_the_tests_of_a_go_project_are_really_run(self, tmp_path, monkeypatch):
         (tmp_path / "go.mod").write_text("module shop\n")
