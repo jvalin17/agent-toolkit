@@ -6,6 +6,7 @@ both the Claude hook and the CLI gate) and the skill stub + catalog entries. Hos
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -429,7 +430,10 @@ class TestOnePipelineAutoModeIsGone:
         import json as _json
 
         assert not (ROOT / "shared" / "orchestrator.md").exists()
-        for name in ("gates.json", "hooks/gates.json", "templates/gates.json"):
+        # The committed file: on a pull request CI puts the base branch's gates.json over the one in the folder.
+        committed = subprocess.run(["git", "show", "HEAD:gates.json"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        assert "auto" not in _json.loads(committed)
+        for name in ("hooks/gates.json", "templates/gates.json"):
             assert "auto" not in _json.loads((ROOT / name).read_text())
         for path in list((ROOT / "skills").rglob("*.md")) + list((ROOT / "shared").glob("*.md")) + list((ROOT / "docs").glob("*.md")) + [ROOT / "README.md"]:
             text = path.read_text(encoding="utf-8")
