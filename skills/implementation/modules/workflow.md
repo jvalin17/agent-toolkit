@@ -157,15 +157,15 @@ reviewers = recommend_reviewers(build_role="frontend", slab_name="auth-screen", 
    "new_public_interface": false, "depends_on": []}
 ], "created_at": "<ISO date>"}
 ```
-Precommit reads this file and blocks if any planned skill was skipped. In a `/pilot-assist` run write `"skills": ["precommit"]`: `reviewer` and `evaluate` belong to the push stage there and have not run at the first precommit.
+Precommit reads this file and blocks if any planned skill was skipped.
 
-`requirements` (per slab, needed in a `/pilot-assist` run with a requirement list): the IDs of the requirements this slab builds. There a script matches the plan with the list: every requirement needs a slab, every slab names at least one requirement, and only IDs on the list count. A gap blocks precommit and `/reviewer`.
+`requirements` (optional per slab): the IDs of the requirements this slab builds.
 
-`files`, `new_public_interface`, `depends_on` (optional per slab; used in a `/pilot-assist` run): the exact files the slab changes, whether it adds anything other code can call, and the slabs that must be built first. A script (`atk.py pilot-assist slabs plan`) uses them to decide which slabs a cheap agent may build side by side; a slab without them is built by the main implementer.
+`files`, `new_public_interface`, `depends_on` (optional per slab): the exact files the slab changes, whether it adds anything other code can call, and the slabs that must be built first.
 
 `seams` (optional per slab): the public boundaries this slab's tests observe behaviour through, agreed with the user before any test is written. Prefer existing seams, as few as possible, the highest you can reach. The TDD module writes tests only there; `/reviewer` and `/precommit` flag tests at unagreed seams.
 
-**0d. User confirms:** Wait for user to approve the plan or adjust it. Do NOT proceed until confirmed. In a `/pilot-assist` run this is the last question: after it, steps 0, 7, 9 and 10 of each slab do not stop.
+**0d. User confirms:** Wait for user to approve the plan or adjust it. Do NOT proceed until confirmed.
 
 If session context contains an "ORCHESTRATION PLAN" from the orchestrator, use it to populate the execution plan — it already has roles, skills, and model tiers per step.
 
@@ -177,7 +177,7 @@ Derive from architecture + requirements priorities. Dependencies first, must bef
 
 ## Per-Slab Cycle — ONE FEATURE AT A TIME
 
-**Do not start the next slab until the current one is committed, reviewed, and confirmed working.** (In a `/pilot-assist` run: until its tests pass. That run makes one commit, after the last slab.) This is the most important rule in implementation. Rushing through multiple features produces coupled, untested, unreviewable code.
+**Do not start the next slab until the current one is committed, reviewed, and confirmed working.** This is the most important rule in implementation. Rushing through multiple features produces coupled, untested, unreviewable code.
 
 ```
 0. MOCK OUTPUT — if this slab generates/processes/displays data:
@@ -208,8 +208,6 @@ Derive from architecture + requirements priorities. Dependencies first, must bef
 9. COMMIT — only after /precommit passes AND user says go
 10. STOP — wait for user before next slab
 ```
-
-In a `/pilot-assist` run do not wait at steps 0, 7, 9 and 10: show the mock and the output, judge them yourself, and go on. Ask for sample data with the questions at the start; without any, use made-up data and say so.
 
 **Session limits:** /verify checks these automatically in Step 1. If the slab exceeds thresholds (300 lines, 20 exchanges, 2 failed fixes, 500-line files), it pauses before problems compound.
 

@@ -73,7 +73,7 @@ class TestTheOffer:
         assert "NOT SET UP YET" not in self._start(shop, monkeypatch, capsys, source=source)
 
     def test_nobody_there_a_signed_project_or_no_project_is_not_asked(self, shop, monkeypatch, tmp_path_factory):
-        from pilot_assist_state import UNATTENDED_ENV
+        from project_files import UNATTENDED_ENV
 
         assert setup_in_chat.offer(tmp_path_factory.mktemp("no_project")) == ""
         monkeypatch.setenv(UNATTENDED_ENV, "1")

@@ -38,8 +38,8 @@ The aim: a busy person understands it in one read.
 This guides wording only. No hook checks it: a script cannot judge whether a
 reply reads well. A project's own writing rules come first (G14).
 
-Where a skill gives a fixed template for a message (the pause message in
-`/pilot-assist`), keep every field of the template. These rules decide
+Where a skill gives a fixed template for a message (a pause message, a
+report), keep every field of the template. These rules decide
 the wording inside it, and the shape above is for messages with no template.
 
 ## Credit

@@ -51,13 +51,9 @@ def write_auto_handoff(
     While a /pilot-assist run is going the run's own handoff is kept: it says which step comes next.
     """
     try:
-        import pilot_assist_handoff
-        from pilot_assist_state import run_is_going
+        import pilot_door
 
-        project_dir = Path(handoff_path).resolve().parent
-        if run_is_going(project_dir) and pilot_assist_handoff.update(
-            project_dir, stop_reason, new_session=not stop_reason.startswith("[BREADCRUMB]"),
-        ) == Path(pilot_assist_handoff.NAME):
+        if pilot_door.session_handoff(Path(handoff_path).resolve().parent, stop_reason):
             return
     except Exception as exc:  # noqa: BLE001 — then the plain handoff is written
         sys.stderr.write(f"auto_handoff: could not write the pilot-assist handoff: {exc}\n")

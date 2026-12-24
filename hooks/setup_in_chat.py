@@ -54,7 +54,7 @@ def _offers(project_dir: Path) -> int:
 
 
 def _note_offers(project_dir: Path, count: int) -> None:
-    from pilot_assist_record import keep_out_of_git
+    from project_files import keep_out_of_git
 
     try:
         path = project_dir / OFFERS_RELATIVE
@@ -68,7 +68,7 @@ def _note_offers(project_dir: Path, count: int) -> None:
 def offer(project_dir: Path) -> str:
     """What to tell the agent at a session's start, "" when there is nothing to ask."""
     from gate_hook import load_gate_config
-    from pilot_assist_state import nobody_is_there
+    from project_files import nobody_is_there
 
     project_dir = Path(project_dir)
     config = load_gate_config(project_dir)

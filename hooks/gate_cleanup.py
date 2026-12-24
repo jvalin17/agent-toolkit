@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pilot_door  # noqa: E402
 
 COMMIT_GATE_FLAGS = frozenset({"precommit-passed"})
 PUSH_GATE_FLAGS = frozenset(
@@ -92,36 +93,6 @@ def _clear_signed_gate_files(project_dir: Path) -> None:
             token_file.unlink()
 
 
-def _record_commit(project_dir: Path) -> None:
-    """Add the commit just made to the pilot-assist work record."""
-    import subprocess
-
-    import pilot_assist_record as work_record
-
-    try:
-        done = subprocess.run(
-            ["git", "log", "-1", "--format=%H%x09%s"], cwd=project_dir,
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return
-    commit, _tab, subject = done.stdout.strip().partition("\t")
-    if done.returncode == 0 and commit:
-        work_record.record_commit(project_dir, commit, subject)
-
-
-def _close_work_record(project_dir: Path) -> None:
-    import pilot_assist_record as work_record
-    from pilot_assist_state import is_active
-
-    # While the agent's plan still has steps to do, the same run carries on after the commit. It ends when the
-    # plan is marked complete with nothing edited since (pilot_assist_record._is_finished).
-    if is_active(project_dir):
-        work_record.record(project_dir, "gated_clean")
-    else:
-        work_record.close_run(project_dir, "a commit went through the gate with nothing found")
-
-
 def _note_gated_commit(project_dir: Path) -> None:
     """During a pilot-assist run: record that this commit came through the gate.
 
@@ -140,14 +111,14 @@ def _note_gated_commit(project_dir: Path) -> None:
 
         made_commits = gate_integrity.record_gate_pass(project_dir)
         if made_commits:
-            _record_commit(project_dir)
+            pilot_door.commit_made(project_dir)
         clean = True
         if gate_integrity.run_is_active(project_dir):
             clean = not detect(project_dir)
             if made_commits and clean:
                 gate_integrity.close_baseline(project_dir)
         if made_commits and clean:
-            _close_work_record(project_dir)
+            pilot_door.commit_was_clean(project_dir)
     except Exception as exc:  # noqa: BLE001 — bookkeeping must not break the cleanup hook
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")
 

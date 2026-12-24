@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_code_check as code_check  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 import pilot_assist_record as work_record  # noqa: E402
@@ -262,7 +262,7 @@ class TestAtPrecommit:
         (shop / "orders" / "rules.py").write_text("discount = eval(rule_text)\n")
         work_record.handle_prompt(shop, "/pilot-assist learning=off")
 
-        blocking, notes = fc._pilot_assist_reasons(shop, True, True)
+        blocking, notes = pilot_door.precommit_reasons(shop, True, True)
 
         assert [reason.split(":")[0] for reason in blocking] == ["code check"]
         assert not [note for note in notes if note.startswith("EXAM")] or "not written or run" in " ".join(notes)

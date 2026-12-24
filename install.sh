@@ -663,7 +663,12 @@ fi
 
 # --- Project gates bootstrap (auto — same install, no extra step) ---
 if command -v python3 &> /dev/null; then
-    "$SCRIPT_DIR/scripts/bootstrap-project-gates.sh" "$SCRIPT_DIR"
+    if [ "$SYNC_ONLY" = "1" ]; then
+        # An automatic sync asks nobody, so it only refreshes projects that were set up.
+        "$SCRIPT_DIR/scripts/bootstrap-project-gates.sh" "$SCRIPT_DIR" "" --only-if-set-up
+    else
+        "$SCRIPT_DIR/scripts/bootstrap-project-gates.sh" "$SCRIPT_DIR"
+    fi
 else
     echo ""
     echo "  [skip] project gates bootstrap (python3 required)"

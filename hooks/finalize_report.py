@@ -35,6 +35,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import finalize_checks as checks  # noqa: E402
+import pilot_door  # noqa: E402
 from finalize_checks import (  # noqa: E402,F401 — re-exported for tests
     CheckResult,
     DEPTH_CHECK_MODES,
@@ -198,11 +199,7 @@ def finalize_reviewer(project_dir: Path, findings_path: Path) -> int:
     reasons.extend(checks._check_review_depth(
         checks._get_session_action_audit(), current_mode.name, reviewer_stamp=not stamp_issues,
     ))
-    # In a pilot-assist run the scripted review (requirements, plan and tests matched by code) must be green.
-    from pilot_assist_review import checked_at_reviewer
-    reasons.extend(checked_at_reviewer(project_dir))
-    from pilot_assist_roles import reviewer_gaps
-    reasons.extend(reviewer_gaps(project_dir))
+    reasons.extend(pilot_door.reviewer_reasons(project_dir))
     passed = passed and not stamp_issues and len(reasons) == 0
 
     report_id = uuid.uuid4().hex[:8]

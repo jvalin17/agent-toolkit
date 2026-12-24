@@ -418,7 +418,8 @@ class TestStubDescribesTheRecordAndTheRequirementList:
     @pytest.mark.parametrize("skill", ["requirements", "implementation"])
     def test_the_skills_that_write_requirements_and_tests_know_about_the_ids(self, skill):
         text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-        assert "REQ-1" in text and "/pilot-assist" in text
+        page = (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text(encoding="utf-8")
+        assert "REQ-1" in text and f"| `{skill}` |" in page
 
 
 class TestOnePipelineAutoModeIsGone:

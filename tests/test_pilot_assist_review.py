@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import atk  # noqa: E402
 import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_review as scripted  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 from pilot_assist_record import close_run, read_record, record_skill, record_suite, start_run  # noqa: E402
@@ -227,7 +228,7 @@ class TestWhereItRuns:
         monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         _write_plan(project, _slab("full refund", "REQ-1"))
 
-        blocking, _notes = fc._pilot_assist_reasons(project, True, True)
+        blocking, _notes = pilot_door.precommit_reasons(project, True, True)
 
         assert [reason for reason in blocking if reason.startswith("plan gap")] == [
             "plan gap: 1 of 2 requirements are built by no slab of the plan — REQ-2 (A refund cannot be larger than what was paid)"
@@ -286,10 +287,9 @@ class TestTheSkillsSayIt:
         assert '"requirements": ["REQ-1", "REQ-2"]' in (ROOT / "skills" / "implementation" / "modules" / "workflow.md").read_text()
 
     def test_the_reviewer_spawns_role_agents_only_after_the_script_is_green(self):
-        text = (ROOT / "skills" / "reviewer" / "SKILL.md").read_text()
+        text = (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text()
 
-        assert "atk.py pilot-assist review" in text and "spawn no role agent until it reports no gap" in text
-        assert "Outside a pilot-assist run nothing changes" in text
+        assert "atk.py pilot-assist review" in text and "Spawn none until it reports no gap" in text
 
     def test_pilot_assist_explains_the_review_and_its_switch(self):
         text = (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()

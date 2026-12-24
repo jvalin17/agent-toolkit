@@ -31,6 +31,7 @@ from compliance import (  # noqa: E402
 )
 from finalize_render import compose_precommit_markdown  # noqa: E402
 from finalize_schema import read_findings, validate_precommit_findings  # noqa: E402
+import pilot_door  # noqa: E402
 from gate_hook import load_gate_config  # noqa: E402
 from languages import is_test_path  # noqa: E402
 
@@ -409,9 +410,7 @@ def _write_precommit_report(
 def _start_clean(project_dir: Path) -> list[str]:
     """Before anything is judged: the last pass is taken away, and a file a killed test check left broken is put back."""
     (project_dir / ".gates" / "precommit-passed").unlink(missing_ok=True)
-    from pilot_assist_test_check import RESTORED_NOTE, restore_leftover
-
-    return [RESTORED_NOTE] if restore_leftover(project_dir) else []
+    return pilot_door.put_back_leftovers(project_dir)
 
 
 def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
@@ -451,7 +450,7 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
     ready = ready and not plan_reasons
     reasons.extend(plan_reasons + put_back)
     integrity_reasons, repaired = _gate_integrity_reasons(project_dir)
-    untested_requirements, compared = checks._pilot_assist_reasons(project_dir, test.passed, ready and not integrity_reasons)
+    untested_requirements, compared = pilot_door.precommit_reasons(project_dir, test.passed, ready and not integrity_reasons)
     ready = ready and not integrity_reasons and not untested_requirements
     reasons.extend(integrity_reasons + repaired + untested_requirements + compared)
 

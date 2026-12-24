@@ -39,10 +39,9 @@ def plans_were_accepted(project_dir: Path) -> bool:
 def _skills_of_the_run(project_dir: Path) -> list[str]:
     """Skills the hooks recorded in the pilot-assist run that is going: also those of its earlier sessions."""
     try:
-        import pilot_assist_record as work_record
-        from pilot_assist_state import run_is_going
+        import pilot_door
 
-        return list(work_record.summary(project_dir).get("skills_run", [])) if run_is_going(project_dir) else []
+        return pilot_door.skills_of_the_run(project_dir)
     except Exception as exc:  # noqa: BLE001 — without the record only this session's skills count, the stricter reading
         sys.stderr.write(f"finalize_report: the run's record could not be read: {exc}\n")
         return []

@@ -1,11 +1,16 @@
 #!/bin/bash
 # bootstrap-project-gates.sh — Gate layout for the current git project (legacy default).
 # Called automatically from install.sh. Idempotent. No GitHub secret required.
+#
+#   bootstrap-project-gates.sh [toolkit] [project] [--only-if-set-up]
+#
+# --only-if-set-up: a project that does not use the toolkit yet is left as it is.
 
 set -e
 
 TOOLKIT_DIR="${1:-}"
 PROJECT_ROOT="${2:-}"
+ONLY_IF_SET_UP="${3:-}"
 
 if [ -z "$TOOLKIT_DIR" ]; then
   TOOLKIT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,6 +26,14 @@ if [ -z "$PROJECT_ROOT" ]; then
 fi
 
 PROJECT_ROOT="$(cd "$PROJECT_ROOT" && pwd)"
+
+# The same signs as gate_hook._toolkit_project_marker, plus gates.json itself.
+if [ "$ONLY_IF_SET_UP" = "--only-if-set-up" ] && [ ! -f "$PROJECT_ROOT/gates.json" ] && [ ! -d "$PROJECT_ROOT/.agent-toolkit" ] \
+    && ! git -C "$PROJECT_ROOT" cat-file -e HEAD:gates.json 2>/dev/null; then
+  echo "  [skip] project gates — this project is not set up; type \`toolkit setup\` in the chat, or run agent-toolkit-setup"
+  exit 0
+fi
+
 TOOLKIT_VERSION="$(git -C "$TOOLKIT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 
 echo ""

@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_app_check as app_check  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 from pilot_assist_record import close_run, handle_prompt, start_run  # noqa: E402
@@ -312,7 +312,7 @@ class TestInsidePrecommit:
     def test_it_is_part_of_precommit_and_a_crash_never_reads_as_passed(self, project, monkeypatch):
         handle_prompt(project, "/pilot-assist learning=off")
 
-        blocking, _notes = fc._pilot_assist_reasons(project, True, True)
+        blocking, _notes = pilot_door.precommit_reasons(project, True, True)
         assert any(reason.startswith("app check missing") for reason in blocking)
 
         monkeypatch.setattr(app_check, "precommit_reasons", lambda *_: 1 / 0)

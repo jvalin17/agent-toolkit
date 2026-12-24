@@ -30,6 +30,7 @@ from typing import List, Optional, Tuple
 # Ensure sibling modules are importable regardless of CWD
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import pilot_door  # noqa: E402
 from gate_hook import get_config_value, load_gate_config
 
 # Intent patterns — order matters (first match wins).
@@ -220,19 +221,6 @@ SKILL_CONTEXTS = {
 
 # Code-changing intents get a one-line pointer to /pilot-assist, which runs every
 # required toolkit skill in order so nothing is skipped and nothing is redone.
-PILOT_ASSIST_INTENTS = frozenset({"build", "debug_tool", "quick_fix", "refactor"})
-PILOT_ASSIST_HINT = (
-    "PILOT-ASSIST: `/pilot-assist <task>` runs the whole toolkit pipeline for this "
-    "(plan → TDD → verify → precommit → commit, push behind a fresh precommit) "
-    "and keeps you in it. Prefer it over driving the skills by hand."
-)
-
-PILOT_ASSIST_OFF = (
-    "PILOT-ASSIST IS OFF: it is switched off for this project, by the user (`\"pilot_assist\": false` in gates.json), so no run "
-    "was started. Do not follow the pilot-assist skill. What to do: say so in one line, offer to do the task step by step "
-    "with the other skills, and say that `agent-toolkit-setup` switches it on again."
-)
-
 # All known role names (must match directory names under roles/)
 KNOWN_ROLES = [
     "frontend", "backend", "dba", "security", "qa", "architect",
@@ -455,43 +443,6 @@ def _get_role_advisory(project_dir: Path, config: dict) -> str:
         return ""
 
 
-def _start_pilot_assist_run(prompt: str, project_dir: Path) -> None:
-    """Open the work record when the user's prompt invokes /pilot-assist. Bookkeeping: never blocks."""
-    try:
-        from pilot_assist_record import handle_prompt, invoked_task
-
-        handle_prompt(project_dir, prompt)
-        if invoked_task(prompt) is not None:
-            import pilot_assist_handoff
-
-            pilot_assist_handoff.update(project_dir)
-    except Exception as exc:  # noqa: BLE001 — a recording failure must not stop the prompt
-        sys.stderr.write(f"route_to_skill: could not start the pilot-assist record: {exc}\n")
-
-
-def _about_the_run(prompt: str, project_dir: Path) -> str:
-    """For `/pilot-assist`: where the run stands when the command came alone, and that nobody is there when so."""
-    try:
-        from pilot_assist_record import STOP_WORDS, invoked_task, is_switched_off, run_is_open
-        from pilot_assist_state import (
-            ACTIVE_STATUSES, NOBODY_THERE, checked_state, nobody_is_there, resume_context, sends_agent_back, where_it_was,
-        )
-
-        task = invoked_task(prompt)
-        if task is None:
-            return ""
-        if is_switched_off(project_dir) and not run_is_open(project_dir):
-            return "" if task.lower() in STOP_WORDS else PILOT_ASSIST_OFF
-        told = [NOBODY_THERE] if nobody_is_there() else []
-        state = checked_state(project_dir) if not task else None
-        if state and state.get("status") in ACTIVE_STATUSES:
-            told.insert(0, resume_context(state, strict=sends_agent_back(project_dir)) + "\n" + where_it_was(state))
-        return "\n\n".join(told)
-    except Exception as exc:  # noqa: BLE001 — a hint must not stop the prompt
-        sys.stderr.write(f"route_to_skill: could not read the pilot-assist plan: {exc}\n")
-        return ""
-
-
 def run_route_to_skill(
     stdin_input: str,
     project_dir: Path,
@@ -512,9 +463,7 @@ def run_route_to_skill(
             return 0, make_hook_response(about_setup)
 
     # Before the routing switch: the record starts whether or not routing is on.
-    _start_pilot_assist_run(prompt, project_dir)
-
-    told = _about_the_run(prompt, project_dir)
+    told = pilot_door.on_prompt(prompt, project_dir)
     if told:
         return 0, make_hook_response(told)
 
@@ -528,13 +477,7 @@ def run_route_to_skill(
 
     # A running /pilot-assist pipeline outranks intent routing: put the agent
     # back on its current step before anything else.
-    from pilot_assist_state import ACTIVE_STATUSES, checked_state, resume_context, sends_agent_back
-
-    run_state = checked_state(project_dir)
-    resume = (
-        resume_context(run_state, strict=sends_agent_back(project_dir))
-        if run_state and run_state.get("status") in ACTIVE_STATUSES else ""
-    )
+    resume = pilot_door.resume(project_dir)
 
     # Check for direct role invocation first: "use security role", "as DBA check"
     invoked_role = detect_role_invocation(prompt)
@@ -557,7 +500,7 @@ def run_route_to_skill(
     # prompt until it is fixed: not every host runs the session-start hook.
     from mode_resolver import mode_problem
 
-    in_pilot_assist = bool(resume)
+    in_a_run = bool(resume)
     problem = mode_problem(config)
     if problem:
         resume = problem + " Tell the user." + ("\n\n" + resume if resume else "")
@@ -570,8 +513,9 @@ def run_route_to_skill(
     _track_skill_routed(project_dir, intent)
 
     context = SKILL_CONTEXTS[intent]
-    if intent in PILOT_ASSIST_INTENTS and not in_pilot_assist and config.get("pilot_assist") is not False:
-        context = PILOT_ASSIST_HINT + "\n\n" + context
+    hint = "" if in_a_run else pilot_door.hint(intent, config)
+    if hint:
+        context = hint + "\n\n" + context
     if resume:
         context = resume + "\n\n" + context
 

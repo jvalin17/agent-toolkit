@@ -263,19 +263,12 @@ def detect_continuation(project_dir: Path) -> Tuple[bool, str, int]:
 
 def continuation_message(project_dir: Path, continuation: dict) -> str:
     """What a new session is told about the HANDOFF.md it finds."""
-    from pilot_assist_handoff import MARKER
+    import pilot_door
 
     goal = continuation.get("goal", "")
-    try:
-        of_a_run = MARKER in (project_dir / "HANDOFF.md").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        of_a_run = False
-    if of_a_run and os.environ.get("AGENT_TOOLKIT_CONTINUE") != "true":
-        return (
-            f"There is an unfinished /pilot-assist run in this project: {goal}. HANDOFF.md says where it stands. "
-            "Do not carry on with it by yourself: tell the user in one line that it is there and that typing "
-            "`/pilot-assist` continues it, then do what they ask."
-        )
+    of_a_run = pilot_door.handoff_message(project_dir, goal)
+    if of_a_run:
+        return of_a_run
     message = f"CONTINUATION SESSION: This is session {continuation.get('session_number', 0)} of an auto-continuation run."
     if goal:
         message += f"\nGOAL: {goal}"

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from auto_handoff import trigger_auto_handoff
+import pilot_door
 import secret_paths
 from path_protection import (
     check_gates_blocked,
@@ -415,34 +416,16 @@ def _write_pilot_assist_handoff(tool_name: str) -> None:
     if tool_name not in (*_FILE_EDIT_TOOLS, "Bash", "Skill"):
         return
     try:
-        import pilot_assist_handoff
-
-        pilot_assist_handoff.update(Path.cwd())
+        pilot_door.write_handoff(Path.cwd())
     except Exception as exc:  # noqa: BLE001 — a handoff that cannot be written must not block every tool call
         sys.stderr.write(f"session_monitor: could not write the pilot-assist handoff: {exc}\n")
 
 
 def _record_work(tool_name: str, file_path: str, command: str) -> str:
-    """During a pilot-assist run, add the edit or the test command to the work record.
-
-    A source edit made while the plan is at another step is recorded as leaving
-    the planned order; in the strictest mode the text that sends the agent back
-    is returned. Bookkeeping: a failure is written to stderr and never blocks.
-    """
+    """During a pilot-assist run, add the edit or the test command to its record. Returns the text that
+    sends the agent back to its step, or "". Bookkeeping: a failure is written to stderr and never blocks."""
     try:
-        import pilot_assist_record as work_record
-        from pilot_assist_state import back_on_step_message, out_of_order, sends_agent_back
-
-        project_dir = Path.cwd()
-        if tool_name in EDIT_TOOLS and file_path:
-            if not work_record.record_edit(project_dir, file_path):
-                return ""
-            found = out_of_order(project_dir, edited_file=work_record.relative_path(project_dir, file_path))
-            # Told once: the same thing done again right after is neither recorded nor repeated.
-            if found and work_record.record_out_of_order(project_dir, *found) and sends_agent_back(project_dir):
-                return back_on_step_message(*found)
-        elif tool_name == "Bash" and command:
-            work_record.record_command(project_dir, command)
+        return pilot_door.work_done(Path.cwd(), tool_name, file_path, command)
     except Exception as exc:  # noqa: BLE001 — a recording failure must not block every tool call
         sys.stderr.write(f"session_monitor: could not write the pilot-assist record: {exc}\n")
     return ""

@@ -171,10 +171,8 @@ def _record_for_pilot_assist(project_dir: Path, skill: str) -> None:
 
             if is_on(__file__, cwd=str(project_dir)):
                 return  # developer mode: nothing is recorded in the toolkit's own repository
-        import pilot_assist_record as work_record
+        import pilot_door
 
-        if skill == "pilot-assist":
-            work_record.start_run(project_dir, "", source="stamp")
-        work_record.record_skill(project_dir, skill, source="cli")
+        pilot_door.skill_stamped(project_dir, skill)
     except Exception:  # noqa: BLE001 — bookkeeping must not fail the stamp
         pass

@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_test_check as test_check  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 import pilot_assist_record as work_record  # noqa: E402
@@ -267,7 +267,7 @@ class TestAtPrecommit:
             json.dumps({"wanted": True, "workflows": [{"id": "WF-1", "name": "Order under 50 and pay standard shipping"}]})
         )
 
-        blocking, notes = fc._pilot_assist_reasons(shop, True, True)
+        blocking, notes = pilot_door.precommit_reasons(shop, True, True)
 
         assert [reason.split(":")[0] for reason in blocking] == ["tests miss a break"]
         assert "EXAM (non-blocking): not written or run this time, because other reasons already block; it is written and run once they are fixed" in notes

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT))
 
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_code_check as code_check  # noqa: E402
 import pilot_assist_infra_check as infra  # noqa: E402
 from gate import attest  # noqa: E402
@@ -408,7 +408,7 @@ class TestMigrations:
         monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         self._add(project, "002_drop.sql", "DROP TABLE refunds;\n")
 
-        blocking, _notes = fc._pilot_assist_reasons(project, True, True)
+        blocking, _notes = pilot_door.precommit_reasons(project, True, True)
 
         found = [reason for reason in blocking if reason.startswith("migration loses data")]
         assert len(found) == 1
@@ -526,7 +526,7 @@ class TestWhatABreakageMustNotGetPast:
         (project / "db" / "migrations" / "001_refunds.sql").write_text(MIGRATION)
         (project / "gates.json").write_text(json.dumps({"pilot_assist_ui_gate": False}))
 
-        _blocking, notes = fc._pilot_assist_reasons(project, True, True)
+        _blocking, notes = pilot_door.precommit_reasons(project, True, True)
 
         assert any(note.startswith("MIGRATIONS (non-blocking): applied to an empty SQLite database") for note in notes)
         assert any(note.startswith("UI GATE (non-blocking): switched off") for note in notes)

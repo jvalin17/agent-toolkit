@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_handoff as handoff  # noqa: E402
 import pilot_assist_record as record  # noqa: E402
 import pilot_assist_state as state_module  # noqa: E402
@@ -157,7 +157,7 @@ class TestWhereItShows:
     def test_precommit_notes_it_and_does_not_block(self, project):
         _plan(project, ("verify", "done"), ("precommit", "pending"))
 
-        blocking, notes = fc._pilot_assist_reasons(project, True, False)
+        blocking, notes = pilot_door.precommit_reasons(project, True, False)
 
         assert not [reason for reason in blocking if "verify" in reason]
         assert "STEPS (non-blocking): marked done, but nothing shows they ran: verify" in notes

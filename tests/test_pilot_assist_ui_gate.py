@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_code_check as code_check  # noqa: E402
 import pilot_assist_ui_gate as ui_gate  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
@@ -197,7 +197,7 @@ class TestTheUiGate:
         monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         (project / "candidates.html").write_text(PAGE)
 
-        blocking, _notes = fc._pilot_assist_reasons(project, True, True)
+        blocking, _notes = pilot_door.precommit_reasons(project, True, True)
 
         gate = [reason for reason in blocking if reason.startswith("ui elements")]
         assert len(gate) == 1

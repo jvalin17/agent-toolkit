@@ -601,9 +601,9 @@ def _is_config_file(file_path: str) -> bool:
 
 def _decision_log() -> Optional[Path]:
     """Where this project's pilot-assist decision log is; None when it is switched off."""
-    from pilot_assist_decisions import log_path
+    from pilot_door import decision_log
 
-    return log_path(Path.cwd())[0]
+    return decision_log(Path.cwd())
 
 
 def _is_decision_log(file_path: str) -> bool:

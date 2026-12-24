@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import atk  # noqa: E402
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_learning as learning  # noqa: E402
 from next_steps import FALLBACK, specific_step  # noqa: E402
 from pilot_assist_record import start_run  # noqa: E402
@@ -220,7 +220,7 @@ class TestAtPrecommit:
     def test_it_reaches_precommit_and_has_a_next_step(self, project, tmp_path, monkeypatch):
         monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
 
-        blocking, _notes = fc._pilot_assist_reasons(project, True, True)
+        blocking, _notes = pilot_door.precommit_reasons(project, True, True)
 
         found = [reason for reason in blocking if reason.startswith("learning notes missing")]
         assert len(found) == 1 and specific_step(found[0]) not in ("", None, FALLBACK)
@@ -288,7 +288,7 @@ class TestTheSkill:
         assert "This pause stays although a `/pilot-assist` run otherwise works alone" in text and "DietrichGebert/ponytail" in text and "humanizer" not in text.lower()
         for listing, row in (("README.md", "| `/learning` |"), ("docs/skills.md", "| `/learning` |"), ("rules/skills-index.md", "| learning |")):
             assert row in (ROOT / listing).read_text()
-        assert "learn stale" in (ROOT / "skills" / "explore" / "SKILL.md").read_text()
+        assert "learn stale" in (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text()
         assert "## Learning mode" in (ROOT / "skills" / "pilot-assist" / "SKILL.md").read_text()
 
 

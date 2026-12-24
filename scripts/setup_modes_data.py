@@ -13,6 +13,7 @@ if _HOOKS not in sys.path:
 
 from toolkit_names import MODE_NAMES  # noqa: E402, F401 — setup_modes takes it from here
 
+import pilot_door  # noqa: E402
 from toolkit_settings import setting  # noqa: E402
 
 LABELS = {
@@ -75,38 +76,6 @@ PRESETS = {
 # The questions a project starts with. Each case: (what it is called, what it is good for, what the user
 # will notice, the settings it stands for). "recommended" is the case that Enter takes.
 # A case with "then" has questions of its own, asked only when it is chosen.
-PILOT_ASSIST_QUESTIONS = (
-    {
-        "ask": "When /pilot-assist builds something, should it teach you what it built?",
-        "recommended": 1,
-        "cases": (
-            ("Yes", "learning the code, checking each step",
-             "After each part it explains the stack, how data moves, new syntax and patterns, then waits for you. A build takes longer.",
-             {"pilot_assist_learning": True}),
-            ("No", "code you know well, or leaving it to work alone",
-             "It builds without stopping to explain. You read the result at the end.", {"pilot_assist_learning": False}),
-        ),
-    },
-    {
-        "ask": "Should each run offer you an exam?",
-        "recommended": 1,
-        "cases": (
-            ("Yes, ask me each time", "work that must not break",
-             "A second agent writes tests that the building agent never sees. You choose in each run; when you take it, it costs extra tokens and time.",
-             {"pilot_assist_exam": True}),
-            ("No, never", "small projects, saving tokens", "Only the tests written while building are run.", {"pilot_assist_exam": False}),
-        ),
-    },
-    {
-        "ask": "How many agents may review the work?",
-        "recommended": 1,
-        "cases": (
-            ("Up to 4", "a thorough review", "Security gets an agent of its own, the other roles share the rest.", {"role_agent_cap": 4}),
-            ("Up to 2", "saving tokens", "The same roles are covered by fewer agents, so each looks less closely.", {"role_agent_cap": 2}),
-        ),
-    },
-)
-
 QUESTIONS = (
     {
         "part": "Part 1: the toolkit",
@@ -140,19 +109,7 @@ QUESTIONS = (
             ("Stop after 200 minutes", "keeping the cost in hand", "The session stops there and leaves a handoff to go on from.", {"max_session_minutes": 200}),
         ),
     },
-    {
-        "part": "Part 2: pilot-assist (optional)",
-        "ask": "Do you want to use pilot-assist?",
-        "about": "You type /pilot-assist and a task, and the agent takes it from requirements to a commit: plan, tests, code, checks, review.",
-        "recommended": 1,
-        "cases": (
-            ("Yes", "building whole features",
-             "It asks its questions first and shows you the plan. Once you approve, it works on and commits without asking. It asks before a push.",
-             {"pilot_assist": True, "then": PILOT_ASSIST_QUESTIONS}),
-            ("No", "staying in charge of each step",
-             "You use the skills one at a time, such as /requirements or /implementation. Nothing suggests pilot-assist.", {"pilot_assist": False}),
-        ),
-    },
+    *pilot_door.start_questions(),
 )
 
 # What is said before the first question. Every line is a fact about the code: change it with the code.
@@ -164,9 +121,9 @@ OPENING = (
     ("What it reads", "Your prompts, the project's files and git history, the settings of your AI tool, and, in Claude Code, the log it keeps of the session."),
     ("What it writes in your project", "gates.json (these answers), .session/, .gates/ and .gate/ (its records), reports/, .scratch/ and HANDOFF.md. "
                                        "Pilot-assist adds two logs in docs/ and pilot-assist-logs/."),
-    ("What it adds without asking", "Installed for Claude Code from a clone, it puts gates.json, .agent-toolkit/, a workflow in .github/workflows and a few lines "
-                                    "in .gitignore into every git project you open a session in. Outside the project it keeps its links and hooks in ~/.claude "
-                                    "up to date, and a key in ~/.agent-toolkit."),
+    ("What it adds once you answer", "When the toolkit was installed for Claude Code from a clone, a git project gets .agent-toolkit/, a workflow in .github/workflows "
+                                     "and a few lines in .gitignore. They are added when the next skill runs, and not before you answer. Outside the project it keeps "
+                                     "its links and hooks in ~/.claude up to date, and a key for each project in ~/.agent-toolkit."),
     ("What it runs", "Your tests and your linter, before a commit. Pilot-assist also starts your app on this machine, and changes new lines for a moment "
                      "to see whether a test fails, then puts them back."),
     ("What leaves this computer", "The hooks send nothing. What they tell the agent goes to your AI provider with the rest of the chat. Three things go online, and only "

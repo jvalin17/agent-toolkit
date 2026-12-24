@@ -15,7 +15,7 @@ cd agent-toolkit
 | Symlinks skills | `~/.claude/skills/` |
 | Symlinks agents + shared | `~/.claude/agents/`, `~/.claude/shared/` |
 | Registers hooks | `~/.claude/settings.json` |
-| Bootstraps gates (in a git repo) | `gates.json`, `.agent-toolkit/` in project root |
+| Bootstraps gates (when you run `./install.sh` inside a git repo) | `gates.json`, `.agent-toolkit/`, a workflow in `.github/workflows/`, lines in `.gitignore` |
 
 Then open your project and run `claude`. You should see **"AGENT TOOLKIT ACTIVE"**.
 
@@ -54,7 +54,7 @@ The installer also removes links in `~/.claude/skills`, `~/.claude/agents` and `
 - Symlinks new skills/agents/shared
 - Merges new hooks into `settings.json`
 - Refreshes hook paths if you moved the clone
-- Re-syncs `.agent-toolkit/gate/` and merges missing `gates.json` keys
+- Re-syncs `.agent-toolkit/gate/` and merges missing `gates.json` keys, only in a project that was set up (`toolkit setup` in the chat, or `agent-toolkit-setup`). Any other project is left as it is, and has no commit checks
 
 **Pulling from GitHub is opt-in.** Hooks run as you on every machine, so a push to the upstream repo must not silently become running code at your next session. Enable the pull deliberately:
 

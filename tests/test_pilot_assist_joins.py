@@ -418,10 +418,10 @@ class TestTheSkillsSayWhatTheCodeDoes:
         return " ".join(ROOT.joinpath("skills", *parts).read_text().split())
 
     def test_the_plan_of_a_run_lists_only_skills_due_before_the_commit(self):
-        assert "In a `/pilot-assist` run write `\"skills\": [\"precommit\"]`" in self._text("implementation", "modules", "workflow.md")
+        assert "Write `\"skills\": [\"precommit\"]`" in self._text("pilot-assist", "modules", "other-skills.md")
 
     def test_a_run_builds_every_slab_and_then_makes_one_commit(self):
-        assert "one commit, after the last slab" in self._text("implementation", "modules", "workflow.md")
+        assert "one commit, after the last slab" in self._text("pilot-assist", "modules", "other-skills.md")
         assert "one commit, after the last slab" in self._text("pilot-assist", "SKILL.md")
 
     def test_a_fix_writes_a_test_plan_before_the_code(self):

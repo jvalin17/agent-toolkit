@@ -201,7 +201,7 @@ class TestTheSkillsSayIt:
 
         assert "## Role agents" in text and ".scratch/pilot-assist/role-checks.json" in text
         assert "`role_agent_cap`" in text and "`dedicated_roles`" in text
-        assert "atk.py pilot-assist roles" in (ROOT / "skills" / "reviewer" / "SKILL.md").read_text()
+        assert "atk.py pilot-assist roles" in (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text()
 
 
 class TestTheModeIsNotLoweredWithoutTheUser:
@@ -226,7 +226,7 @@ class TestTheModeIsNotLoweredWithoutTheUser:
         assert switched_off_by("relaxed", tmp_path) == []
         text = (ROOT / "skills" / "agent-toolkit-mode" / "SKILL.md").read_text()
         assert "Ask before lowering" in text and "switched_off_by(" in text
-        assert "In a `/pilot-assist` run never lower the mode on your own initiative" in text
+        assert "Never lower the mode on your own initiative" in (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text()
 
 
 class TestWhichModelDoesWhichWork:

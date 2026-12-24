@@ -212,7 +212,7 @@ class TestTheStartQuestions:
         setup_modes.main(["--project-dir", str(tmp_path)])
 
         opening = capsys.readouterr().out.split("How strict")[0]
-        for told in ("can refuse", "What it reads", "What it writes", "What it adds without asking", "What leaves this computer", "What it costs", "What it cannot do", "How to switch it off"):
+        for told in ("can refuse", "What it reads", "What it writes", "What it adds once you answer", "What leaves this computer", "What it costs", "What it cannot do", "How to switch it off"):
             assert told in opening, told
         for place in (".session/", ".gates/", "reports/", ".scratch/", "gates.json"):
             assert place in opening, place

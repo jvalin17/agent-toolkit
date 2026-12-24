@@ -59,7 +59,7 @@ For a `build` task, and whenever `/requirements` ran, once the requirements are 
 {"feature": "<slug>", "requirements": [{"id": "REQ-1", "text": "Export the invoices on screen as a CSV file"}]}
 ```
 
-IDs are `REQ-` and a number. Number on from the tests that are already there: `run_function("pilot_assist_status")` gives the first free one as `next_free_requirement` (`REQ-1` in a project with none). A test from an earlier task never covers a new requirement, even when it carries the same number. In `/implementation`, put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
+IDs are `REQ-` and a number. Number on from the tests that are already there: `run_function("pilot_assist_status")` gives the first free one as `next_free_requirement` (`REQ-1` in a project with none). A test from an earlier task never covers a new requirement, even when it carries the same number. Put the ID inside each test that proves the requirement: a comment such as `# REQ-1` in the test's body, or directly above the test or its test class with no blank line between. It must be in a file the test runner collects (`test_*.py`, `*.test.ts`, `*_test.go`, …); a note, a data file or a helper covers nothing. One test may carry several IDs; tag only tests that really test the requirement. `pilot_assist_status` shows which requirements still have no test. Taking a requirement off the list or rewording it is allowed when the user asks for it, and is shown to the user in the precommit report.
 
 ## Scripted review
 
@@ -142,7 +142,7 @@ A `build` run makes one commit, after the last slab: build every slab first, the
 
 ## Step 2 — Run the steps
 
-For each step: invoke the skill (host table) → do everything it says → `finalize_report.py` for gated skills → mark `done` in the state file → next step. Do not summarise and wait between steps.
+**First read `modules/other-skills.md`** (`get_module("pilot-assist", "other-skills")`), and again after a compaction: it says what changes in each skill during a run. The skills themselves do not mention it. For each step: invoke the skill (host table) → do everything it says → `finalize_report.py` for gated skills → mark `done` in the state file → next step. Do not summarise and wait between steps.
 
 Precommit runs the project's tests several times (once, and once more for each line the test check breaks). Give the `finalize_report.py precommit` command the longest time limit your host allows (Claude Code: `timeout: 600000`), so that it is not cut off halfway.
 

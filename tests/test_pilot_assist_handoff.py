@@ -200,7 +200,7 @@ class TestTheEndOfARun:
 
         work_record.start_run(project, TASK)
         _plan(project, "requirements")
-        atk.cmd_pilot_assist(project, "status")
+        atk.main(["--project", str(project), "pilot-assist", "status"])
         assert "Step 2 of 5" in _text(project)
 
 
@@ -300,12 +300,17 @@ class TestTheInstructions:
         assert "Before a push" in text
         assert "changes the user had not committed" in text
 
-    @pytest.mark.parametrize("parts", [
-        ("skills", "implementation", "modules", "workflow.md"), ("skills", "precommit", "modules", "workflow.md"),
-        ("skills", "precommit", "modules", "verify.md"), ("skills", "debug_tool", "SKILL.md"),
-    ])
-    def test_the_skills_that_stop_for_the_user_say_they_do_not_in_a_run(self, parts):
-        assert "In a `/pilot-assist` run do not wait" in self._text(*parts)
+    def test_the_page_on_the_other_skills_says_which_stops_a_run_skips(self):
+        page = (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text()
+        row = {line.split("|")[1].strip(): line for line in page.splitlines() if line.startswith("|")}
+
+        assert "steps 0, 7, 9 and 10 of each slab do not stop" in page
+        assert "do not wait" in row["`debug_tool`"] and "Do not wait at Step 5" in row["`verify`"]
+        assert "go-ahead for the commit, never for a push" in row["`precommit`"]
+        assert "Read `modules/other-skills.md`" in self._text("skills", "pilot-assist", "SKILL.md").replace("First read", "Read")
+        from skill_pull import get_module
+
+        assert "During a run" in str(get_module("pilot-assist", "other-skills"))
 
 
 class TestTheWrapper:

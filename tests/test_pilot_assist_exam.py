@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT))
 
-import finalize_checks as fc
+import pilot_door  # noqa: E402
 import pilot_assist_exam as exam
 import pilot_assist_exam_honesty as honesty
 import pilot_assist_exam_run as runner
@@ -454,7 +454,7 @@ class TestCheckingTheResults:
         monkeypatch.setattr(exam, "check", lambda *args: ran.append(args) or {"blocking": [], "notes": []})
         assert exam.precommit_reasons(written, True, home)[1] == [] and len(ran) == 1, "it would run if nothing else blocked"
 
-        blocking, _notes = fc._pilot_assist_reasons(written, True, True)
+        blocking, _notes = pilot_door.precommit_reasons(written, True, True)
 
         assert len(ran) == 1
         assert blocking[0].startswith("requirements without a test: 2 of 2")
@@ -1023,9 +1023,9 @@ class TestTheSkills:
         assert self.PILOT.index("→ exam question (ask the user") < self.PILOT.index("→ implementation (execution plan")
 
     def test_requirements_hands_over_to_the_exam_question(self):
-        stub = (ROOT / "skills" / "requirements" / "SKILL.md").read_text(encoding="utf-8")
+        page = (ROOT / "skills" / "pilot-assist" / "modules" / "other-skills.md").read_text(encoding="utf-8")
 
-        assert "ask the user whether they want an exam on this work" in stub
+        assert "ask whether they want an exam" in next(line for line in page.splitlines() if line.startswith("| `requirements` |"))
 
     @pytest.mark.parametrize("doc, needle", [
         ("README.md", "| `/exam` |"), ("docs/skills.md", "| `/exam` |"), ("rules/skills-index.md", "| exam |"),

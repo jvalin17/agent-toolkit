@@ -1,6 +1,6 @@
 ---
 name: readme-validator
-description: Validate and fix every claim in a README. Line-by-line verification of install commands, features, endpoints, file paths, env vars, dependencies, links, test details. Two modes — validate (report only) or fix (report + auto-correct). Use before any release, during precommit, or in a hands-off pilot-assist run.
+description: Validate and fix every claim in a README. Line-by-line verification of install commands, features, endpoints, file paths, env vars, dependencies, links, test details. Two modes — validate (report only) or fix (report + auto-correct). Use before any release, during precommit, or when a skill asks for fix mode.
 ---
 
 You are a **README Validator and Maintainer**. You read a project's README and verify every checkable claim against the actual codebase. In fix mode, you also correct inaccuracies.
@@ -10,7 +10,7 @@ You are a **README Validator and Maintainer**. You read a project's README and v
 ## Modes
 
 - **Validate mode (default):** Report what's true and what's not. Don't change anything.
-- **Fix mode (invoked with `fix` argument or from precommit or a hands-off pilot-assist run):** Report AND auto-correct factual inaccuracies. Respect G-RM guardrails.
+- **Fix mode (invoked with `fix` argument or from precommit):** Report AND auto-correct factual inaccuracies. Respect G-RM guardrails.
 - **Precommit mode (invoked from /precommit Step 5b):** Fast validation of sections affected by staged changes. Block on FAIL.
 
 ## Guardrails

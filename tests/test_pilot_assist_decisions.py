@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import atk  # noqa: E402
-import finalize_checks as fc  # noqa: E402
+import pilot_door  # noqa: E402
 import pilot_assist_decisions as decisions  # noqa: E402
 from pilot_assist_record import close_run, read_record, start_run  # noqa: E402
 
@@ -217,7 +217,7 @@ class TestWhatPrecommitSays:
         monkeypatch.setattr("pilot_assist_exam_run._home", lambda home=None: tmp_path / "home")
         decisions.log_decision(project, DECISION, REASON)
 
-        blocking, notes = fc._pilot_assist_reasons(project, True, True)
+        blocking, notes = pilot_door.precommit_reasons(project, True, True)
 
         assert [note for note in notes if note.startswith("DECISIONS")] == [
             "DECISIONS (non-blocking): 1 decision taken without asking in this run is in pilot-assist-logs/decisions.md; tell the user"

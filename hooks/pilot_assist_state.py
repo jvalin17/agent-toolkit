@@ -17,15 +17,15 @@ going before the rename carries on.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import List, Optional, Tuple
+
+from project_files import nobody_is_there  # noqa: E402,F401
 
 STATE_RELATIVE = Path(".scratch") / "pilot-assist" / "state.json"
 LEGACY_STATE_RELATIVE = Path(".scratch") / "autopilot" / "state.json"
 ACTIVE_STATUSES = frozenset({"running", "paused"})
 PUSH_EXTRA_SKILL = "precommit"
-UNATTENDED_ENV = "AGENT_TOOLKIT_UNATTENDED"  # set by agent-toolkit-continue --headless
 NOBODY_THERE = (
     "Nobody is there to answer in this session. Where /pilot-assist says to ask the user, take the plainest choice that fits "
     "the task and log it (`atk.py pilot-assist decide`); have no exam. Where it says to pause, set `status` to `paused` with "
@@ -110,10 +110,6 @@ def run_is_going(project_dir: Path) -> bool:
     except Exception:  # noqa: BLE001 — an unreadable record claims nothing; the plan is still asked
         pass
     return is_active(project_dir)
-
-
-def nobody_is_there() -> bool:
-    return os.environ.get(UNATTENDED_ENV) == "1"
 
 
 def current_step(state: dict) -> Tuple[int, int, str]:
