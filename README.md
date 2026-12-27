@@ -14,9 +14,11 @@ Hosts: **Claude Code, Cursor, Gemini, Codex, Grok, Windsurf**, or any MCP/CLI cl
 
 ### What is enforced, and where
 
+**Nothing is enforced in a project until you set it up:** type `toolkit setup` in the chat, or run `agent-toolkit-setup`. Before that there is no commit check and no "test first". Only the protection of key and password files and of the toolkit's own records works everywhere.
+
 | | Claude Code | Cursor, Codex, Grok, Windsurf, Gemini | Others |
 |---|---|---|---|
-| Commit and push blocked until the gates pass | Hook | Hook, after `./install.sh --host cursor`, `codex-cli`, `grok-build`, `windsurf` or `gemini` | Only through `scripts/atk.py commit` / `push` |
+| Commit and push blocked, in a project that is set up, until the gates pass | Hook | Hook, after `./install.sh --host cursor`, `codex-cli`, `grok-build`, `windsurf` or `gemini` | Only through `scripts/atk.py commit` / `push` |
 | Test-first order, protected paths | Hook | Hook, after the same install | Instructions only |
 | Key and password files (`~/.aws`, `~/.ssh`, `.env`) closed to the agent unless it created them | Hook | Hook, after the same install | Instructions only |
 | Record that a skill ran | Hook, on the Skill tool | The agent calls `stamp_skill` | The agent calls `stamp_skill` |
@@ -35,39 +37,91 @@ Pipeline: [docs/workflow.md](docs/workflow.md) · Multi-host: [docs/other-llms.m
 
 ## Quick start
 
+**1. Install.** For Claude Code, with all hooks (needs `python3` and `jq`):
+
+```bash
+git clone https://github.com/jvalin17/agent-toolkit.git
+cd agent-toolkit && ./install.sh
+```
+
+Or as a Claude Code plugin. Use one of the two, not both:
+
+```bash
+claude plugin marketplace add jvalin17/agent-toolkit
+claude plugin install agent-toolkit
+```
+
+**2. Set up your project.** Open it (`cd /path/to/your-project && claude`) and type one of these in the chat:
+
+```
+toolkit setup                  shows the questions and what each answer means
+toolkit setup recommended      takes the recommended answers
+toolkit setup later            changes nothing for now
+```
+
+The answers go into `gates.json`. Only you can give them; the agent is refused. `agent-toolkit-setup` asks the same in a terminal.
+
+**3. Work.** Ask in plain words, or type a skill such as `/pilot-assist <task>`. `/toolkit_settings` shows the settings and changes one at any time.
+
+### Other tools
+
+```bash
+# Cursor / Codex / Grok / Windsurf / Gemini (hooks added to the project): --host cursor, codex-cli, grok-build, windsurf or gemini.
+# A name the installer does not know is refused, with the known names listed.
+./install.sh --host cursor --project /path/to/your-app
+# It prints what you must do in the tool before the hooks run: until they are trusted there, nothing is enforced.
+
+# Any other tool (no hooks: commits are gated only through atk)
+./install.sh --host default --project /path/to/your-app
+python3 scripts/atk.py --project /path/to/your-app commit -m "message"
+
+# MCP (Python 3.9+)
+claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m toolkit_mcp
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
+
+# What is installed, what is enforced in a project, what to fix
+python3 scripts/atk.py --project /path/to/your-app doctor
+```
+
+### The last release
+
+These two install v0.2.0, which is older than this page. It has no `/pilot-assist`, `/exam`, `/learning` or `/toolkit_settings`, and no setup in the chat.
+
 ```bash
 # Any project (installs release v0.2.0)
 curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.2.0/setup.sh | bash
 
 # As a Python package: the atk, agent-toolkit-setup and agent-toolkit-mcp commands, and `import agent_toolkit`
 pip install "git+https://github.com/jvalin17/agent-toolkit@v0.2.0"
-
-# Claude Code (full hooks)
-git clone https://github.com/jvalin17/agent-toolkit.git
-cd agent-toolkit && ./install.sh
-cd /path/to/your-project && claude
-
-# Claude Code plugin
-claude plugin marketplace add jvalin17/agent-toolkit
-claude plugin install agent-toolkit
-
-# MCP (Python 3.9+)
-claude mcp add agent-toolkit -e PYTHONPATH=/path/to/agent-toolkit -- python3 -m toolkit_mcp
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m toolkit_mcp
-
-# Cursor / Codex / Grok / Windsurf / Gemini (hooks added to the project): --host cursor, codex-cli, grok-build, windsurf or gemini.
-# A name the installer does not know is refused, with the known names listed.
-./install.sh --host cursor --project /path/to/your-app
-
-# Any other tool (no hooks: commits are gated only through atk)
-./install.sh --host default --project /path/to/your-app
-python3 scripts/atk.py --project /path/to/your-app commit -m "message"
-
-# What is installed, what is enforced in a project, what to fix
-python3 scripts/atk.py --project /path/to/your-app doctor
 ```
 
-**End to end:** in Claude Code type `/pilot-assist <task>`. It asks its questions at the start, then works alone up to the commit and asks before a push. Stopped halfway? `HANDOFF.md` says where it stands, and `/pilot-assist` continues. For a long task, over as many sessions as it needs:
+### Upgrading
+
+```bash
+cd /path/to/agent-toolkit && git pull && ./install.sh --sync-only
+```
+
+- **A project without a `gates.json` was checked before and is not checked now.** Type `toolkit setup` there to turn the checks on. A project that has one needs nothing.
+- The command that runs the whole pipeline is now `/pilot-assist`; its earlier name no longer works.
+- Start a new session afterwards. More: [Install & updates](docs/install-and-updates.md).
+
+---
+
+## A whole feature in one go: `/pilot-assist`
+
+Type `/pilot-assist <task>`. It asks its questions at the start, then runs the other skills in order, from requirements to commit, and asks before a push. It also stops after each part to explain what was built, unless you type `learning=off` with the task.
+
+At the commit, a run is checked for more than usual:
+
+- every requirement has a test that carries its ID
+- the added lines have no secrets, unsafe SQL or shell commands
+- the tests fail when the new code is broken on purpose
+- the app starts and its new endpoints answer
+- if you asked for an exam, a separate agent's end-to-end tests pass
+
+It is optional, and the other skills work without it. `/toolkit_settings pilot_assist off` switches it off for a project; each check has [its own switch](docs/configuration.md#pilot-assist-checks). It is new: its parts are covered by tests, but it has not been used on a real project from start to finish yet.
+
+Stopped halfway? `HANDOFF.md` says where it stands, and `/pilot-assist` continues. `/pilot-assist stop` ends the run. For a long task, over as many sessions as it needs:
 
 ```bash
 agent-toolkit-continue "Build a price comparison feature"
@@ -80,7 +134,7 @@ agent-toolkit-continue "Build a price comparison feature"
 
 1. Open a project → roles auto-detect from files (e.g. React + Express + Prisma with an `.env` file → frontend, backend, dba, security).
 2. Ask for a change → matching roles inject checks; research/implement skills run as needed.
-3. Commit → detected roles review in parallel; the commit hook re-runs tests and lint itself and checks the session record. The rest of the precommit report is the agent's own and is checked for completeness ([GATE-RULES.md](shared/GATE-RULES.md)).
+3. Commit → detected roles review in parallel; the toolkit re-runs tests and lint itself and checks the session record. An edit after a passed `/precommit` cancels the pass. The rest of the precommit report is the agent's own and is checked for completeness ([GATE-RULES.md](shared/GATE-RULES.md)).
 
 ---
 
@@ -190,12 +244,15 @@ Hooks block bypass. Agent text in `findings.json` is not trusted alone.
 # gates.json: { "mode": "safe" }                  # permanent
 AGENT_TOOLKIT_MODE=safe claude "Build auth"       # one session
 agent-toolkit-setup                               # a few questions, then what to expect
+agent-toolkit-setup --status                      # what is set now
 agent-toolkit-setup --balanced                    # → default
 agent-toolkit-setup --guarded                     # → standard
 agent-toolkit-setup --lockdown                    # → safe
 ```
 
 Secret files: `"secret_protect": true` and `"secret_paths": ["~/.aws", "~/.ssh", ".env", ".env.*"]` are the defaults; the agent opens such a file only if it created it ([details](docs/configuration.md#secret-files)).
+
+`/toolkit_settings` changes a setting from the chat, also in the middle of the work. It never loosens a check; `/agent-toolkit-mode` and `agent-toolkit-setup` do that.
 
 Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles_exclude"`. Full guide: [docs/configuration.md](docs/configuration.md).
 
@@ -235,7 +292,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 ## Contributing
 
-Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `3750 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
+Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `6516 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
 
 PRs welcome. Open an issue with battle-tested patterns or bugs you caught.
 
