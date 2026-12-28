@@ -45,6 +45,7 @@ import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from project_files import agents_file
 import pilot_assist_exam_run as runner
 
 CHECK_RELATIVE = Path(".scratch") / "pilot-assist" / "app-check.json"
@@ -146,7 +147,7 @@ def described_problems(project_dir: Path, described: dict, endpoints: int) -> Li
 def _read(project_dir: Path) -> Tuple[Optional[dict], str]:
     """(the description, why there is none that can be used)."""
     try:
-        described = json.loads((project_dir / CHECK_RELATIVE).read_text(encoding="utf-8"))
+        described = json.loads((agents_file(project_dir, CHECK_RELATIVE)).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return None, f"{CHECK_RELATIVE} cannot be read as JSON ({exc})"
     if not isinstance(described, dict):
@@ -347,7 +348,7 @@ def precommit_reasons(project_dir: Path, ready: bool) -> Tuple[List[str], List[s
     if _config(project_dir).get(CONFIG_SWITCH) is False:
         return [], [_note(f'switched off for this project ("{CONFIG_SWITCH}": false in gates.json)')]
     total = sum(endpoints.values())
-    if not (project_dir / CHECK_RELATIVE).is_file() or not _written_in_this_run(project_dir, CHECK_RELATIVE):
+    if not (agents_file(project_dir, CHECK_RELATIVE)).is_file() or not _written_in_this_run(project_dir, CHECK_RELATIVE):
         where = ", ".join(f"{name} ({count})" for name, count in list(endpoints.items())[:MAX_LISTED])
         return [f"app check missing: this run adds {total} endpoints — {where} — and there is no {CHECK_RELATIVE} written in this run"], []
     described, problem = _read(project_dir)

@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from project_files import agents_file
 import pilot_assist_record as work_record
 
 CONFIG_SWITCH = "pilot_assist_learning"
@@ -342,7 +343,7 @@ def read_notes(project_dir: Path) -> List[dict]:
 
 def _plan_reasons(project_dir: Path) -> Dict[str, str]:
     try:
-        plan = json.loads((Path(project_dir) / PLAN_RELATIVE).read_text(encoding="utf-8"))
+        plan = json.loads((agents_file(project_dir, PLAN_RELATIVE)).read_text(encoding="utf-8"))
         slabs = plan.get("slabs")
         return {str(slab.get("name")): _clean(slab.get("reason")) for slab in slabs if isinstance(slab, dict)} if isinstance(slabs, list) else {}
     except (OSError, ValueError, AttributeError):

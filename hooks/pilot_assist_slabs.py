@@ -44,6 +44,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from project_files import agents_file
 import pilot_assist_record as work_record
 
 PLAN_RELATIVE = Path(".scratch") / "execution-plan.json"
@@ -96,7 +97,7 @@ def _slug(name: str) -> str:
 
 
 def read_slabs(project_dir: Path) -> Tuple[List[dict], str]:
-    path = Path(project_dir) / PLAN_RELATIVE
+    path = agents_file(project_dir, PLAN_RELATIVE)
     try:
         plan = json.loads(path.read_text(encoding="utf-8"))
     except OSError:

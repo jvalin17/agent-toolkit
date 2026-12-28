@@ -39,6 +39,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from project_files import agents_file
 import pilot_assist_record as work_record
 import pilot_assist_requirements as requirements
 
@@ -88,7 +89,7 @@ def read_plan(project_dir: Path) -> Tuple[Optional[List[dict]], str, str]:
     from pilot_assist_exam import _written_in_this_run
 
     project_dir = Path(project_dir)
-    path = project_dir / PLAN_RELATIVE
+    path = agents_file(project_dir, PLAN_RELATIVE)
     kept = _read(project_dir / KEPT_PLAN_RELATIVE)
     kept_now = kept if kept and kept.get("run") == _run_number(project_dir) and isinstance(kept.get("slabs"), list) else None
     if path.is_file() and not _written_in_this_run(project_dir, PLAN_RELATIVE):

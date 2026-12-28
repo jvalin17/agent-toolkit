@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from project_files import agents_file
 import pilot_assist_code_check as code_check
 import pilot_assist_requirements as requirements
 
@@ -235,7 +236,7 @@ def table_problems(project_dir: Path) -> Tuple[List[str], int]:
     from pilot_assist_exam import _written_in_this_run
 
     project_dir = Path(project_dir)
-    path = project_dir / TABLE_RELATIVE
+    path = agents_file(project_dir, TABLE_RELATIVE)
     if not path.is_file() or not _written_in_this_run(project_dir, TABLE_RELATIVE) or _older_than_the_last_commit(project_dir, path):
         return [f"there is no {TABLE_RELATIVE} written in this run"], 0
     try:

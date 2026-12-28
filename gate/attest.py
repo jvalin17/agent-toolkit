@@ -15,8 +15,8 @@ from typing import Any
 from gate.reports import skill_results_from_reports
 
 
-# How the detail of a "tests" result starts when no test was run. Such a result does not block, and it is not a pass either.
-NOT_RUN = re.compile(r"no test runner detected|skipped inside pytest|\S+ is not installed — tests skipped")
+# How the detail of a result starts when no test, or no linter, was run. Such a result does not block, and it is not a pass either.
+NOT_RUN = re.compile(r"no test runner detected|no linter configured|skipped inside pytest|\S+ is not installed — tests skipped")
 
 
 def not_run(detail: str) -> bool:

@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from project_files import nobody_is_there  # noqa: E402,F401
+from project_files import agents_file, nobody_is_there  # noqa: E402,F401
 
 STATE_RELATIVE = Path(".scratch") / "pilot-assist" / "state.json"
 LEGACY_STATE_RELATIVE = Path(".scratch") / "autopilot" / "state.json"
@@ -34,7 +34,7 @@ NOBODY_THERE = (
 
 
 def state_path(project_dir: Path) -> Path:
-    return Path(project_dir) / STATE_RELATIVE
+    return agents_file(project_dir, STATE_RELATIVE)
 
 
 def _parse(path: Path) -> Optional[dict]:

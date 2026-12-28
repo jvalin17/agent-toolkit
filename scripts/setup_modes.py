@@ -86,6 +86,7 @@ def show_questions() -> None:
     print("  toolkit setup recommended")
     print(f"  toolkit setup {' '.join(recommended)}      (your number for each question, in order)")
     print("  toolkit setup later")
+    print("\nIn a subfolder that should be a project of its own, begin with `toolkit setup here` instead.")
     print(f"\nIf your answer to question {top} is No, stop there: {top} numbers. Nothing is saved until you type it.")
 
 

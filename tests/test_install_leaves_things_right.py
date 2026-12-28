@@ -74,3 +74,35 @@ def test_the_sync_does_not_change_a_projects_settings(tmp_path):
     assert done.returncode == 0, done.stderr
     assert (shop / "gates.json").read_text(encoding="utf-8") == settings
     assert (shop / ".agent-toolkit" / "gate").is_dir()
+
+
+def _settings(home: Path, *commands: str) -> Path:
+    path = home / ".claude" / "settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": one, "timeout": 5} for one in commands]}]}}))
+    return path
+
+
+def test_hooks_of_a_moved_toolkit_are_pointed_to_where_it_is_now(tmp_path):
+    """The step that does it ended with an error at every run, and nobody was told."""
+    _settings(tmp_path / "home", "python3 /old/place/agent-toolkit/hooks/gate_hook.py", "python3 /old/place/agent-toolkit/hooks/tdd_enforce.py",
+              "bash /old/place/agent-toolkit/hooks/check_doc_write.sh", "bash /old/place/agent-toolkit/update.sh || true")
+
+    done = _install(tmp_path / "home", tmp_path, "--sync-only")
+    commands = [command for _event, _matcher, command, _timeout in _hooks(tmp_path / "home")]
+
+    assert done.returncode == 0, done.stderr
+    assert [command for command in commands if "/old/place" in command] == []
+    for one in (f"python3 {ROOT}/hooks/gate_hook.py", f"python3 {ROOT}/hooks/tdd_enforce.py", f"bash {ROOT}/hooks/check_doc_write.sh", f"bash {ROOT}/update.sh || true"):
+        assert commands.count(one) == 1, one
+
+
+def test_the_users_own_hooks_are_left_as_they_are(tmp_path):
+    own = ("/opt/team/update.sh", "bash /opt/team/update.sh --quiet", "/opt/team/hooks/check-doc-write.sh", "node /opt/team/session_init.py.js")
+    _settings(tmp_path / "home", *own)
+
+    _install(tmp_path / "home", tmp_path, "--sync-only")
+    commands = [command for _event, _matcher, command, _timeout in _hooks(tmp_path / "home")]
+
+    assert set(own) <= set(commands)
+    assert f"bash {ROOT}/update.sh || true" in commands and f"python3 {ROOT}/hooks/session_init.py" in commands

@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from project_files import agents_file
 import finalize_checks as checks
 from compliance import check_execution_plan_compliance, validate_execution_plan
 
@@ -59,7 +60,7 @@ def _skills_of_the_run(project_dir: Path) -> list[str]:
 
 def execution_plan_reasons(project_dir: Path) -> list[str]:
     """What blocks because of the execution plan: it cannot be used, or a planned skill did not run. Removes nothing."""
-    plan_file = Path(project_dir) / PLAN_RELATIVE
+    plan_file = agents_file(project_dir, PLAN_RELATIVE)
     if not plan_file.is_file():
         return []
     try:
@@ -81,6 +82,6 @@ def accept_plans(project_dir: Path) -> None:
         accepted = Path(project_dir) / ACCEPTED_RELATIVE
         accepted.parent.mkdir(parents=True, exist_ok=True)
         accepted.write_text(json.dumps({"head": _head(Path(project_dir)), "files": sorted(_open_source_files(Path(project_dir)))}) + "\n", encoding="utf-8")
-        (Path(project_dir) / PLAN_RELATIVE).unlink(missing_ok=True)
+        (agents_file(project_dir, PLAN_RELATIVE)).unlink(missing_ok=True)
     except OSError as exc:
         sys.stderr.write(f"finalize_report: could not remove the execution plan: {exc}\n")

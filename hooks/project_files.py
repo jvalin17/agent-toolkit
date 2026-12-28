@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
+_work_folder: Optional[Path] = None  # see work_in
 UNATTENDED_ENV = "AGENT_TOOLKIT_UNATTENDED"  # set by agent-toolkit-continue --headless
 
 
@@ -35,12 +36,54 @@ def project_home(folder: Path) -> Path:
     from project_root import resolve_project_root
 
     folder = Path(folder)
-    return folder if (folder / "gates.json").is_file() else resolve_project_root(folder)
+    if (folder / "gates.json").is_file():
+        return folder
+    root = resolve_project_root(folder)
+    above = list(folder.resolve().parents)
+    if root in above:
+        for between in above[:above.index(root)]:
+            if (between / "gates.json").is_file():  # a folder of the repository that was set up on its own
+                return between
+    return root
 
 
 def here() -> Path:
     """The project this hook runs for."""
     return project_home(Path.cwd())
+
+
+def work_in(folder: Path) -> None:
+    """Say where the work is done, for a script that is told so and may have been started somewhere else."""
+    global _work_folder
+    _work_folder = Path(folder)
+
+
+def work_folders(project_dir: Path) -> list:
+    """The folders of the project the agent may keep its work files in: from the one it works in up to the project's own.
+
+    An agent in a subfolder writes ``.scratch/`` there, and may not be allowed to write above it.
+    """
+    project_dir = Path(project_dir)
+    root, found = project_dir.resolve(), []
+    for start in (_work_folder, Path.cwd()):
+        folder = start.resolve() if start else root
+        if root in folder.parents:
+            found += [one for one in (folder, *folder.parents) if one not in found and root in one.parents]
+    return found + [project_dir]
+
+
+def agents_file(project_dir: Path, relative: Path) -> Path:
+    """Where the agent keeps this work file: of those there are, the one written last; the project's place when there is none."""
+    folders = work_folders(project_dir)
+    if len(folders) == 1:
+        return folders[0] / relative
+    written = []
+    for folder in folders:
+        try:
+            written.append(((folder / relative).stat().st_mtime, folder / relative))
+        except OSError:
+            continue
+    return max(written, key=lambda one: one[0])[1] if written else Path(project_dir) / relative
 
 
 def seen_from_the_project(file_path: str, project_dir: Path) -> str:

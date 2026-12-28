@@ -268,9 +268,9 @@ install_hooks() {
     ' "$SETTINGS_FILE" > "$tmp_file" 2>/dev/null && mv "$tmp_file" "$SETTINGS_FILE"
 
     # Add/update auto-update hook
-    if jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | contains("update.sh"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
+    if jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | test("update\\.sh \\|\\| true$"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
         jq --arg cmd "$update_command" '
-            .hooks.PreToolUse = [.hooks.PreToolUse[]? | if (.hooks[]? | .command | contains("update.sh")) then .hooks = [.hooks[]? | if (.command | contains("update.sh")) then .command = $cmd else . end] else . end]
+            .hooks.PreToolUse = [.hooks.PreToolUse[]? | if (.hooks[]? | .command | test("update\\.sh \\|\\| true$")) then .hooks = [.hooks[]? | if (.command | test("update\\.sh \\|\\| true$")) then .command = $cmd else . end] else . end]
         ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
         echo "  [updated] auto-update hook"
     else
@@ -486,21 +486,23 @@ install_hooks() {
 
     # Refresh all hook command paths to current toolkit (handles moved clone directory)
     if jq --arg tp "$toolkit_path" '
+      # Only commands in the form this installer writes: a hook of the user may have the same file name.
+      def ours(name): test("^(python3|bash) .+/hooks/" + name + "$");
       def refresh(cmd):
         if (cmd | type) != "string" then cmd
-        elif cmd | contains("update.sh") then ($tp + "/update.sh || true")
-        elif cmd | contains("gate_hook.py") or cmd | contains("/hooks/gate.py") then "python3 " + $tp + "/hooks/gate_hook.py"
-        elif cmd | contains("skill_passed.py") then "python3 " + $tp + "/hooks/skill_passed.py"
-        elif cmd | contains("gate_cleanup.py") then "python3 " + $tp + "/hooks/gate_cleanup.py"
-        elif cmd | contains("route_to_skill.py") then "python3 " + $tp + "/hooks/route_to_skill.py"
-        elif cmd | contains("session_init.py") then "python3 " + $tp + "/hooks/session_init.py"
-        elif cmd | contains("tdd_enforce.py") then "python3 " + $tp + "/hooks/tdd_enforce.py"
-        elif cmd | contains("session_monitor.py") then "python3 " + $tp + "/hooks/session_monitor.py"
-        elif cmd | contains("check_doc_write") then "bash " + $tp + "/hooks/check_doc_write.sh"
-        elif cmd | contains("skill_enforce.py") then "python3 " + $tp + "/hooks/skill_enforce.py"
-        elif cmd | contains("taxonomy_enforce.py") then "python3 " + $tp + "/hooks/taxonomy_enforce.py"
-        elif cmd | contains("deferral_detect.py") then "python3 " + $tp + "/hooks/deferral_detect.py"
-        elif cmd | contains("canary_check.py") then "python3 " + $tp + "/hooks/canary_check.py"
+        elif (cmd | test("^bash .+/update\\.sh \\|\\| true$")) then ("bash " + $tp + "/update.sh || true")
+        elif (cmd | ours("gate(_hook)?\\.py")) then "python3 " + $tp + "/hooks/gate_hook.py"
+        elif (cmd | ours("check_doc_write\\.(sh|py)")) then "bash " + $tp + "/hooks/check_doc_write.sh"
+        elif (cmd | ours("skill_passed\\.py")) then "python3 " + $tp + "/hooks/skill_passed.py"
+        elif (cmd | ours("gate_cleanup\\.py")) then "python3 " + $tp + "/hooks/gate_cleanup.py"
+        elif (cmd | ours("route_to_skill\\.py")) then "python3 " + $tp + "/hooks/route_to_skill.py"
+        elif (cmd | ours("session_init\\.py")) then "python3 " + $tp + "/hooks/session_init.py"
+        elif (cmd | ours("tdd_enforce\\.py")) then "python3 " + $tp + "/hooks/tdd_enforce.py"
+        elif (cmd | ours("session_monitor\\.py")) then "python3 " + $tp + "/hooks/session_monitor.py"
+        elif (cmd | ours("skill_enforce\\.py")) then "python3 " + $tp + "/hooks/skill_enforce.py"
+        elif (cmd | ours("taxonomy_enforce\\.py")) then "python3 " + $tp + "/hooks/taxonomy_enforce.py"
+        elif (cmd | ours("deferral_detect\\.py")) then "python3 " + $tp + "/hooks/deferral_detect.py"
+        elif (cmd | ours("canary_check\\.py")) then "python3 " + $tp + "/hooks/canary_check.py"
         else cmd end;
       walk(
         if type == "object" and has("command") and (.command | type == "string") then
@@ -515,6 +517,7 @@ install_hooks() {
         fi
     else
         rm -f "$tmp_file"
+        echo "  [error] the hook paths in $SETTINGS_FILE could not be brought up to date" >&2
     fi
 
     # Deduplicate hook entries (repeated install.sh runs can accumulate copies)

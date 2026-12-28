@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from project_files import agents_file, work_folders
 import pilot_assist_exam_honesty as honesty
 import pilot_assist_exam_run as runner
 import pilot_assist_record as work_record
@@ -75,7 +76,7 @@ def read_choice(project_dir: Path) -> Tuple[Optional[dict], str]:
 
     The choice is ``{"wanted": bool, "workflows": {id: name}}``.
     """
-    path = Path(project_dir) / CHOICE_RELATIVE
+    path = agents_file(project_dir, CHOICE_RELATIVE)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -238,7 +239,7 @@ def _check_cases(plan: dict, files: Dict[str, bytes], workflows: Dict[str, str])
 
 def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Optional[dict], List[str]]:
     """(the exam ready to run, problems). The exam is None when there is any problem."""
-    draft = Path(project_dir) / DRAFT_RELATIVE
+    draft = agents_file(project_dir, DRAFT_RELATIVE)
     if not draft.is_dir():
         return None, [f"there is no draft at {DRAFT_RELATIVE}"]
     plan, problems = _read_plan(draft)
@@ -261,7 +262,7 @@ def validate_draft(project_dir: Path, workflows: Dict[str, str]) -> Tuple[Option
 
 
 def draft_waiting(project_dir: Path) -> bool:
-    return (Path(project_dir) / DRAFT_RELATIVE / PLAN_NAME).is_file()
+    return agents_file(project_dir, DRAFT_RELATIVE / PLAN_NAME).is_file()
 
 
 def check_draft(project_dir: Path) -> Tuple[bool, str]:
@@ -284,9 +285,14 @@ def check_draft(project_dir: Path) -> Tuple[bool, str]:
     )
 
 
+def _remove_draft(project_dir: Path) -> None:
+    for folder in work_folders(project_dir):
+        shutil.rmtree(folder / DRAFT_RELATIVE, ignore_errors=True)
+
+
 def clear_draft(project_dir: Path) -> str:
     """Empty the draft. The author cannot delete a file in it any other way: no command may name the folder."""
-    shutil.rmtree(Path(project_dir) / DRAFT_RELATIVE, ignore_errors=True)
+    _remove_draft(project_dir)
     return "exam: the draft is empty."
 
 
@@ -315,7 +321,7 @@ def check(
     """
     project_dir = Path(project_dir)
     passed, printed = runner.run_cases(project_dir, exam, home, timeout, python)
-    shutil.rmtree(project_dir / DRAFT_RELATIVE, ignore_errors=True)
+    _remove_draft(project_dir)
     failed: Dict[str, str] = {}
     for case in exam["cases"]:
         if not passed[case["id"]] and case["workflow"] not in failed:
@@ -405,7 +411,7 @@ def _written_in_this_run(project_dir: Path, relative: Path) -> bool:
     run = work_record._read_run(project_dir) or {}
     try:
         started = calendar.timegm(time.strptime(str(run.get("started_at", "")), "%Y-%m-%dT%H:%M:%SZ"))  # UTC
-        return (Path(project_dir) / relative).stat().st_mtime >= started - 2
+        return agents_file(project_dir, relative).stat().st_mtime >= started - 2
     except (ValueError, OSError, OverflowError):
         return True
 

@@ -20,6 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from gate.attest import (  # noqa: E402
+    not_run,
     CheckResult,
     detect_and_run_lint,
     detect_and_run_tests,
@@ -125,8 +126,10 @@ def _check_stamps(project_dir: Path, findings: dict) -> list[str]:
             issues.append(f"{issue} (agent claimed reviewer_called: true)")
 
     impl_stamp = project_dir / ".gates" / "stamps" / "implementation"
-    exec_plan = project_dir / ".scratch" / "execution-plan.json"
-    from finalize_plans import plans_were_accepted
+    from finalize_plans import PLAN_RELATIVE, plans_were_accepted
+    from project_files import agents_file
+
+    exec_plan = agents_file(project_dir, PLAN_RELATIVE)
 
     if impl_stamp.is_file() and not exec_plan.is_file() and not plans_were_accepted(project_dir):
         issues.append(
@@ -198,7 +201,47 @@ def _maybe_spot_check(
 def _run_mechanical(project_dir: Path, config: dict) -> tuple[CheckResult, CheckResult]:
     test = detect_and_run_tests(project_dir, config)
     lint = detect_and_run_lint(project_dir, config)
+    from project_files import work_folders
+
+    # Nothing to run in the project: then what is there in the folder the work was done in.
+    for folder in [one for one in work_folders(project_dir) if one != project_dir]:
+        if not_run(test.detail) and not config.get("test_command"):
+            test = _said_where(detect_and_run_tests(folder, {}), folder, project_dir, test)
+        if not_run(lint.detail) and not config.get("lint_command"):
+            lint = _said_where(detect_and_run_lint(folder, {}), folder, project_dir, lint)
     return test, lint
+
+
+def _said_where(found: CheckResult, folder: Path, project_dir: Path, otherwise: CheckResult) -> CheckResult:
+    if not_run(found.detail):
+        return otherwise
+    return CheckResult(f"{found.name} (in {folder.relative_to(Path(project_dir).resolve())})", found.passed, found.detail)
+
+
+PROJECT_MARKS = ("Cargo.toml", "go.mod", "package.json", "pyproject.toml", "pytest.ini", "pom.xml", "build.gradle", "build.gradle.kts", "build.sbt",
+                 "Package.swift", "pubspec.yaml", "mix.exs")
+MAX_NAMED = 5
+
+
+def not_run_notes(project_dir: Path, test: CheckResult) -> list[str]:
+    """What the user must know when no test was run. It blocks nothing: a project may have none."""
+    if not not_run(test.detail) or test.detail.startswith("skipped inside pytest"):
+        return []
+    from project_files import work_folders
+
+    near = {}
+    for folder in work_folders(project_dir):
+        for mark in PROJECT_MARKS:
+            for found in [folder / mark, *folder.glob(f"[!.]*/{mark}")]:
+                if found.is_file() and "node_modules" not in found.parts:
+                    near.setdefault(found.resolve().parent, mark)
+    root = Path(project_dir).resolve()
+    named = ", ".join(f"{folder.relative_to(root).as_posix()} ({mark})" for folder, mark in list(near.items())[:MAX_NAMED] if folder != root)
+    return [
+        f"NO TESTS WERE RUN (non-blocking): {test.detail}. Tell the user: this pass says nothing about the tests. "
+        "To have them run, name the command as `test_command` with `agent-toolkit-setup --test-command \"...\"`"
+        + (f". Code was found in {named}" if named else "")
+    ]
 
 
 def _check_session_audit() -> dict:
