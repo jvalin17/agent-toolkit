@@ -144,8 +144,8 @@ def _response(
         "report_path": str(out_path.relative_to(project_dir)),
         "report_id": report_id,
         "gate_flag": str(gate_flag.relative_to(project_dir)) if gate_flag else None,
-        "mechanical": {"tests_passed": test.passed, "lint_passed": lint.passed},
-        "blocking_reasons": reasons,
+        "mechanical": {"tests_passed": test.passed, "tests_run": not checks.not_run(test.detail), "lint_passed": lint.passed},
+        "blocking_reasons": reasons + checks.not_run_notes(project_dir, test),
     })
     return checks._emit_response(payload, passed)
 
@@ -232,9 +232,11 @@ def finalize_assess(project_dir: Path, findings_path: Path) -> int:
 
 def project_of(findings_path: Path) -> Path:
     """The project the findings are about: the folder the gate looks in, also when they were written in a subfolder."""
-    from project_files import project_home
+    from project_files import project_home, work_in
 
-    return project_home(resolve_project_root(hint=findings_path))
+    folder = resolve_project_root(hint=findings_path)
+    work_in(folder)
+    return project_home(folder)
 
 
 def main(argv: list[str]) -> int:

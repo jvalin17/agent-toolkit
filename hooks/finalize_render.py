@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from finalize_common import EVAL_DIMENSION_WEIGHTS, inline, trim_detail
 from finalize_schema import grade_letter
-from gate.attest import CheckResult
+from gate.attest import CheckResult, not_run
 
 
 def _utc_date() -> str:
@@ -39,8 +39,7 @@ def _append_summary_and_gate(md: str, summary: str, final_marker: str, pass_line
 
 
 def mechanical_table(test: CheckResult, lint: CheckResult) -> str:
-    test_status = "passed" if test.passed else "FAILED"
-    lint_status = "passed" if lint.passed else "FAILED"
+    test_status, lint_status = ("NOT RUN" if not_run(one.detail) else "passed" if one.passed else "FAILED" for one in (test, lint))
     return f"""## Mechanical Re-run (hook-owned)
 
 | Check | Command | Result | Detail |

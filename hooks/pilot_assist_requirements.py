@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from project_files import agents_file
 import pilot_assist_record as work_record
 import pilot_assist_test_places as test_places
 from pilot_assist_test_places import LINES_ABOVE_A_TEST
@@ -76,7 +77,7 @@ def _clip(value: object) -> str:
 
 def read_agent_list(project_dir: Path) -> Tuple[Optional[Dict[str, str]], str, str]:
     """(id -> text, feature, problem). The list is None when the file is not there or cannot be used."""
-    path = Path(project_dir) / AGENT_LIST_RELATIVE
+    path = agents_file(project_dir, AGENT_LIST_RELATIVE)
     if not path.is_file():
         return None, "", ""
     try:

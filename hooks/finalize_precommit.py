@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from project_files import work_folders
 import finalize_checks as checks  # noqa: E402
 import finalize_plans as plans  # noqa: E402
 from compliance import (  # noqa: E402
@@ -187,14 +188,17 @@ def _changed_source_files(diff_text: str) -> list[str]:
     return changed
 
 
+def _test_plan_files(project_dir: Path) -> list[Path]:
+    return [plan for folder in work_folders(project_dir) for plan in sorted((folder / ".scratch").glob("test-plan_*.json"))]
+
+
 def _require_test_plan(project_dir: Path, diff_text: str) -> dict:
     """Block when source files were edited but no test plan exists anywhere."""
     not_blocked = {"blocked": False, "reasons": []}
     if not diff_text.strip() or not _changed_source_files(diff_text):
         return not_blocked
 
-    scratch = project_dir / ".scratch"
-    if scratch.is_dir() and list(scratch.glob("test-plan_*.json")):
+    if _test_plan_files(project_dir):
         return not_blocked
     if plans.plans_were_accepted(project_dir):
         return not_blocked
@@ -220,8 +224,7 @@ def _check_test_plans(project_dir: Path) -> dict:
 
     Returns {blocked, reasons, plans} where plans are the valid ones (for cleanup).
     """
-    scratch = project_dir / ".scratch"
-    plan_files = sorted(scratch.glob("test-plan_*.json")) if scratch.is_dir() else []
+    plan_files = _test_plan_files(project_dir)
     reasons: list[str] = []
     valid_plans: list[dict] = []
 
@@ -235,7 +238,8 @@ def _check_test_plans(project_dir: Path) -> dict:
         if errors:
             reasons.append(f"test plan {plan_file.name}: invalid — {'; '.join(errors)}")
             continue
-        missing = check_test_plan_coverage(plan, project_dir)
+        # A plan may name its files from the folder it is in, or from the project.
+        missing = min((check_test_plan_coverage(plan, folder) for folder in (project_dir, plan_file.parent.parent)), key=len)
         if missing:
             reasons.append(
                 f"test plan '{plan['feature']}': {len(missing)} case(s) not covered — "
@@ -294,7 +298,7 @@ def _cleanup_test_plans(project_dir: Path, plans: list[dict]) -> None:
         content += "\n" + "\n\n".join(summaries) + "\n"
         state_file.write_text(_compress_test_plans_section(content), encoding="utf-8")
 
-    for plan_file in (project_dir / ".scratch").glob("test-plan_*.json"):
+    for plan_file in _test_plan_files(project_dir):
         try:
             plan_file.unlink()
         except OSError as exc:
@@ -432,7 +436,8 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
         config=config, session_audit_skills=skill_audit,
     )
 
-    # Non-blocking warnings: random spot check, UI changes without E2E
+    # Non-blocking warnings: no tests, random spot check, UI changes without E2E
+    reasons.extend(checks.not_run_notes(project_dir, test))
     for w in checks._maybe_spot_check(_changed_files_for_spot_check(project_dir), current_mode.name):
         reasons.append(f"SPOT CHECK (non-blocking): {w}")
     for w in diff["ui_without_e2e"]:
@@ -472,7 +477,7 @@ def finalize_precommit(project_dir: Path, findings_path: Path) -> int:
             "report_path": str(out_path.relative_to(project_dir)),
             "report_id": report_id,
             "gate_flag": str(gate_flag.relative_to(project_dir)) if gate_flag else None,
-            "mechanical": {"tests_passed": test.passed, "lint_passed": lint.passed},
+            "mechanical": {"tests_passed": test.passed, "tests_run": not checks.not_run(test.detail), "lint_passed": lint.passed},
             "blocking_reasons": reasons,
             "session_audit": session_audit,
         },

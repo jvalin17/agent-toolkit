@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ import pilot_door  # noqa: E402
 from pilot_door import push_requires  # noqa: E402
 from gate_hook import _verify_signed_gate, check_gate_flags, load_gate_config  # noqa: E402
 from mode_resolver import resolve_mode_from_config  # noqa: E402
+from project_files import project_home, work_in  # noqa: E402
 
 
 def _required_for(project_dir: Path, action: str) -> list:
@@ -72,7 +74,7 @@ def cmd_doctor(project_dir: Path) -> int:
     return doctor.exit_code(sections)
 
 
-def cmd_commit(project_dir: Path, message: str, extra: list) -> int:
+def cmd_commit(project_dir: Path, message: str, extra: list, folder: Path) -> int:
     ok, missing = gate_ready(project_dir, "commit")
     if not ok:
         print(
@@ -81,7 +83,7 @@ def cmd_commit(project_dir: Path, message: str, extra: list) -> int:
         )
         return 1
     args = ["git", "commit", "-m", message] + extra
-    code = subprocess.call(args, cwd=str(project_dir))
+    code = subprocess.call(args, cwd=str(folder))
     if code == 0:
         _note_commit_for_pilot_assist(project_dir)
     return code
@@ -96,7 +98,7 @@ def _note_commit_for_pilot_assist(project_dir: Path) -> None:
         print(f"atk: could not write the pilot-assist record: {exc}", file=sys.stderr)
 
 
-def cmd_push(project_dir: Path, extra: list) -> int:
+def cmd_push(project_dir: Path, extra: list, folder: Path) -> int:
     ok, missing = gate_ready(project_dir, "push")
     if not ok:
         print(
@@ -105,10 +107,10 @@ def cmd_push(project_dir: Path, extra: list) -> int:
         )
         return 1
     args = ["git", "push"] + extra
-    return subprocess.call(args, cwd=str(project_dir))
+    return subprocess.call(args, cwd=str(folder))
 
 
-def cmd_git(project_dir: Path, git_args: list) -> int:
+def cmd_git(project_dir: Path, git_args: list, folder: Path) -> int:
     """Proxy git; intercept commit/push."""
     joined = " ".join(git_args)
     if "commit" in git_args:
@@ -121,7 +123,7 @@ def cmd_git(project_dir: Path, git_args: list) -> int:
         if not ok:
             print(f"atk-git: push blocked — {', '.join(missing)}", file=sys.stderr)
             return 1
-    return subprocess.call(["git"] + git_args, cwd=str(project_dir))
+    return subprocess.call(["git"] + git_args, cwd=str(folder))
 
 
 def main(argv=None) -> int:
@@ -145,7 +147,12 @@ def main(argv=None) -> int:
     p_git.add_argument("git_args", nargs=argparse.REMAINDER)
 
     args = parser.parse_args(argv)
-    project = Path(args.project).resolve()
+    # Settings, passes and records are the project's, as for the hooks; git and file names go by the folder that was named.
+    folder = Path(args.project).resolve()
+    project = project_home(folder)
+    work_in(folder)
+    if getattr(args, "file", "") and project != folder:
+        args.file = os.path.relpath(folder / args.file, Path(project).resolve())
 
     if args.cmd == "doctor":
         return cmd_doctor(project)
@@ -154,14 +161,14 @@ def main(argv=None) -> int:
     if args.cmd == "pilot-assist":
         return pilot_door.run_command(project, args)
     if args.cmd == "commit":
-        return cmd_commit(project, args.message, args.extra)
+        return cmd_commit(project, args.message, args.extra, folder)
     if args.cmd == "push":
-        return cmd_push(project, args.extra)
+        return cmd_push(project, args.extra, folder)
     if args.cmd == "git":
         git_args = args.git_args
         if git_args and git_args[0] == "--":
             git_args = git_args[1:]
-        return cmd_git(project, git_args)
+        return cmd_git(project, git_args, folder)
     return 1
 
 

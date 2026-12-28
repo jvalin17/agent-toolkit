@@ -34,6 +34,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from project_files import agents_file
+
 CONFIG_CAP = "role_agent_cap"
 CONFIG_DEDICATED = "dedicated_roles"
 DEFAULT_CAP = 4
@@ -56,7 +58,7 @@ def _config(project_dir: Path) -> dict:
 
 def read_checks(project_dir: Path) -> Tuple[List[dict], str]:
     """(entries as {"role", "input", "verdict"}, problem). No entries and no problem when there is no file."""
-    path = Path(project_dir) / CHECKS_RELATIVE
+    path = agents_file(project_dir, CHECKS_RELATIVE)
     if not path.is_file():
         return [], ""
     try:
@@ -95,7 +97,7 @@ def detected_roles(project_dir: Path) -> List[str]:
 def active_roles(project_dir: Path) -> List[str]:
     """The roles of the run's own list; an empty list is the stated choice that none has a say. With no usable file the project's files decide."""
     entries, problem = read_checks(project_dir)
-    if (Path(project_dir) / CHECKS_RELATIVE).is_file() and not problem:
+    if (agents_file(project_dir, CHECKS_RELATIVE)).is_file() and not problem:
         return [entry["role"] for entry in entries]
     return detected_roles(project_dir)
 
@@ -183,7 +185,7 @@ def reviewer_gaps(project_dir: Path) -> List[str]:
         project_dir = Path(project_dir)
         if not run_is_going(project_dir):
             return []
-        if not (project_dir / CHECKS_RELATIVE).is_file() and not _kept_inputs(project_dir):
+        if not agents_file(project_dir, CHECKS_RELATIVE).is_file() and not _kept_inputs(project_dir):
             return [
                 f"role checks: there is no {CHECKS_RELATIVE}. Write one entry for each role that has a say in this work; "
                 'when none has, write {"roles": []} and tell the user that no role reviewed it'

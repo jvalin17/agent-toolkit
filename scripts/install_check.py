@@ -15,6 +15,7 @@ Usage:
   install_check.py plugin [--claude-home DIR]      exit 3 when the plugin copy is enabled
   install_check.py links --toolkit DIR [--remove] FOLDER...
   install_check.py matcher --settings FILE         add the tools the session monitor must see
+  install_check.py paths --settings FILE --toolkit DIR   point the toolkit's hooks to the folder it is in now
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -175,6 +177,63 @@ def _widen_matcher(settings: Path) -> int:
     return 0
 
 
+# A command in the form install.sh writes it, whole: a longer one that ends like it is somebody else's.
+HOOK_COMMAND = re.compile(r"(?:python3|bash) (?P<folder>/[^;&|<>`$\n]*)/hooks/(?P<script>[\w-]+\.(?:py|sh))")
+UPDATE_COMMAND = re.compile(r"(?:bash )?(?P<folder>/[^;&|<>`$\n]*)/update\.sh(?: \|\| true)?")
+SCRIPT_NOW = {
+    "gate.sh": "gate_hook.py", "gate.py": "gate_hook.py", "skill-passed.sh": "skill_passed.py", "gate-cleanup.sh": "gate_cleanup.py",
+    "tdd-enforce.sh": "tdd_enforce.py", "route-to-skill.sh": "route_to_skill.py", "check_doc_write.py": "check_doc_write.sh",
+}
+SCRIPTS = frozenset({
+    "gate_hook.py", "skill_passed.py", "gate_cleanup.py", "route_to_skill.py", "session_init.py", "tdd_enforce.py", "session_monitor.py",
+    "skill_enforce.py", "taxonomy_enforce.py", "deferral_detect.py", "canary_check.py", "check_doc_write.sh",
+})
+# Names no other program is likely to have. A folder counts as the toolkit's only with one of these registered from it:
+# the folder itself may be gone, and a user's own hook may be called gate.py, session_init.py or update.sh.
+ONLY_THE_TOOLKITS = frozenset({"gate_hook.py", "skill_passed.py", "route_to_skill.py", "taxonomy_enforce.py", "skill-passed.sh", "route-to-skill.sh", "tdd-enforce.sh"})
+
+
+def _hooks_of(data: object) -> list[dict]:
+    events = data.get("hooks") if isinstance(data, dict) else None
+    entries = [entry for event in events.values() if isinstance(event, list) for entry in event] if isinstance(events, dict) else []
+    return [hook for entry in entries if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
+            for hook in entry["hooks"] if isinstance(hook, dict) and isinstance(hook.get("command"), str)]
+
+
+def refresh_paths(settings: Path, toolkit: Path) -> int:
+    """Point the toolkit's hooks to the scripts in ``toolkit``. Returns how many commands were changed."""
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    hooks = _hooks_of(data)
+    matches = [(hook, HOOK_COMMAND.fullmatch(hook["command"]), UPDATE_COMMAND.fullmatch(hook["command"])) for hook in hooks]
+    ours = {found["folder"] for _hook, found, _update in matches if found and found["script"] in ONLY_THE_TOOLKITS}
+    changed = 0
+    for hook, found, update in matches:
+        now = hook["command"]
+        if found and found["folder"] in ours:
+            script = SCRIPT_NOW.get(found["script"], found["script"])
+            if script in SCRIPTS:
+                now = f"{'bash' if script.endswith('.sh') else 'python3'} {toolkit}/hooks/{script}"
+        elif update and update["folder"] in ours:
+            now = f"bash {toolkit}/update.sh || true"
+        if now != hook["command"]:
+            hook["command"] = now
+            changed += 1
+    if changed:
+        settings.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return changed
+
+
+def _refresh_paths(settings: Path, toolkit: Path) -> int:
+    try:
+        changed = refresh_paths(settings, toolkit)
+    except (OSError, ValueError) as exc:
+        print(f"  [error] the hook paths in {settings} could not be brought up to date: {exc}", file=sys.stderr)
+        return 0  # the rest of the install goes on
+    if changed:
+        print(f"  [updated] {changed} hook paths → {toolkit}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -186,7 +245,12 @@ def main(argv: list[str] | None = None) -> int:
     links.add_argument("folders", type=Path, nargs="+")
     matcher = commands.add_parser("matcher")
     matcher.add_argument("--settings", type=Path, required=True)
+    paths = commands.add_parser("paths")
+    paths.add_argument("--settings", type=Path, required=True)
+    paths.add_argument("--toolkit", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "paths":
+        return _refresh_paths(args.settings, args.toolkit)
     if args.command == "plugin":
         return _check_plugin(args.claude_home)
     if args.command == "matcher":

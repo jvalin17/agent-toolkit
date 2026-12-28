@@ -10,6 +10,10 @@ agent-toolkit-setup --guarded      # production → mode: standard
 agent-toolkit-setup --lockdown     # → mode: safe
 ```
 
+**Working in a subfolder?** The nearest `gates.json` counts, from the folder you are in up to the top of the git repository. Without one of its own, a subfolder belongs to the project around it: that project's settings, passes and reports. To make it a project of its own, open the session there and type `toolkit setup here recommended`, or run `agent-toolkit-setup --project-dir <folder>`. From the chat it cannot get weaker checks than the project around it. A commit from there that takes files outside the folder still needs the surrounding project's pass.
+
+**No tests to run?** The toolkit looks for the project's usual test tool in the project's folder, then in the folder you work in. When it finds none, the report says `NOT RUN`. Code in a deeper folder needs the command: `agent-toolkit-setup --test-command "cargo test --manifest-path code/Cargo.toml"`.
+
 ## Presets
 
 | Preset | Sets `mode` | Typical use |

@@ -3,7 +3,7 @@
 The toolkit is a Python package. Install a release and import it, run its commands, or talk to its MCP server. All three read the same skills, roles and host files.
 
 ```bash
-pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.0"
+pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.1"
 ```
 
 Python 3.9 or later. Nothing outside the standard library is required. Two extras: `agent-toolkit[signed]` for signed gates (PyJWT) and `agent-toolkit[learn]` for `roles/learn.py` (httpx).
@@ -61,7 +61,7 @@ report.ok, report.problems, report.text
 - The names in `agent_toolkit.__all__`, their signatures and the keys shown above keep their meaning while `API_VERSION` is the same. A breaking change raises `API_VERSION` and the major version. `tests/test_public_api.py` fails when a name or signature changes.
 - New names and new keys in returned dicts can arrive in any release.
 - Everything else is internal: the modules under `hooks/`, `scripts/`, `roles/` and `gate/`, the layout of the files, and the text of skills and roles. Text is content and changes often; do not parse it.
-- Before 1.0, a minor release (0.3.0) may still change the surface. It will say so in its notes and raise `API_VERSION`.
+- Before 1.0, a minor release (0.4.0) may still change the surface. It will say so in its notes and raise `API_VERSION`.
 
 ### Limits to know about
 

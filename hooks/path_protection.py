@@ -208,7 +208,7 @@ EXAM_USER_COMMAND = re.compile(
 )
 # The answer to the start questions is a line the user types (hooks/setup_in_chat.py): no command may type it.
 USERS_LINE = re.compile(
-    r"toolkit[ -]setup[\s:]+(?:recommended|later|\d)|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S", re.IGNORECASE
+    r"toolkit[ -]setup[\s:]+(?:here[\s:]+)?(?:recommended|later|\d)|/(?:agent-toolkit:)?toolkit[_-]settings\s+[a-z_-]+[\s=]+\S", re.IGNORECASE
 )
 ANSWERS_BY_CODE = re.compile(r"(?:import\s+|\bfrom\s+)(?:setup|settings)_in_chat\b|(?:setup|settings)_in_chat\.(?:answer|handle)")
 READS_PROMPTS = re.compile(r"\b(?:route_to_skill|host_hook)\b")
