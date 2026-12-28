@@ -175,25 +175,40 @@ def _cancel_precommit(project_dir: Path) -> bool:
         return False
 
 
+def _home_of(file: Path) -> Path:
+    folder = file.parent
+    while not folder.is_dir():  # a file in a folder that is not there yet
+        folder = folder.parent
+    return project_home(folder)
+
+
+def _projects_with(project: Path) -> list:
+    """The project, and the one around it when it is a folder with settings of its own."""
+    from gate_around import project_around
+
+    around = project_around(project)
+    return [project, around] if around else [project]
+
+
 def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
     """Clear precommit-passed if a Bash command writes to source files."""
     if _detect_bash_source_write(command):
-        _cancel_precommit(project_home(project_dir))
+        for project in _projects_with(project_home(project_dir)):
+            _cancel_precommit(project)
 
 
 def _invalidate_precommit_on_edit(tool_name: str, file_path: str, project_dir: Path) -> Optional[str]:
     """Clear precommit-passed after an edit to a file of the project; what to tell the agent when it did."""
     if tool_name not in _FILE_EDIT_TOOLS:
         return None
+    project = project_home(project_dir)
+    whose = _projects_with(project)
     if file_path:  # a tool that names no file may have changed any
-        root = project_home(project_dir).resolve()
-        try:
-            relative = (Path(project_dir).resolve() / file_path).resolve().relative_to(root).as_posix()
-        except ValueError:
-            return None  # another project's file
-        if _LEAVES_THE_PASS.search(relative):
-            return None
-    if not _cancel_precommit(project_home(project_dir)):
+        full = (Path(project_dir).resolve() / file_path).resolve()
+        if project.resolve() in full.parents:
+            whose += [_home_of(full)]  # a folder in it may be a project of its own, with a pass of its own
+        whose = [one for one in whose if one.resolve() in full.parents and not _LEAVES_THE_PASS.search(full.relative_to(one.resolve()).as_posix())]
+    if not [one for one in whose if _cancel_precommit(one)]:
         return None
     return (
         f"The precommit pass was cancelled: {Path(file_path).name or 'a file'} was edited after it. "

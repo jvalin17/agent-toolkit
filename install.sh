@@ -267,39 +267,19 @@ install_hooks() {
         .hooks.PostToolUse = [(.hooks.PostToolUse // [])[] | select(.hooks | all(.command | ((contains("precommit-passed") | not) and (contains("post-commit-cleanup") | not))))]
     ' "$SETTINGS_FILE" > "$tmp_file" 2>/dev/null && mv "$tmp_file" "$SETTINGS_FILE"
 
-    # Add/update auto-update hook
-    if jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | test("update\\.sh \\|\\| true$"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
-        jq --arg cmd "$update_command" '
-            .hooks.PreToolUse = [.hooks.PreToolUse[]? | if (.hooks[]? | .command | test("update\\.sh \\|\\| true$")) then .hooks = [.hooks[]? | if (.command | test("update\\.sh \\|\\| true$")) then .command = $cmd else . end] else . end]
-        ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
-        echo "  [updated] auto-update hook"
-    else
+    # Hooks an earlier version wrote, or this one in a folder it was moved from: point them to the scripts that are here now
+    python3 "$SCRIPT_DIR/scripts/install_check.py" paths --settings "$SETTINGS_FILE" --toolkit "$toolkit_path"
+
+    # Add auto-update hook
+    if ! jq -e --arg cmd "$update_command" '.hooks.PreToolUse[]? | select(.hooks[]? | .command == $cmd)' "$SETTINGS_FILE" > /dev/null 2>&1; then
         jq --arg cmd "$update_command" '
             .hooks //= {} | .hooks.PreToolUse //= [] |
             .hooks.PreToolUse += [{"matcher": "Skill", "hooks": [{"type": "command", "command": $cmd, "timeout": 10, "statusMessage": "Checking for toolkit updates..."}]}]
         ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
         echo "  [installed] auto-update hook"
+    else
+        echo "  [skip] auto-update hook (already installed)"
     fi
-
-    # Migrate bash hooks → Python hooks
-    local bash_py_migrations=(
-        "gate.sh:gate_hook.py:PreToolUse"
-        "gate.py:gate_hook.py:PreToolUse"
-        "skill-passed.sh:skill_passed.py:PostToolUse"
-        "gate-cleanup.sh:gate_cleanup.py:PostToolUse"
-        "tdd-enforce.sh:tdd_enforce.py:PreToolUse"
-        "route-to-skill.sh:route_to_skill.py:UserPromptSubmit"
-    )
-    for migration in "${bash_py_migrations[@]}"; do
-        IFS=':' read -r old_name new_name event <<< "$migration"
-        if jq -e ".hooks.${event}[]? | select(.hooks[]? | .command | contains(\"${old_name}\"))" "$SETTINGS_FILE" > /dev/null 2>&1; then
-            local new_cmd="python3 $toolkit_path/hooks/$new_name"
-            jq --arg old "$old_name" --arg new "$new_cmd" --arg evt "$event" '
-                .hooks[($evt)] = [.hooks[($evt)][] | if (.hooks[]? | .command | contains($old)) then .hooks = [.hooks[] | if (.command | contains($old)) then .command = $new else . end] else . end]
-            ' "$SETTINGS_FILE" > "$tmp_file" && mv "$tmp_file" "$SETTINGS_FILE"
-            echo "  [migrated] $old_name → $new_name"
-        fi
-    done
 
     # Add gate hook
     if ! jq -e '.hooks.PreToolUse[]? | select(.hooks[]? | .command | contains("gate_hook.py"))' "$SETTINGS_FILE" > /dev/null 2>&1; then
@@ -482,42 +462,6 @@ install_hooks() {
         echo "  [installed] session init hook (loads toolkit rules at session start)"
     else
         echo "  [skip] session init hook (already installed)"
-    fi
-
-    # Refresh all hook command paths to current toolkit (handles moved clone directory)
-    if jq --arg tp "$toolkit_path" '
-      # Only commands in the form this installer writes: a hook of the user may have the same file name.
-      def ours(name): test("^(python3|bash) .+/hooks/" + name + "$");
-      def refresh(cmd):
-        if (cmd | type) != "string" then cmd
-        elif (cmd | test("^bash .+/update\\.sh \\|\\| true$")) then ("bash " + $tp + "/update.sh || true")
-        elif (cmd | ours("gate(_hook)?\\.py")) then "python3 " + $tp + "/hooks/gate_hook.py"
-        elif (cmd | ours("check_doc_write\\.(sh|py)")) then "bash " + $tp + "/hooks/check_doc_write.sh"
-        elif (cmd | ours("skill_passed\\.py")) then "python3 " + $tp + "/hooks/skill_passed.py"
-        elif (cmd | ours("gate_cleanup\\.py")) then "python3 " + $tp + "/hooks/gate_cleanup.py"
-        elif (cmd | ours("route_to_skill\\.py")) then "python3 " + $tp + "/hooks/route_to_skill.py"
-        elif (cmd | ours("session_init\\.py")) then "python3 " + $tp + "/hooks/session_init.py"
-        elif (cmd | ours("tdd_enforce\\.py")) then "python3 " + $tp + "/hooks/tdd_enforce.py"
-        elif (cmd | ours("session_monitor\\.py")) then "python3 " + $tp + "/hooks/session_monitor.py"
-        elif (cmd | ours("skill_enforce\\.py")) then "python3 " + $tp + "/hooks/skill_enforce.py"
-        elif (cmd | ours("taxonomy_enforce\\.py")) then "python3 " + $tp + "/hooks/taxonomy_enforce.py"
-        elif (cmd | ours("deferral_detect\\.py")) then "python3 " + $tp + "/hooks/deferral_detect.py"
-        elif (cmd | ours("canary_check\\.py")) then "python3 " + $tp + "/hooks/canary_check.py"
-        else cmd end;
-      walk(
-        if type == "object" and has("command") and (.command | type == "string") then
-          .command = refresh(.command)
-        else .
-        end
-      )
-    ' "$SETTINGS_FILE" > "$tmp_file" 2>/dev/null; then
-        mv "$tmp_file" "$SETTINGS_FILE"
-        if [ "$SYNC_ONLY" != "1" ]; then
-            echo "  [updated] hook paths → $toolkit_path"
-        fi
-    else
-        rm -f "$tmp_file"
-        echo "  [error] the hook paths in $SETTINGS_FILE could not be brought up to date" >&2
     fi
 
     # Deduplicate hook entries (repeated install.sh runs can accumulate copies)

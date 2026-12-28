@@ -41,6 +41,7 @@ if str(_TOOLKIT_ROOT) not in sys.path:
 
 from gate.flags import verify_flag  # noqa: E402
 from project_files import enclosing_settings_folder, here, main_worktree_of  # noqa: E402
+from gate_around import held_by_the_project_around  # noqa: E402
 from hook_io import context_json as make_hook_response  # noqa: E402,F401 — context injection, non-blocking
 # Skills that modify code: a stamp of theirs newer than precommit makes that pass stale
 from toolkit_names import CODE_CHANGE_STAMPS as _CODE_CHANGE_STAMPS  # noqa: E402
@@ -519,10 +520,13 @@ def run_gate(
             verify_error = _verify_signed_gate(project_dir, action)
             if verify_error:
                 return gate_finish(verify_error)
-            continue
-        exit_code, output = _run_legacy_gate(project_dir, config, action, gate_finish)
-        if output:
-            return exit_code, output
+        else:
+            exit_code, output = _run_legacy_gate(project_dir, config, action, gate_finish)
+            if output:
+                return exit_code, output
+        held = held_by_the_project_around(project_dir, action, command, Path.cwd())
+        if held:
+            return gate_finish(held)
     _note_commit_attempt(project_dir, actions)
     return 0, ""
 

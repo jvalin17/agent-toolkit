@@ -123,6 +123,16 @@ def _note_gated_commit(project_dir: Path) -> None:
         sys.stderr.write(f"gate_cleanup: could not record the gated commit: {exc}\n")
 
 
+def _use_up_the_pass_around(project_dir: Path) -> None:
+    """A folder that is a project of its own may have committed files of the project around it."""
+    from gate_around import project_around
+
+    around = project_around(project_dir)
+    if around:
+        _remove_gate_flags(around / ".gates", COMMIT_GATE_FLAGS)
+        _clear_signed_gate_files(around)
+
+
 def run_gate_cleanup(
     stdin_input: str,
     project_dir: Path,
@@ -148,6 +158,7 @@ def run_gate_cleanup(
         _clear_stamps(gates_dir)
         _clear_signed_gate_files(project_dir)
         _note_gated_commit(project_dir)
+        _use_up_the_pass_around(project_dir)
 
     if has_push:
         _remove_gate_flags(gates_dir, PUSH_GATE_FLAGS)

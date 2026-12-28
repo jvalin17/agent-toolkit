@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from project_files import agents_file
+from project_files import agents_file, work_folders
 import finalize_checks as checks
 from compliance import check_execution_plan_compliance, validate_execution_plan
 
@@ -82,6 +82,7 @@ def accept_plans(project_dir: Path) -> None:
         accepted = Path(project_dir) / ACCEPTED_RELATIVE
         accepted.parent.mkdir(parents=True, exist_ok=True)
         accepted.write_text(json.dumps({"head": _head(Path(project_dir)), "files": sorted(_open_source_files(Path(project_dir)))}) + "\n", encoding="utf-8")
-        (agents_file(project_dir, PLAN_RELATIVE)).unlink(missing_ok=True)
+        for folder in work_folders(project_dir):  # an older one in another folder must not come back in its place
+            (folder / PLAN_RELATIVE).unlink(missing_ok=True)
     except OSError as exc:
         sys.stderr.write(f"finalize_report: could not remove the execution plan: {exc}\n")

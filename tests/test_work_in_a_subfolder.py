@@ -304,3 +304,112 @@ class TestAtkInASubfolder:
         written = "".join(path.read_text() for path in garden.rglob("*.jsonl"))
         assert '"pebbles/code/grid.py"' in written
         assert not (garden / "pebbles" / ".session").exists() and not (garden / "pebbles" / "docs").exists()
+
+
+class TestACommitTakesFilesOutsideTheFolder:
+    """Found by the review of 2026-12-28: the folder's own pass let files of the project around it through, with none of its checks."""
+
+    @pytest.fixture
+    def pebbles(self, garden):
+        (garden / "app.py").write_text("TOTAL = 1\n")
+        subprocess.run([*GIT, "add", "app.py", "pebbles/code"], cwd=garden, check=True)
+        subprocess.run([*GIT, "commit", "-qm", "start"], cwd=garden, check=True)
+        (garden / ".git" / "info" / "exclude").write_text(".gates\n.session\n.scratch\nreports\ngates.json\n")
+        folder = garden / "pebbles"
+        (folder / "gates.json").write_text('{"mode": "default"}\n')
+        self._pass(folder)
+        return folder
+
+    def _pass(self, project):
+        from gate.flags import write_flag
+
+        return write_flag(project, "precommit", "READY")
+
+    def _hook(self, name, event, folder):
+        done = subprocess.run([sys.executable, str(ROOT / "hooks" / name)], input=json.dumps(event), cwd=folder, env=_env(), capture_output=True, text=True, timeout=60)
+        assert "Traceback" not in done.stderr, done.stderr
+        return done.stdout
+
+    def _commit(self, folder, command='git commit -m "looks"'):
+        return self._hook("gate_hook.py", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}, folder)
+
+    def test_its_own_files_need_its_own_pass_only(self, pebbles):
+        (pebbles / "code" / "grid.py").write_text("SIZE = 4\n")
+        subprocess.run([*GIT, "add", "."], cwd=pebbles, check=True)
+
+        assert self._commit(pebbles) == ""
+
+    def test_a_file_outside_that_is_staged_needs_the_pass_of_the_project_around(self, pebbles, garden):
+        (garden / "app.py").write_text("TOTAL = 2\n")
+        subprocess.run([*GIT, "add", "app.py"], cwd=garden, check=True)
+
+        said = self._commit(pebbles)
+        assert '"block"' in said and "app.py" in said and "missing" not in said.split("app.py")[0]
+
+        self._pass(garden)
+        assert self._commit(pebbles) == ""
+
+    @pytest.mark.parametrize("command", [
+        "git commit -am looks", "git commit --all -m looks", "git add -A && git commit -m looks", "git add ../app.py && git commit -m looks",
+        "git commit ../app.py -m looks", "git commit -q ../app.py -m looks", "cd .. && git add . && git commit -m looks", "git -C .. commit -m looks", "bash -c 'git commit -am looks'",
+        "git add :/ && git commit -m looks", "git add $FILES && git commit -m looks",
+    ])
+    def test_a_command_that_could_take_it_is_held(self, pebbles, garden, command):
+        (garden / "app.py").write_text("TOTAL = 2\n")
+
+        assert '"block"' in self._commit(pebbles, command)
+
+    @pytest.mark.parametrize("command", [
+        "git commit -m looks", "git add . && git commit -m 'looks of ../app.py'", "git add code/grid.py && git commit -q -m looks && git status",
+        "git status; git commit --amend --no-edit", "git add -A . && git commit -m looks",
+    ])
+    def test_an_edit_outside_that_the_command_leaves_alone_holds_nothing(self, pebbles, garden, command):
+        (garden / "app.py").write_text("TOTAL = 2\n")
+        (garden / "notes.txt").write_text("later\n")
+
+        assert self._commit(pebbles, command) == ""
+
+    def test_a_project_around_that_checks_no_commits_asks_for_nothing(self, pebbles, garden):
+        (garden / "gates.json").write_text('{"mode": "minimal"}\n')
+
+        (garden / "app.py").write_text("TOTAL = 2\n")
+        assert self._commit(pebbles, "git commit -am looks") == ""
+
+    def test_the_commit_uses_up_both_passes(self, pebbles, garden):
+        outer = self._pass(garden)
+        self._hook("gate_cleanup.py", {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "git commit -m looks"}, "tool_response": {}}, pebbles)
+
+        assert not outer.exists() and not (pebbles / ".gates" / "precommit-passed").exists()
+
+    @pytest.mark.parametrize("session, file", [("pebbles", "../app.py"), ("pebbles", "code/grid.py"), (".", "pebbles/code/grid.py")])
+    def test_an_edit_cancels_every_pass_the_file_counts_for(self, pebbles, garden, session, file):
+        outer, inner = self._pass(garden), pebbles / ".gates" / "precommit-passed"
+        folder = garden / session
+        self._hook("session_monitor.py", {"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_result": "ok", "tool_input": {"file_path": str((folder / file).resolve())}}, folder)
+
+        assert not outer.exists()
+        assert inner.exists() is file.endswith("app.py")
+
+
+class TestHereInASecondWorktree:
+    def test_the_folder_is_set_up_and_the_main_checkout_is_left_alone(self, garden, tmp_path):
+        subprocess.run([*GIT, "add", "pebbles"], cwd=garden, check=True)
+        subprocess.run([*GIT, "commit", "-qm", "start"], cwd=garden, check=True)
+        second = tmp_path / "second"
+        subprocess.run([*GIT, "worktree", "add", "-q", str(second)], cwd=garden, check=True, capture_output=True)
+        before = (garden / "gates.json").read_text()
+
+        _type(second / "pebbles", "toolkit setup here recommended")
+
+        assert (garden / "gates.json").read_text() == before
+        assert (second / "pebbles" / "gates.json").is_file()
+
+
+def test_an_older_plan_does_not_come_back(garden, monkeypatch):
+    import finalize_plans
+
+    old, new = _write(garden, "execution-plan.json", PLAN, age=600), _write(garden / "pebbles", "execution-plan.json", PLAN)
+    monkeypatch.chdir(garden / "pebbles")
+    finalize_plans.accept_plans(garden)
+
+    assert not old.exists() and not new.exists()

@@ -98,7 +98,8 @@ def test_hooks_of_a_moved_toolkit_are_pointed_to_where_it_is_now(tmp_path):
 
 
 def test_the_users_own_hooks_are_left_as_they_are(tmp_path):
-    own = ("/opt/team/update.sh", "bash /opt/team/update.sh --quiet", "/opt/team/hooks/check-doc-write.sh", "node /opt/team/session_init.py.js")
+    own = ("python3 /opt/team/hooks/gate.py", "python3 /opt/team/hooks/session_init.py", "bash /opt/team/update.sh || true", "bash /opt/team/navigate.sh",
+           "cd /tmp && python3 /old/agent-toolkit/hooks/gate_hook.py", "/opt/team/update.sh", "bash /opt/team/update.sh --quiet", "/opt/team/hooks/check-doc-write.sh", "node /opt/team/session_init.py.js")
     _settings(tmp_path / "home", *own)
 
     _install(tmp_path / "home", tmp_path, "--sync-only")
@@ -106,3 +107,20 @@ def test_the_users_own_hooks_are_left_as_they_are(tmp_path):
 
     assert set(own) <= set(commands)
     assert f"bash {ROOT}/update.sh || true" in commands and f"python3 {ROOT}/hooks/session_init.py" in commands
+
+
+def test_a_toolkit_in_a_folder_with_a_space_and_a_hook_without_a_command(tmp_path):
+    path = _settings(tmp_path / "home", "python3 /old place/agent-toolkit/hooks/gate_hook.py", "bash /old place/agent-toolkit/hooks/tdd-enforce.sh")
+    data = json.loads(path.read_text())
+    data["hooks"]["Stop"] = [{"hooks": [{"type": "prompt", "prompt": "Is it done? \u00e9"}]}]
+    data["model"] = "opus"
+    path.write_text(json.dumps(data))
+
+    done = _install(tmp_path / "home", tmp_path, "--sync-only")
+    after = json.loads(path.read_text())
+    commands = [hook.get("command", "") for entries in after["hooks"].values() for entry in entries for hook in entry["hooks"]]
+
+    assert done.returncode == 0, done.stderr
+    assert not [command for command in commands if "/old place" in command]
+    assert commands.count(f"python3 {ROOT}/hooks/tdd_enforce.py") == 1
+    assert after["model"] == "opus"

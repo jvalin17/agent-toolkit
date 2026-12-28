@@ -57,6 +57,7 @@ claude plugin install agent-toolkit
 toolkit setup                  shows the questions and what each answer means
 toolkit setup recommended      takes the recommended answers
 toolkit setup later            changes nothing for now
+toolkit setup here recommended makes a subfolder you are in a project of its own
 ```
 
 The answers go into `gates.json`. Only you can give them; the agent is refused. `agent-toolkit-setup` asks the same in a terminal.
@@ -85,14 +86,14 @@ python3 scripts/atk.py --project /path/to/your-app doctor
 
 ### A fixed release
 
-These two install v0.3.0, not whatever is on the main branch today. Neither adds hooks to Claude Code; for those use step 1.
+These two install v0.3.1, not whatever is on the main branch today. Neither adds hooks to Claude Code; for those use step 1.
 
 ```bash
-# Any project: the expert roles, written into your tool's rules file (installs release v0.3.0)
-curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.3.0/setup.sh | bash
+# Any project: the expert roles, written into your tool's rules file (installs release v0.3.1)
+curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.3.1/setup.sh | bash
 
 # As a Python package: the atk, agent-toolkit-setup and agent-toolkit-mcp commands, and `import agent_toolkit`
-pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.0"
+pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.1"
 ```
 
 ### Upgrading
@@ -134,7 +135,7 @@ agent-toolkit-continue "Build a price comparison feature"
 
 1. Open a project → roles auto-detect from files (e.g. React + Express + Prisma with an `.env` file → frontend, backend, dba, security).
 2. Ask for a change → matching roles inject checks; research/implement skills run as needed.
-3. Commit → detected roles review in parallel; the toolkit re-runs tests and lint itself and checks the session record. An edit after a passed `/precommit` cancels the pass. The rest of the precommit report is the agent's own and is checked for completeness ([GATE-RULES.md](shared/GATE-RULES.md)).
+3. Commit → detected roles review in parallel; the toolkit re-runs tests and lint itself and checks the session record. An edit after a passed `/precommit` cancels the pass. When there are no tests to run, the report says `NOT RUN`, not "passed". The rest of the precommit report is the agent's own and is checked for completeness ([GATE-RULES.md](shared/GATE-RULES.md)).
 
 ---
 
@@ -292,7 +293,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 ## Contributing
 
-Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `6516 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
+Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `6582 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
 
 PRs welcome. Open an issue with battle-tested patterns or bugs you caught.
 

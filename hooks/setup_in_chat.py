@@ -204,9 +204,9 @@ def handle(project_dir: Path, prompt: str) -> str:
         return ""
     from project_files import settings_home
 
+    folder = _folder_of_its_own(Path(project_dir)) if match["here"] else None
     project_dir = settings_home(Path(project_dir))
     typed = (match["answer"] or "").strip()
-    folder = _folder_of_its_own(project_dir) if match["here"] else None
     if folder and not typed:
         return (
             f"TOOLKIT SETUP: the user wants {folder} to be a project of its own, with its own settings, plans and passes. {show_the_questions()} "

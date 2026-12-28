@@ -80,7 +80,7 @@ Detect runner (package.json, pytest, go, cargo, Makefile). Run if present.
 
 - Pass → record count
 - Fail → BLOCKED with names/output
-- None → note `Tests: no test runner detected — skipped`
+- None → tell the user that no test was run and that the pass says nothing about the tests; they can name the command as `test_command`
 
 Do not install new runners or skip flaky failures.
 
