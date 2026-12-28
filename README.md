@@ -83,16 +83,16 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m t
 python3 scripts/atk.py --project /path/to/your-app doctor
 ```
 
-### The last release
+### A fixed release
 
-These two install v0.2.0, which is older than this page. It has no `/pilot-assist`, `/exam`, `/learning` or `/toolkit_settings`, and no setup in the chat.
+These two install v0.3.0, not whatever is on the main branch today. Neither adds hooks to Claude Code; for those use step 1.
 
 ```bash
-# Any project (installs release v0.2.0)
-curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.2.0/setup.sh | bash
+# Any project: the expert roles, written into your tool's rules file (installs release v0.3.0)
+curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.3.0/setup.sh | bash
 
 # As a Python package: the atk, agent-toolkit-setup and agent-toolkit-mcp commands, and `import agent_toolkit`
-pip install "git+https://github.com/jvalin17/agent-toolkit@v0.2.0"
+pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.0"
 ```
 
 ### Upgrading
