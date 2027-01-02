@@ -48,7 +48,7 @@ def _as_diff(relative: str, before: str, after: str) -> str:
 def _git(project: Path, *words: str) -> str:
     """What git says; "" when there is no repository, no commit yet, or no answer in time."""
     try:
-        done = subprocess.run(["git", *words], cwd=project, capture_output=True, timeout=GIT_SECONDS, check=False)
+        done = subprocess.run(["git", "-c", "core.quotePath=false", *words], cwd=project, capture_output=True, timeout=GIT_SECONDS, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
@@ -56,8 +56,11 @@ def _git(project: Path, *words: str) -> str:
 
 def _files_of(project: Path) -> List[str]:
     listed = _git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-    if listed:
-        return sorted({name for name in listed.split("\0") if name})
+    return sorted({name for name in listed.split("\0") if name}) or _walked(project)
+
+
+def _walked(project: Path) -> List[str]:
+    """Every file on disk but those of installed packages: no git, tests git ignores, a repository inside this one."""
     found: List[str] = []
     for folder, below, names in os.walk(project):
         below[:] = [name for name in below if name not in NOT_THE_PROJECTS and not name.startswith(".")]
@@ -78,11 +81,11 @@ def _squashed(text: str) -> str:
     return NOT_A_WORD.sub("", text).lower()
 
 
-def _tests_that_may_name(names: Iterable[str], project: Path, but_not: str) -> str:
+def _tests_that_may_name(names: Iterable[str], project: Path, but_not: str, files: Iterable[str]) -> str:
     """The project's tests in which one of these names stands, as a change that adds them."""
     wanted = [_squashed(name) for name in names]
     parts = []
-    for relative in _files_of(project):
+    for relative in files:
         language = language_for(relative)
         if relative == but_not or not (is_test_path(relative) or (language is not None and language.inline_tests is not None)):
             continue
@@ -98,8 +101,12 @@ def without_a_test(diff: str, project: Path, but_not: str = "", known: Collectio
     found = [one for one in untested_functions(diff) if key(one) not in known]
     if not found:
         return []
-    untested = untested_functions(diff + _tests_that_may_name({name for _file, name in found}, project, but_not), among=set(found))
-    return list(dict.fromkeys(untested))
+    for files in (_files_of, _walked):  # the slow look at the whole disk only before a function is named
+        tests = _tests_that_may_name({name for _file, name in found}, project, but_not, files(project))
+        found = list(dict.fromkeys(untested_functions(diff + tests, among=set(found))))
+        if not found:
+            break
+    return found
 
 
 def key(one: Tuple[str, str]) -> str:
@@ -114,14 +121,27 @@ def in_an_edit(relative: str, before: str, after: str, project: Path) -> Found:
     return without_a_test(_as_diff(relative, before, after), project, but_not=relative)
 
 
+def _repositories(project: Path) -> List[str]:
+    """Where to ask git: the project ("") and each repository right inside it ("code/"), ignored or not."""
+    inside = _git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    inside += _git(project, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+    names = {name.rstrip("/") for name in inside.split("\0") if name}
+    return ["", *(f"{name}/" for name in sorted(names) if Path(name).name not in NOT_THE_PROJECTS and (project / name / ".git").exists())]
+
+
 def _uncommitted(project: Path) -> str:
-    diff = _git(project, "diff", "HEAD", "--unified=0", "--relative", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/")
-    new = _git(project, "ls-files", "--others", "--exclude-standard", "-z")
-    if not diff and not _git(project, "rev-parse", "--verify", "-q", "HEAD"):  # no commit yet: every file is new
-        new = _git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    return "".join(_uncommitted_in(project, inside) for inside in _repositories(project))
+
+
+def _uncommitted_in(project: Path, inside: str) -> str:
+    folder = project / inside
+    diff = _git(folder, "diff", "HEAD", "--unified=0", "--relative", "--no-ext-diff", "--no-color", f"--src-prefix=a/{inside}", f"--dst-prefix=b/{inside}")
+    new = _git(folder, "ls-files", "--others", "--exclude-standard", "-z")
+    if not diff and not _git(folder, "rev-parse", "--verify", "-q", "HEAD"):  # no commit yet: every file is new
+        new = _git(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
     for relative in sorted({name for name in new.split("\0") if name}):
         if language_for(relative) is not None:
-            diff += _as_diff(relative, "", _read(project / relative))
+            diff += _as_diff(inside + relative, "", _read(folder / relative))
     return diff
 
 

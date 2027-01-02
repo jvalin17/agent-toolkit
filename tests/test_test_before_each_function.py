@@ -222,3 +222,52 @@ class TestAfterTheToolRan:
         assert _after(shop) == ""
 
         assert time.monotonic() - started < 2
+
+
+TAX = "def add_tax(price):\n    return price * 1.19\n"
+DISCOUNT_TEST = "def test_apply_discount():\n    assert apply_discount(50, 10) == 45\n"
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+class TestCodeInARepositoryOfItsOwnInTheProject:
+    """The plans in one folder, the code in `code/` with its own git: the outer git lists nothing in there."""
+
+    @pytest.fixture
+    def code(self, shop, ignored):
+        folder = shop / "code"
+        (folder / "app").mkdir(parents=True)
+        (folder / "tests").mkdir()
+        subprocess.run([*GIT, "init", "-q"], cwd=folder, check=True)
+        if ignored:
+            (shop / ".gitignore").write_text(".session/\n.gates/\ncode/\n")
+        (folder / "tests" / "test_prices.py").write_text(DISCOUNT_TEST)
+        return folder
+
+    def test_its_tests_count(self, shop, code):
+        assert _before(shop, "Write", file_path=str(code / "app/prices.py"), content=DISCOUNT) == ""
+        assert "add_tax" in _before(shop, "Write", file_path=str(code / "app/tax.py"), content=TAX)
+
+    def test_what_a_command_wrote_there_is_seen(self, shop, code):
+        (code / "app" / "prices.py").write_text(DISCOUNT + TAX)
+        said = _after(shop)
+
+        assert "`add_tax` in code/app/prices.py" in said and "apply_discount" not in said
+
+
+def test_a_file_name_with_an_accent(shop):
+    path = shop / "app" / "café.py"
+    path.write_text(CART, encoding="utf-8")
+    subprocess.run([*GIT, "add", "."], cwd=shop, check=True)
+    subprocess.run([*GIT, "commit", "-qm", "menu"], cwd=shop, check=True)
+    path.write_text(CART + DISCOUNT, encoding="utf-8")
+
+    assert "`apply_discount` in app/café.py" in _after(shop)
+
+
+def test_tests_that_are_kept_out_of_git_count(shop):
+    (shop / ".gitignore").write_text(".session/\n.gates/\ntests/\n")
+    (shop / "tests" / "test_prices.py").write_text(DISCOUNT_TEST)
+
+    assert _before(shop, "Write", file_path=str(shop / "app/prices.py"), content=DISCOUNT) == ""
+    (shop / "app" / "prices.py").write_text(DISCOUNT)
+    assert "apply_discount" not in _after(shop)

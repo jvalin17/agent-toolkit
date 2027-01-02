@@ -86,14 +86,14 @@ python3 scripts/atk.py --project /path/to/your-app doctor
 
 ### A fixed release
 
-These two install v0.3.1, not whatever is on the main branch today. Neither adds hooks to Claude Code; for those use step 1.
+These two install v0.3.2, not whatever is on the main branch today. Neither adds hooks to Claude Code; for those use step 1.
 
 ```bash
-# Any project: the expert roles, written into your tool's rules file (installs release v0.3.1)
-curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.3.1/setup.sh | bash
+# Any project: the expert roles, written into your tool's rules file (installs release v0.3.2)
+curl -fsSL https://raw.githubusercontent.com/jvalin17/agent-toolkit/v0.3.2/setup.sh | bash
 
 # As a Python package: the atk, agent-toolkit-setup and agent-toolkit-mcp commands, and `import agent_toolkit`
-pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.1"
+pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.2"
 ```
 
 ### Upgrading
@@ -293,7 +293,7 @@ Other keys: `"canary": "Hey"` (or `""` off); `"roles"` / `"roles_add"` / `"roles
 
 ## Contributing
 
-Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `6582 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
+Run the tests before a pull request: `python3 -m pytest tests/ -q` (ends with a line such as `6620 passed, 2 skipped`) and `bash tests/test-hooks.sh` (ends with `All hook tests passed.`). One file: `python3 -m pytest tests/test_audit.py -q`.
 
 PRs welcome. Open an issue with battle-tested patterns or bugs you caught.
 
