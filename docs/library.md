@@ -3,7 +3,7 @@
 The toolkit is a Python package. Install a release and import it, run its commands, or talk to its MCP server. All three read the same skills, roles and host files.
 
 ```bash
-pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.2"
+pip install "git+https://github.com/jvalin17/agent-toolkit@v0.3.3"
 ```
 
 Python 3.9 or later. Nothing outside the standard library is required. Two extras: `agent-toolkit[signed]` for signed gates (PyJWT) and `agent-toolkit[learn]` for `roles/learn.py` (httpx).

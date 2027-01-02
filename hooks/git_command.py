@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import Iterable, Set
+from typing import Iterable, List, Set, Tuple
 
 GATED_SUBCOMMANDS = {"commit", "push"}
 
@@ -109,6 +109,58 @@ def detect_git_actions(command: str) -> Set[str]:
             continue
         _scan_tokens(tokens, found)
     return found
+
+
+def git_calls(command: str) -> List[Tuple[str, List[str]]]:
+    """(subcommand, what follows it) of every git call in a command line, seen through the same wrappers."""
+    calls: List[Tuple[str, List[str]]] = []
+    for match in _SUBSTITUTION.finditer(command or ""):
+        calls += git_calls(match.group(1) or match.group(2) or "")
+    for segment in _segments(command or ""):
+        tokens = _tokens(segment) or []
+        for at, token in enumerate(tokens):
+            base = token.rsplit("/", 1)[-1]
+            if _ENV_ASSIGNMENT.match(token) or base in EXEC_WRAPPERS or token.startswith("-"):
+                continue
+            if base in SHELLS or base == "eval":
+                for inner in tokens[at + 1:]:
+                    if not inner.startswith("-"):
+                        calls += git_calls(inner)
+            elif base == "git":
+                rest = tokens[at + 1:]
+                while rest and rest[0].startswith("-"):
+                    rest = rest[2 if rest[0] in GIT_VALUE_OPTIONS else 1:]
+                if rest:
+                    calls.append((rest[0], rest[1:]))
+            break
+    return calls
+
+
+ENDS_IT = frozenset({"--abort", "--quit"})
+
+
+def brings_in_commits(command: str) -> bool:
+    """A merge, a pull or the like: the code after it is not the code that was checked before it."""
+    return any(action in ("merge", "pull", "rebase", "cherry-pick", "revert", "am") and not ENDS_IT & set(rest) for action, rest in git_calls(command))
+
+
+def commits_past_the_gate(command: str, pull_rebases: bool = False) -> str:
+    """What to do in place of a git command that makes commits no gate sees; "" when this one does not."""
+    for action, rest in git_calls(command):
+        if ENDS_IT & set(rest):
+            continue
+        if action == "rebase" or (action == "pull" and (
+            any(word in ("-r", "--rebase") or (word.startswith("--rebase=") and word != "--rebase=false") for word in rest)
+            or (pull_rebases and not {"--no-rebase", "--rebase=false", "--ff-only"} & set(rest))
+        )):
+            return "merge in place of it: `git pull --no-rebase` or `git merge <branch>` (`git rebase --abort` first, if one is going on)"
+        if action in ("cherry-pick", "revert") and not {"-n", "--no-commit"} & set(rest):
+            return f"`git {action} --no-commit <commit>`, then /precommit, then `git commit` (`git {action} --abort` first, if one is going on)"
+        if action == "am":
+            return "`git apply <patch>`, then /precommit, then `git commit`"
+        if action == "merge" and "--continue" in rest:
+            return "finish the merge with /precommit and then `git commit`"
+    return ""
 
 
 def detect_git_action(command: str) -> str | None:
