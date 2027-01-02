@@ -448,6 +448,56 @@ def _record_work(tool_name: str, file_path: str, command: str) -> str:
     return ""
 
 
+def _asks_for_tests_first(project: Path) -> bool:
+    from gate_hook import is_set_up, load_gate_config
+    from mode_resolver import resolve_mode_from_config
+
+    return resolve_mode_from_config(load_gate_config(project)).tdd and is_set_up(project)
+
+
+def _note_functions_already_there(state: SessionState, tool_name: str) -> None:
+    """Before the first command or edit of a session: what is there without a test was not written in it."""
+    if state.untested_known is not None or (tool_name != "Bash" and tool_name not in EDIT_TOOLS):
+        return
+    try:
+        from new_functions import already_there
+
+        project = here()
+        if _asks_for_tests_first(project):
+            state.untested_known = already_there(project)
+    except Exception as exc:  # noqa: BLE001 — a reminder that fails must not break the tool call
+        sys.stderr.write(f"session_monitor: could not look for functions without a test: {exc}\n")
+
+
+def _tell_about_untested(state: SessionState, tool_name: str) -> str:
+    """New functions without a test, whatever wrote them: a shell command never passes the test-first hook.
+
+    Each is named once. The commit check holds them as well, but only at the end of the work.
+    """
+    if tool_name != "Bash" and tool_name not in EDIT_TOOLS:
+        return ""
+    try:
+        from new_functions import in_the_working_tree, key, named
+        from tdd_enforce import is_skipped_file
+
+        project = here()
+        if not _asks_for_tests_first(project):
+            return ""
+        known = set(state.untested_known or ())
+        found = [one for one in in_the_working_tree(project, known) if not is_skipped_file(project / one[0], Path(one[0]).name, project)]
+    except Exception as exc:  # noqa: BLE001 — a reminder that fails must not break the tool call
+        sys.stderr.write(f"session_monitor: could not look for functions without a test: {exc}\n")
+        return ""
+    state.untested_known = [*(state.untested_known or ()), *map(key, found)]
+    if not found:
+        return ""
+    return (
+        f"TEST FIRST: code that is not committed yet has new functions no test names: {named(found)}. "
+        "What to do: stop adding code. Write the test for each now, and check that it fails when you break the function; "
+        "then go on, with the test before the next function. /precommit refuses functions without a test."
+    )
+
+
 def handle_post_tool_use(
     state: SessionState,
     tool_result: str,
@@ -467,7 +517,8 @@ def handle_post_tool_use(
     secret_paths.after_tool(tool_name, file_path, command, secret_paths.project_root(Path.cwd()), cwd=Path.cwd())
     if state.mode == "strict":
         _track_strict_mode(state, tool_name, command, tool_result, file_path)
-    return state, "\n\n".join(text for text in (edit_warning, send_back, cancelled) if text) or None
+    untested = _tell_about_untested(state, tool_name)
+    return state, "\n\n".join(text for text in (edit_warning, send_back, cancelled, untested) if text) or None
 
 
 def handle_post_compact(state: SessionState) -> tuple:
@@ -514,6 +565,7 @@ def handle_pre_tool_use(
     """
     state.tool_calls += 1
     _record_run_baseline(here())
+    _note_functions_already_there(state, tool_name)
 
     # Edit failure recovery: block everything except Read on the failed file
     if state.pending_failed_edit:

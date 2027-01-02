@@ -10,7 +10,7 @@ Extracted from compliance.py. Contains:
 import re
 import sys
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Collection, Dict, Iterator, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -257,6 +257,11 @@ def check_diff_for_untested_functions(diff_text: str) -> List[str]:
     Returns list of warning strings, one per untested function.
     Empty list = all new functions have tests (or no new functions).
     """
+    return [f"{filepath}: new function '{name}' has no corresponding test" for filepath, name in untested_functions(diff_text)]
+
+
+def untested_functions(diff_text: str, among: Optional[Collection[Tuple[str, str]]] = None) -> List[Tuple[str, str]]:
+    """(file, name) of each new function in a unified diff without a test in it; only those in ``among`` when given."""
     if not diff_text.strip():
         return []
 
@@ -290,15 +295,17 @@ def check_diff_for_untested_functions(diff_text: str) -> List[str]:
             continue
         source_functions.setdefault(filepath, []).append((names[0], language))
 
-    warnings = []
+    untested = []
     had = _functions_taken_out(diff_text)
     for filepath, functions in source_functions.items():
         for name, language in functions:
+            if among is not None and (filepath, name) not in among:
+                continue
             if name in had.get(filepath, ()):  # its line was changed: not a new function
                 continue
             if not _has_test(name, language, test_names, test_lines):
-                warnings.append(f"{filepath}: new function '{name}' has no corresponding test")
-    return warnings
+                untested.append((filepath, name))
+    return untested
 
 
 def check_diff_for_noqa_in_tests(diff_text: str) -> List[str]:

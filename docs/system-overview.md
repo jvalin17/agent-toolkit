@@ -14,7 +14,7 @@ route_to_skill.py ──► injects matching skill (e.g. /implementation)
 Agent runs skill workflow
     │
     ├── session_monitor.py ── blocks bad tool use (G-SESSION-1, G-REPORT-1, G-GATE-1, G-SECRET-1)
-    ├── tdd_enforce.py ────── reminds test-first when enabled
+    ├── tdd_enforce.py ────── holds a source edit without a test, and each new function no test names
     │
     ▼
 Gated skills (precommit, evaluate, reviewer, assess)

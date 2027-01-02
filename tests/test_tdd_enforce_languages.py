@@ -33,7 +33,7 @@ def edit(tmp_path, relative, **tool_input):
     return json.loads(output)["decision"] if output else "allow"
 
 
-RUST_WITH_TESTS = "pub fn total() -> u64 { 0 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n"
+RUST_WITH_TESTS = "pub fn total() -> u64 { 0 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() { assert_eq!(super::total(), 0); }\n}\n"
 
 
 class TestWhereEachLanguageKeepsItsTests:
@@ -157,29 +157,29 @@ class TestRustTestsNamedAfterTheCrate:
             tmp_path, ("crates/core/Cargo.toml", CRATE.format(name="pebbles-model")),
             ("crates/core/tests/pebbles_model.rs", RUST_TEST), ("crates/core/src/lib.rs", "pub fn x() {}\n"))
 
-        assert edit(root, "crates/core/src/lib.rs", old_string="x", new_string="y") == "allow"
+        assert edit(root, "crates/core/src/lib.rs", old_string="{}", new_string="{ }") == "allow"
 
     def test_another_crates_test_does_not_cover_this_crate(self, tmp_path):
         root = project(
             tmp_path, ("crates/model/Cargo.toml", CRATE.format(name="model")), ("crates/model/tests/model.rs", RUST_TEST),
             ("crates/engine/Cargo.toml", CRATE.format(name="engine")), ("crates/engine/src/calc.rs", "pub fn x() {}\n"))
 
-        assert edit(root, "crates/engine/src/calc.rs", old_string="x", new_string="y") == "block"
+        assert edit(root, "crates/engine/src/calc.rs", old_string="{}", new_string="{ }") == "block"
 
     def test_a_crate_test_file_with_no_test_in_it_does_not_count(self, tmp_path):
         root = project(
             tmp_path, ("crates/model/Cargo.toml", CRATE.format(name="model")),
             ("crates/model/tests/model.rs", "// later\n"), ("crates/model/src/lib.rs", "pub fn x() {}\n"))
 
-        assert edit(root, "crates/model/src/lib.rs", old_string="x", new_string="y") == "block"
+        assert edit(root, "crates/model/src/lib.rs", old_string="{}", new_string="{ }") == "block"
 
     def test_a_test_with_some_other_name_does_not_cover_the_whole_crate(self, tmp_path):
         root = project(
             tmp_path, ("crates/app/Cargo.toml", CRATE.format(name="app")), ("crates/app/tests/window.rs", RUST_TEST),
             ("crates/app/src/menu.rs", "pub fn x() {}\n"), ("crates/app/src/window.rs", "pub fn w() {}\n"))
 
-        assert edit(root, "crates/app/src/menu.rs", old_string="x", new_string="y") == "block"
-        assert edit(root, "crates/app/src/window.rs", old_string="w", new_string="v") == "allow"
+        assert edit(root, "crates/app/src/menu.rs", old_string="{}", new_string="{ }") == "block"
+        assert edit(root, "crates/app/src/window.rs", old_string="{}", new_string="{ }") == "allow"
 
 
 class TestTheSearchStaysInsideTheProject:

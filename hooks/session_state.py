@@ -5,6 +5,7 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Optional
 
 WARN_THRESHOLD_BYTES = 500_000  # ~70% of 200K token window → warning
 HARD_THRESHOLD_BYTES = 700_000  # ~85% → handoff trigger
@@ -61,6 +62,7 @@ class SessionState:
     recent_errors: list = field(default_factory=list)  # last N error messages (truncated)
     # Blast radius tracking — unique files edited this session
     files_edited: list = field(default_factory=list)  # unique file paths edited
+    untested_known: Optional[list] = None  # functions without a test from before this session, or already told; None: not looked yet
 
 
 def load_state(state_file: Path) -> SessionState:
