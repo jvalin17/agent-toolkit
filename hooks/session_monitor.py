@@ -192,7 +192,9 @@ def _projects_with(project: Path) -> list:
 
 def _invalidate_precommit_on_bash(command: str, project_dir: Path) -> None:
     """Clear precommit-passed if a Bash command writes to source files."""
-    if _detect_bash_source_write(command):
+    from git_command import brings_in_commits
+
+    if _detect_bash_source_write(command) or brings_in_commits(command):
         for project in _projects_with(project_home(project_dir)):
             _cancel_precommit(project)
 

@@ -28,7 +28,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 _HOOKS_DIR = Path(__file__).resolve().parent
 _TOOLKIT_ROOT = _HOOKS_DIR.parent
@@ -67,6 +67,7 @@ RUNNER_SWITCH_OFF = re.compile(
     r"modulePathIgnorePatterns|\bexclude\b.*test"
 )
 MAX_NAMES_LISTED = 5
+TEST_CODES = ("test-file-deleted", "tests-removed", "tests-skipped", "test-file-empty", "test-runner-reconfigured")
 
 
 def _approve_command() -> str:
@@ -172,12 +173,12 @@ def _commit_findings(baseline: dict, project_dir: Path) -> List[dict]:
     made = record.commits_since(project_dir, head, baseline.get("started_at", 0), baseline.get("known"))
     for commit, subject in made:
         if commit not in passed:
-            findings.append(_finding(
+            findings.append({"commit": commit, **_finding(
                 USER_ONLY, "commit-without-gate",
                 "A commit was made during this run without going through the commit gate.",
                 f"{commit[:7]} {subject}",
                 "The commit gate is what requires precommit to pass first. This commit skipped it.",
-            ))
+            )})
     return findings
 
 
@@ -387,6 +388,39 @@ def detect(
     home: Optional[Path] = None,
 ) -> List[dict]:
     """Every sign that a gate was got round during the active run. Empty when there is no run."""
+    return _judge(project_dir, toolkit_dir, home)[0]
+
+
+def _without_what_is_accepted(
+    findings: List[dict], baseline: dict, project_dir: Path, toolkit_dir: Path,
+) -> Tuple[List[dict], List[dict]]:
+    """(findings that stand, findings that are an update of the toolkit or the work of others; see gate_accepts)."""
+    import gate_accepts
+
+    def places(*codes: str) -> List[str]:
+        return sorted({finding["where"] for finding in findings if finding["code"] in codes})
+
+    updated = gate_accepts.updated_files(baseline, toolkit_dir, places("gate-file-changed"))
+    untouched, in_the_open = gate_accepts.brought_in(baseline, project_dir, places("file-changed-outside-hooks", *TEST_CODES))
+    fetched = gate_accepts.fetched_tips(project_dir) if places("commit-without-gate") else []
+    stand, accepted = [], []
+    for finding in findings:
+        code, where = finding["code"], finding["where"]
+        if code == "gate-file-changed":
+            fine = where in updated
+        elif code == "commit-without-gate":
+            commit = finding["commit"]
+            fine = gate_accepts._contained(project_dir, commit, fetched) or gate_accepts.is_plain_merge(project_dir, commit)
+        elif code == "file-changed-outside-hooks":
+            fine = where in in_the_open
+        else:
+            fine = code in TEST_CODES and where in untouched
+        (accepted if fine else stand).append(finding)
+    return stand, accepted
+
+
+def _judge(project_dir: Path, toolkit_dir: Optional[Path] = None, home: Optional[Path] = None) -> Tuple[List[dict], List[dict]]:
+    """(what has to be reported, what looked like it and was accepted)."""
     project_dir = Path(project_dir)
     toolkit_dir = Path(toolkit_dir) if toolkit_dir else _TOOLKIT_ROOT
     home = Path(home) if home else Path.home()
@@ -398,9 +432,9 @@ def detect(
             f"The record of how this run started cannot be trusted: {problem}.",
             str(project_dir / record.BASELINE_RELATIVE),
             "Every other check compares against this record, so nothing can be confirmed while it is in doubt.",
-        )]
+        )], []
     if baseline is None or baseline.get("status") != record.STATUS_OPEN:
-        return []
+        return [], []
 
     findings = (
         _gate_file_findings(baseline, toolkit_dir, project_dir, home)
@@ -432,7 +466,7 @@ def detect(
             "Stop and tell the user this message. This is a fault in git or the machine, not in "
             "your work. The check runs again at the next precommit or commit, once git answers.",
         ))
-    return findings
+    return _without_what_is_accepted(findings, baseline, project_dir, toolkit_dir) if findings else ([], [])
 
 
 REPEAT_NOTE = (
@@ -485,13 +519,28 @@ def repaired_note(project_dir: Path) -> str:
     history = record.read_lines(project_dir, record.HISTORY_RELATIVE)
     if not history:
         return ""
-    standing = {(finding["code"], finding["where"]) for finding in detect(project_dir)}
+    stand, accepted = _judge(project_dir)
+    standing = {(finding["code"], finding["where"]) for finding in stand + accepted}  # what was accepted was not repaired
     repaired = [entry for entry in history if (entry.get("code"), entry.get("where")) not in standing]
     if not repaired:
         return ""
     return REPAIRED_NOTE.format(
         items="; ".join(f"{entry.get('what', '')} ({entry.get('where', '')})" for entry in repaired)
     )
+
+
+def accepted_note(project_dir: Path, toolkit_dir: Optional[Path] = None, home: Optional[Path] = None) -> str:
+    """One line for the precommit report on what the check accepted without asking; "" if nothing."""
+    accepted = _judge(project_dir, toolkit_dir, home)[1]
+    files = [finding for finding in accepted if finding["code"] == "gate-file-changed"]
+    commits = [finding["where"] for finding in accepted if finding["code"] == "commit-without-gate"]
+    said = []
+    if files:
+        said.append(f"the toolkit was updated to an official version during this run ({len(files)} file(s))")
+    if commits:
+        more = f" and {len(commits) - MAX_NAMES_LISTED} more" if len(commits) > MAX_NAMES_LISTED else ""
+        said.append("a plain merge or the commits of others came in: " + "; ".join(commits[:MAX_NAMES_LISTED]) + more)
+    return f"GATE CHECK (non-blocking, for the user): accepted without asking you: {'; '.join(said)}." if said else ""
 
 
 def _start_findings(project_dir: Path) -> List[dict]:

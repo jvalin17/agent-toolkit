@@ -476,6 +476,32 @@ def _note_commit_attempt(project_dir: Path, actions: list) -> None:
         sys.stderr.write(f"gate_hook: could not note the commit attempt: {exc}\n")
 
 
+def _past_the_gate(project_dir: Path, command: str, actions: list) -> str:
+    """During a pilot-assist run: why this git command is refused, before it locks the run and the user has to open it."""
+    from git_command import brings_in_commits, commits_past_the_gate
+
+    if not brings_in_commits(command):
+        return ""
+    try:
+        import gate_integrity
+
+        if not gate_integrity.run_is_active(project_dir):
+            return ""
+        rebases = (gate_integrity._git(project_dir, "config", "--get", "pull.rebase") or "").strip() not in ("", "false")
+    except Exception as exc:  # noqa: BLE001 — the integrity check still sees such a commit afterwards
+        sys.stderr.write(f"gate_hook: could not look at the run: {exc}\n")
+        return ""
+    instead = commits_past_the_gate(command, pull_rebases=rebases)
+    if instead:
+        return f"This git command makes commits that no check has seen, and a /pilot-assist run is going on. What to do: {instead}."
+    if actions:
+        return (
+            f"This line brings in other commits and does git {' and '.join(actions)} at once, so what it brings in would not be tested. "
+            "What to do: merge or pull in a command of its own, run /precommit, then go on."
+        )
+    return ""
+
+
 def run_gate(
     stdin_input: str,
     project_dir: Path,
@@ -487,6 +513,9 @@ def run_gate(
         return 0, ""
 
     actions = [a for a in ACTION_ORDER if a in detect_git_actions(command)]
+    past_the_gate = _past_the_gate(project_dir, command, actions)
+    if past_the_gate:
+        return _make_gate_finish("block", project_dir, agent=agent)(past_the_gate)
     if not actions:
         return 0, ""
 

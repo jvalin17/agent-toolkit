@@ -426,8 +426,11 @@ def record_baseline(
     else:
         _forget(project_dir, RUN_RECORDS)
         head = _current_commit(project_dir)
+        from gate_accepts import toolkit_commit
+
         body = {
             "status": STATUS_OPEN,
+            "toolkit": toolkit_commit(Path(toolkit_dir) if toolkit_dir else _TOOLKIT_ROOT),
             "started_at": int(time.time()),
             "head": head,
             "known": _known_tips(project_dir) if head else [],
