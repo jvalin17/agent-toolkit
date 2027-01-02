@@ -24,7 +24,7 @@ Cypher, CQL, KQL, SPARQL, GraphQL and Prisma files (`.cypher .cql .kql .rq .spar
 
 | Check | In every language above |
 |-------|-------------------------|
-| Test first (`tdd_enforce`) | A source edit needs a test file where the language keeps it: beside the file (Go, JS), under `src/test/…` (Java, Kotlin, Scala), `Tests/` (Swift), `test/` (Dart), `tests/` (Rust, SQL, Python). A Rust file that holds, or is being given, a `#[cfg(test)]` module passes. |
+| Test first (`tdd_enforce`) | An edit that adds a function needs a test that names the function, each one: by the test's name in Python, by its name or by using the function elsewhere. Any other source edit needs a test file where the language keeps it: beside the file (Go, JS), under `src/test/…` (Java, Kotlin, Scala), `Tests/` (Swift), `test/` (Dart), `tests/` (Rust, SQL, Python). A Rust file that holds, or is being given, a `#[cfg(test)]` module passes. |
 | Precommit: new function without a test | A new function needs a new test that names or calls it. Python keeps its stricter rule: the function's name must be part of a new test's name. |
 | Precommit: suppressions and empty assertions in tests | `noqa`, `eslint-disable`, `@ts-ignore`, `// nolint`, `#[allow(clippy::…)]`, `@Suppress`, `@SuppressWarnings`, `swiftlint:disable`, `// ignore:`; `assert!(true)`, `assertTrue(true)`, `expect(true).toBe(true)` and the like. |
 | Scorer (`/evaluate`) | Counts tests, long functions and secrets in every language; empty `catch` blocks in the brace languages; shell calls in Python, JS, Go, Rust, the JVM languages and Dart. A Rust project's inline tests count. |

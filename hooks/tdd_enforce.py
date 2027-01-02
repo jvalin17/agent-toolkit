@@ -3,7 +3,8 @@
 
 Runs as PreToolUse hook on Edit and Write tools. In a mode with TDD it
 blocks a source edit until a test for the file exists or a test file was
-edited a moment ago (F2.5).
+edited in this session (F2.5). An edit that adds a function is blocked until a
+test names that function, each one, whatever was tested before.
 """
 
 if __name__ == "__main__":  # developer mode: first, before any other import (dev_mode.py)
@@ -169,6 +170,24 @@ def carries_its_own_tests(file_path: Path, canonical: dict) -> bool:
     return has_inline_tests(file_path, on_disk or "") or has_inline_tests(file_path, _edit_text(canonical))
 
 
+def _new_functions(file_path: Path, canonical: dict, project_dir: Path) -> Tuple[bool, list]:
+    """(does this edit add functions, those of them that no test names). Nothing when the host does not give the text."""
+    from new_functions import adds_functions, in_an_edit, text_after
+
+    raw = canonical.get("raw") or {}
+    given = raw.get("tool_input") or raw.get("toolInput") or {}
+    if not isinstance(given, dict):
+        return False, []
+    before = (read_code(project_dir / file_path) or "") if (project_dir / file_path).is_file() else ""
+    whole = given.get("content")
+    edits = given.get("edits") if isinstance(given.get("edits"), list) else [given]
+    after = whole if isinstance(whole, str) else text_after(before, [edit for edit in edits if isinstance(edit, dict)])
+    relative = _inside_project(file_path, project_dir)
+    if not adds_functions(relative, before, after):
+        return False, []
+    return True, in_an_edit(relative, before, after, project_dir)
+
+
 def recent_test_edit(project_dir: Path) -> bool:
     state_file = project_dir / SESSION_DIR / STATE_FILENAME
     state = load_state(state_file)
@@ -199,6 +218,21 @@ def run_tdd_enforce(
 
     if is_skipped_file(file_path, filename, project_dir):
         return 0, ""
+
+    adds, untested = _new_functions(file_path, canonical, project_dir)
+    if untested:
+        from new_functions import named
+
+        example = untested[0][1]
+        return 0, make_block_response(
+            f"Write the test first: this edit adds {named(untested)}, and no test names "
+            f"{'it' if len(untested) == 1 else 'them'}. What to do: add a failing test for each (for example "
+            f"`test_{example.lstrip('_')}` in {suggested_test_file(file_path)}), run it to see it fail, then make this edit again. "
+            "For several functions, take them one at a time.",
+            agent=agent,
+        )
+    if adds:
+        return 0, ""  # each new function has its test
 
     if find_test_file(file_path, project_dir):
         return 0, ""
